@@ -10,8 +10,9 @@ When the container cannot be had (no NVIDIA GPU, Docker missing, not enough VRAM
 the user's own model: Parakeet on the CPU cannot detect speakers either, so switching would only change the
 language coverage. The reason is logged and shown in the notice, and the transcript has no speaker labels.
 
-The installed app ships no containers, so there it never tries one: the job keeps the user's model, and the notice
-only says that speaker separation comes with Pro (nothing with Pro installed, which asks for the count itself).
+The installed app ships no containers, so it never starts one: it uses a Parakeet container that already answers,
+and otherwise keeps the user's model with a notice about NexusVox Pro (none with a licensed Pro, which asks for the
+speaker count itself).
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ from .file_transcribe import NO_SPEAKER_LABELS
 logger = logging.getLogger(__name__)
 
 HEALTH_TIMEOUT_S = 120.0
-INSTALLED_APP_NOTICE = "Speaker separation comes with NexusVox Pro."
+INSTALLED_APP_NOTICE = f"Speaker separation comes with NexusVox Pro; {NO_SPEAKER_LABELS}"
+UNLICENSED_PRO_NOTICE = f"Speaker separation needs a valid NexusVox Pro licence; {NO_SPEAKER_LABELS}"
 
 
 @dataclass
@@ -43,7 +45,7 @@ class SpeakerJob:
     started_container: bool = False
     # The fallback was tried and failed: `notice` already says why, so the job adds no second note about it.
     failed: bool = False
-    # The installed app never tries speaker detection: `notice` is all it says about speakers, even when empty.
+    # The installed app without a running container: `notice` is all it says about speakers, even when empty.
     installed_app: bool = False
 
 
@@ -64,6 +66,26 @@ def runs_with_speaker_detection(config: InferenceConfig) -> bool:
     if not can_use_gpu_server(config):
         return False
     return config.device != "auto" or probe_server(health_url_for(config))
+
+
+def _gpu_config(config: InferenceConfig) -> InferenceConfig:
+    """`config` on the Parakeet server. Pinned to it: it is up and warm, the cold CPU engine of
+    `AutoParakeetTranscriber` is not wanted."""
+    url = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
+    return replace(config, model=DEFAULT_MODEL, server_url=url, compute_type=None, device="cuda")
+
+
+def fallback_available(config: InferenceConfig) -> bool:
+    """Whether a job of a model without speaker detection can get it from Parakeet: always offered from source (the
+    container is started for the job), in the installed app only while one already answers (blocking probe)."""
+    return not is_frozen() or (cuda_available() and probe_server(health_url_for(_gpu_config(config))))
+
+
+def installed_app_notice(pro_licensed: bool | None) -> str:
+    """What the installed app says about speakers; `pro_licensed` is `ExtensionRegistry.pro_licensed()`."""
+    if pro_licensed is None:
+        return INSTALLED_APP_NOTICE
+    return "" if pro_licensed else UNLICENSED_PRO_NOTICE
 
 
 def _warm_up(config: InferenceConfig) -> None:
@@ -105,7 +127,7 @@ def speaker_detection_job(
     wanted: bool,
     what: str = "job",
     active_model: Callable[[], str] | None = None,
-    pro_installed: bool = False,
+    pro_licensed: Callable[[], bool | None] = lambda: None,
 ) -> Iterator[SpeakerJob]:
     """Settle which model audio that wants speaker detection is transcribed with; blocking.
 
@@ -113,8 +135,8 @@ def speaker_detection_job(
     (Parakeet on the CPU does not, so it takes the container path like Whisper). Else
     Parakeet on its GPU container, when it answers or can be started (stopped again on exit if started here), or
     the unchanged `config` with a notice saying why not. `what` ("meeting", "upload") goes into the notice.
-    The installed app (`is_frozen`) never probes or starts the container: the job is `failed`, with
-    `INSTALLED_APP_NOTICE`, or no notice when `pro_installed`.
+    The installed app (`is_frozen`) never starts the container, it only uses one that answers; without one the job
+    is `failed`, with `installed_app_notice(pro_licensed())`.
     `active_model()` names the dictation model at exit: when the user switched to Parakeet meanwhile, the
     container is now dictation's server and stays up.
     """
@@ -122,27 +144,25 @@ def speaker_detection_job(
         yield SpeakerJob(config)
         return
 
-    if is_frozen():
-        logger.info("No speaker detection for the %s in the installed app", what)
-        yield SpeakerJob(config, "" if pro_installed else INSTALLED_APP_NOTICE, failed=True, installed_app=True)
-        return
-
-    info = MODEL_REGISTRY[DEFAULT_MODEL]
-    profile = str(info["docker_profile"])
-    # Pinned to the server: it is up and warm, the cold CPU engine of `AutoParakeetTranscriber` is not wanted.
-    gpu = replace(config, model=DEFAULT_MODEL, server_url=str(info["default_url"]), compute_type=None, device="cuda")
+    profile = str(MODEL_REGISTRY[DEFAULT_MODEL]["docker_profile"])
+    gpu = _gpu_config(config)
+    installed = is_frozen()
     started: list[bool] = []
     try:
+        ready, reason = False, "it did not become healthy"
         if not cuda_available():  # the hardware, not the active model's device setting
-            yield _unavailable(config, "no NVIDIA GPU", what)
-            return
-        reason = "it did not become healthy"
-        try:
-            ready = probe_server(health_url_for(gpu)) or _start(gpu, profile, started)
-        except Exception as exc:
-            ready, reason = False, str(exc) or type(exc).__name__
+            reason = "no NVIDIA GPU"
+        else:
+            try:
+                ready = probe_server(health_url_for(gpu)) or (not installed and _start(gpu, profile, started))
+            except Exception as exc:
+                reason = str(exc) or type(exc).__name__
         if not ready:
-            yield _unavailable(config, reason, what)
+            if installed:
+                logger.info("No speaker detection for the %s in the installed app", what)
+                yield SpeakerJob(config, installed_app_notice(pro_licensed()), failed=True, installed_app=True)
+            else:
+                yield _unavailable(config, reason, what)
             return
         logger.info("The %s uses the Parakeet container for speaker detection", what)
         yield SpeakerJob(gpu, f"This {what} uses Parakeet for speaker detection.", bool(started))

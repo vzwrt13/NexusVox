@@ -15,7 +15,7 @@ import pytest
 
 from nexusvox.config import Config
 from nexusvox.dashboard.api import DashboardAPI
-from nexusvox.extensions import Extension, ExtensionRegistry
+from nexusvox.extensions import Extension, ExtensionRegistry, UploadAction
 from nexusvox.meetings.transcribe import (
     ECHO_MIN_RUN,
     MAX_GAIN,
@@ -1308,18 +1308,29 @@ def test_transcribing_the_folder_being_recorded_is_refused_whatever_the_file_tim
 
 
 @pytest.mark.parametrize(
-    ("with_pro", "expected"),
-    [(False, ["Speaker separation comes with NexusVox Pro."]), (True, [])],
+    ("licensed", "expected"),
+    [
+        (None, ["Speaker separation comes with NexusVox Pro"]),
+        (False, ["Speaker separation needs a valid NexusVox Pro licence"]),
+        (True, []),
+    ],
 )
-def test_the_installed_app_shows_at_most_one_short_speaker_note(meeting_api, tmp_path, monkeypatch, with_pro, expected):
+def test_the_installed_app_shows_at_most_one_speaker_note(meeting_api, tmp_path, monkeypatch, licensed, expected):
     api, _ = meeting_api
     monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url: False)
     api._config.inference.device = "cpu"  # the engine cannot detect speakers
-    if with_pro:
+    if licensed is not None:
 
         class Pro(Extension):
             name = "nexusvox-pro"
             api_version = 1
+
+            def upload_actions(self):
+                def available(upload_id):
+                    return True if licensed else "Needs a licence"
+
+                return [UploadAction("summarise", "Summarise", endpoint="/api/ext/pro/{id}", available=available)]
 
         assert api.extensions.add(Pro)
     folder = tmp_path / "m"
@@ -1328,7 +1339,7 @@ def test_the_installed_app_shows_at_most_one_short_speaker_note(meeting_api, tmp
     result = api.transcribe_meeting(folder)
 
     assert result["ok"]
-    assert result["notes"] == expected
+    assert result["notes"] == [f"{note}; everyone on the system audio is shown as Speaker 2." for note in expected]
 
 
 def test_a_source_checkout_without_a_gpu_still_notes_the_system_track(meeting_api, tmp_path, monkeypatch):

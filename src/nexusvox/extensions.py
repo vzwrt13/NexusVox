@@ -42,7 +42,7 @@ API_VERSION = 1
 ENTRY_POINT_GROUP = "nexusvox.extensions"
 # Developer switch: exactly "1" starts the app without any entry-point extension (docs/EXTENSIONS.md).
 DISABLE_ENV_VAR = "NEXUSVOX_NO_EXTENSIONS"
-# The `name` of the NexusVox Pro extension; the core never imports it, it only asks whether it is loaded.
+# The reserved `name` of the NexusVox Pro extension: the core never imports it, it only reads `pro_licensed()`.
 PRO_EXTENSION_NAME = "nexusvox-pro"
 # How long a dictation or selection hook may take before its result is dropped and the text stays as it was.
 HOOK_TIMEOUT_S = 3.0
@@ -538,9 +538,14 @@ class ExtensionRegistry:
         except Exception:
             logger.exception("The built-in export targets could not be registered; continuing without them")
 
-    def has_pro(self) -> bool:
-        """True when the NexusVox Pro extension is loaded (licensed or not)."""
-        return any(e.name == PRO_EXTENSION_NAME for e in self.extensions)
+    def pro_licensed(self) -> bool | None:
+        """None without NexusVox Pro; else whether its licence is valid, as its upload actions' `available` say
+        (False when it offers none that can be asked)."""
+        if not any(e.name == PRO_EXTENSION_NAME for e in self.extensions):
+            return None
+        own = [a for a in self._actions.values() if self._action_owner[a.id] == PRO_EXTENSION_NAME and a.available]
+        # Id 0 is no upload: the licence is the same for every one.
+        return bool(own) and not self._unavailable(own, 0, "Upload action", None, self._action_owner)
 
     # ---- Hook: file upload transcribed ---------------------------------------
 

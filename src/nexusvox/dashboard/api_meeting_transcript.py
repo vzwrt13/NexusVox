@@ -80,7 +80,7 @@ class MeetingTranscriptMixin(DashboardState):
                 wanted=wants_speakers,
                 what="meeting",
                 active_model=lambda: self._config.inference.model,
-                pro_installed=self.extensions.has_pro(),
+                pro_licensed=self.extensions.pro_licensed,
             )
         )
         try:

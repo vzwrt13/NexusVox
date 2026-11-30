@@ -43,6 +43,8 @@ class SpeakerJob:
     started_container: bool = False
     # The fallback was tried and failed: `notice` already says why, so the job adds no second note about it.
     failed: bool = False
+    # The installed app never tries speaker detection: `notice` is all it says about speakers, even when empty.
+    installed_app: bool = False
 
 
 def supports_speaker_detection(config: InferenceConfig) -> bool:
@@ -122,7 +124,7 @@ def speaker_detection_job(
 
     if is_frozen():
         logger.info("No speaker detection for the %s in the installed app", what)
-        yield SpeakerJob(config, "" if pro_installed else INSTALLED_APP_NOTICE, failed=True)
+        yield SpeakerJob(config, "" if pro_installed else INSTALLED_APP_NOTICE, failed=True, installed_app=True)
         return
 
     info = MODEL_REGISTRY[DEFAULT_MODEL]

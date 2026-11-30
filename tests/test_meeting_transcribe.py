@@ -1329,3 +1329,17 @@ def test_the_installed_app_shows_at_most_one_short_speaker_note(meeting_api, tmp
 
     assert result["ok"]
     assert result["notes"] == expected
+
+
+def test_a_source_checkout_without_a_gpu_still_notes_the_system_track(meeting_api, tmp_path, monkeypatch):
+    api, _ = meeting_api
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: False)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.cuda_available", lambda: False)
+    api._config.inference.device = "cpu"
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    result = api.transcribe_meeting(folder)
+
+    assert any("no NVIDIA GPU" in n for n in result["notes"])
+    assert any("everyone on it is shown as Speaker 2" in n for n in result["notes"])

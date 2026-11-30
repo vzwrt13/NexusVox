@@ -823,6 +823,10 @@ const MODEL_HARDWARE_NAMES = { gpu: "NVIDIA GPU", cpu: "CPU only (no NVIDIA GPU 
 
 function describeModelRuntime(d) {
   if (d.runs === "custom") return "Your own server recognises the speech, so there is nothing to download here.";
+  if (d.runs === "no_server") {
+    return `${d.name} needs a GPU server, and none is answering. To dictate on this PC's processor, ` +
+      "set Compute Device to CPU under Settings > Advanced, then restart NexusVox.";
+  }
   if (d.runs === "docker" && !d.backup) {
     return `${d.name} runs in its Docker container on the GPU, which fetches the model itself. Nothing to download here.`;
   }
@@ -841,8 +845,10 @@ function describeModelDownload(d) {
       : "○ Not downloaded yet. Dictation works once it is downloaded." };
   }
   if (d.state === "downloading") {
-    const pct = d.progress === null || d.progress === undefined ? "" : ` ${d.progress}%`;
-    return { state: "", text: `Downloading ${d.name}...${pct}` };
+    const pct = d.progress ? ` ${d.progress}%` : "";
+    let done = "";
+    if (d.downloaded_mb) done = pct ? ` (${d.downloaded_mb} MB)` : ` ${d.downloaded_mb} MB so far`;
+    return { state: "", text: `Downloading ${d.name}...${pct}${done}` };
   }
   if (d.state === "ready") return { state: "ok", text: `● ${d.name} is on this PC.` };
   if (d.state === "error") return { state: "down", text: "✕ " + (d.error || "The download failed.") };
@@ -880,7 +886,7 @@ function mountModelDownload(host, onChange = () => {}) {
     status.hidden = !line;
     if (line) setStatus(status, line.state, line.text);
     bar.hidden = d.state !== "downloading";
-    if (d.progress === null || d.progress === undefined) bar.removeAttribute("value"); // an indeterminate bar
+    if (!d.progress) bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
     else bar.value = d.progress;
     button.hidden = d.state !== "missing" && d.state !== "error";
     button.disabled = false;

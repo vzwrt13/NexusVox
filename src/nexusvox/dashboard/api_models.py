@@ -13,7 +13,8 @@ from ..config import (
     resolve_device,
     save_config,
 )
-from ..system.paths import models_dir
+from ..system.paths import is_frozen, models_dir
+from ..transcribers.auto_parakeet import health_url_for, probe_server
 from ..transcription import model_download
 from ..transcription.diarization import speaker_detection_models
 from ..transcription.speaker_fallback import fallback_available, installed_app_notice
@@ -21,6 +22,8 @@ from .api_base import DashboardState, logger
 
 # How long a model's downloaded-or-not answer is reused (seconds).
 DOWNLOAD_STATE_TTL_S = 10.0
+# How long the download box reuses the GPU server's answer: it polls every second and the probe blocks.
+SERVER_PROBE_TTL_S = 3.0
 
 
 class ModelsMixin(DashboardState):
@@ -114,6 +117,15 @@ class ModelsMixin(DashboardState):
 
     # ---- Download of the speech model ---------------------------------------
 
+    def _server_answers(self, url: str) -> bool:
+        """`probe_server`, asked once per `SERVER_PROBE_TTL_S` and server."""
+        cached = self._server_probe
+        if cached and cached[0] == url and time.monotonic() - cached[1] < SERVER_PROBE_TTL_S:
+            return cached[2]
+        answers = probe_server(url)
+        self._server_probe = (url, time.monotonic(), answers)
+        return answers
+
     def _local_model(self) -> str | None:
         """The model this PC loads in-process and may have to download: the running engine's, or the config's."""
         transcriber = self._get_transcriber() if self._get_transcriber else None
@@ -128,10 +140,12 @@ class ModelsMixin(DashboardState):
         """What the setup's model step and Settings > Models show before anything is downloaded.
 
         `hardware` is "gpu" (an NVIDIA GPU) or "cpu". `runs` is "local" (in this process), "docker" (the model's
-        container) or "custom" (the user's server); `backup` is set for engine "auto" on a GPU, whose CPU copy
-        transcribes while the container is down. `state` is "none" (nothing to download here), "missing", "downloading"
-        (with `progress` in percent, None when unknown), "ready" or "error" (with `error`, and `offline` when there was
-        no connection).
+        container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
+        and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes while the
+        container is down. The installed app never starts a container, so it says "docker" or `backup` only while a
+        GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
+        "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with
+        `error`, and `offline` when there was no connection).
         """
         inference = self._config.inference
         model_id = inference.model
@@ -143,6 +157,8 @@ class ModelsMixin(DashboardState):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
+        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference)):
+            runs, backup = ("local" if local else "no_server"), False
         result: dict = {
             "hardware": "gpu" if cuda_available() else "cpu",
             "model": model_id,
@@ -159,7 +175,12 @@ class ModelsMixin(DashboardState):
             return result
         job = model_download.job(local)
         if job["state"] == "downloading":
-            result.update(state="downloading", progress=model_download.progress(local))
+            done = model_download.downloaded_bytes(local)
+            result.update(
+                state="downloading",
+                progress=model_download.progress(local, done),
+                downloaded_mb=done // 1_000_000,
+            )
         elif job["state"] == "error":
             # Before the probe: a download that broke off may have left the probe file, but not the rest.
             result.update(state="error", error=job["error"], offline=job["offline"])

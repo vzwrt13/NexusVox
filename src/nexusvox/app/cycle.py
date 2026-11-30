@@ -7,9 +7,11 @@ import functools
 import logging
 import socket
 import time
+from urllib.parse import urlsplit
 
 from ..audio.capture import AudioCapture
 from ..audio.remote_mic import RemoteAudioSource
+from ..config_sections.inference import container_port
 from ..dashboard import running_dashboard_api
 from ..dictation.clipboard import ClipboardError
 from ..dictation.feedback import beep_error, beep_flag, beep_start, beep_stop
@@ -36,6 +38,11 @@ START_CUE_DELAY_S = 0.25
 # connection to the server used up the whole delay before the recording started, so the cue fired at once and
 # the arrow of Ctrl+Win+Arrow (a virtual-desktop switch) arrived after the chime had already played.
 START_CUE_MIN_WAIT_S = 0.12
+# Added to the "not reachable" warning for a container port on another machine.
+LOCAL_ONLY_HINT = (
+    ". The NexusVox containers accept connections from their own PC only; to serve another machine, remove "
+    "127.0.0.1: from the port line in docker/docker-compose.yml there (the server has no password)"
+)
 # A key press older than this before the recording started is not the start of this take.
 MAX_TAKE_LEAD_S = 10.0
 
@@ -125,7 +132,11 @@ class TranscriptionCycle:
         if not isinstance(url, str) or not _is_unreachable(exc, connecting=connecting):
             logger.error(message, exc_info=exc)
             return False
-        logger.warning("Transcription server not reachable at %s (%s: %s); %s", url, type(exc).__name__, exc, message)
+        remote = urlsplit(url).hostname not in ("127.0.0.1", "localhost", "::1")
+        hint = LOCAL_ONLY_HINT if remote and container_port(url) else ""
+        logger.warning(
+            "Transcription server not reachable at %s (%s: %s); %s%s", url, type(exc).__name__, exc, message, hint
+        )
         logger.debug("%s", message, exc_info=exc)
         return True
 

@@ -196,7 +196,7 @@ def test_custom_server_without_url_starts_on_parakeet_with_its_url():
     inference.server_url = "ws://stale:8000/v1/realtime"
     _fallback(inference, "cuda")
     assert inference.model == "parakeet-tdt-0.6b"
-    assert inference.server_url == "http://localhost:8002/v1/audio/transcriptions"
+    assert inference.server_url == "http://127.0.0.1:8002/v1/audio/transcriptions"
 
 
 def test_custom_server_without_url_starts_on_parakeet_on_cpu():

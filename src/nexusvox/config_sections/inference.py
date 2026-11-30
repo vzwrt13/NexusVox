@@ -4,18 +4,44 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+# The host ports of docker/docker-compose.yml, published on 127.0.0.1 only.
+CONTAINER_PORTS = frozenset({8002, 8003})
+
+
+def container_port(url: str) -> bool:
+    """Whether `url` names the port of one of the containers."""
+    try:
+        return urlsplit(url).port in CONTAINER_PORTS
+    except ValueError:  # not a port number: the request itself reports it
+        return False
+
+
+def loopback_url(url: str) -> str:
+    """`url` with `localhost` replaced by 127.0.0.1 when it points at a container port.
+
+    Windows tries ::1 first for `localhost`, where no container listens, so every request would wait for that
+    refused connection. Applied where a client takes its URL: the configured one is left as written.
+    """
+    if not container_port(url) or urlsplit(url).hostname != "localhost":  # `hostname` is lower-cased
+        return url
+    parts = urlsplit(url)
+    userinfo, at, _ = parts.netloc.rpartition("@")
+    return urlunsplit(parts._replace(netloc=f"{userinfo}{at}127.0.0.1:{parts.port}"))
+
 
 MODEL_REGISTRY: dict[str, dict[str, object]] = {
     "parakeet-tdt-0.6b": {
         "hf_name": "nvidia/parakeet-tdt-0.6b-v3",
-        "default_url": "http://localhost:8002/v1/audio/transcriptions",
+        "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Parakeet TDT 0.6B",
         "docker_profile": "parakeet",
         "word_timestamps": True,
         # Speaker detection for file uploads (the container's /v1/audio/diarization endpoint).
         "diarization": True,
-        "health_url": "http://localhost:8002/health",
+        "health_url": "http://127.0.0.1:8002/health",
         "description": "NVIDIA FastConformer-TDT — 25 European languages with auto language detection",
         "parameters": "600M",
         "architecture": "FastConformer-TDT",
@@ -35,11 +61,11 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
     },
     "whisper-large-v3-turbo": {
         "hf_name": "deepdml/faster-whisper-large-v3-turbo-ct2",
-        "default_url": "http://localhost:8003/v1/audio/transcriptions",
+        "default_url": "http://127.0.0.1:8003/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Whisper Large V3 Turbo",
         "docker_profile": "whisper",
-        "health_url": "http://localhost:8003/health",
+        "health_url": "http://127.0.0.1:8003/health",
         "description": "OpenAI Whisper Large V3 Turbo via faster-whisper — CTranslate2 optimized, 99 languages",
         "parameters": "809M",
         "architecture": "Transformer encoder-decoder (CTranslate2)",

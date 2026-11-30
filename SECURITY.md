@@ -57,8 +57,10 @@ operation involves capabilities that look alarming out of context:
 - **Local storage.** Transcriptions go into a SQLite database and recordings into
   an audio directory, both unencrypted, both readable by anything running as your
   user. Everything you have ever dictated is in there.
-- **Optional inference containers.** The GPU backends listen on `localhost` ports
-  8000–8003 and are likewise unauthenticated.
+- **Optional inference containers.** The GPU backends are published on `127.0.0.1`
+  ports 8002 and 8003, so only this PC reaches them; they are likewise
+  unauthenticated. Removing `127.0.0.1:` from `docker/docker-compose.yml` opens
+  them, without a password, to your network.
 - **Network.** No telemetry, no accounts, no cloud transcription. The outbound
   traffic is downloading model weights from Hugging Face on first use, whatever
   Docker does when building images, and one more thing you start yourself: the

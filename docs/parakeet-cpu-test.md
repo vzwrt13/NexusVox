@@ -32,7 +32,7 @@ python scripts/parakeet_cpu_bench.py fleurs --threads 4 --long-minutes 5
 # the 40 s experiment below
 python scripts/parakeet_cpu_bench.py fleurs --max-direct-s 40 --long-minutes 0
 # GPU container (cd docker && docker compose --profile parakeet up), same clips
-python scripts/parakeet_cpu_bench.py fleurs --gpu-url http://localhost:8002/v1/audio/transcriptions
+python scripts/parakeet_cpu_bench.py fleurs --gpu-url http://127.0.0.1:8002/v1/audio/transcriptions
 ```
 
 ## Results
@@ -97,7 +97,7 @@ on average, 11-12 per language), so each language has many items over 20 s inste
 ships. "Short" is every single FLEURS clip (50-60 per language, all up to ~20 s). "Raw" is the model
 output, normalised (lowercase, no punctuation). "Pipeline" is the same output after
 `pipeline.process_text` with the maintainer's `config.toml` (numbers as digits, dictionary, snippets),
-normalised the same way. GPU = the Docker Parakeet container at `localhost:8002`.
+normalised the same way. GPU = the Docker Parakeet container at `127.0.0.1:8002`.
 
 | Lang | CPU short raw / pipeline | GPU short raw / pipeline | CPU long raw / pipeline | GPU long raw / pipeline |
 |---|---|---|---|---|

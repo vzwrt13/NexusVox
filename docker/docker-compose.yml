@@ -15,7 +15,7 @@ services:
               count: 1
               capabilities: [ gpu ]
     ports:
-      - "8002:8000"
+      - "127.0.0.1:8002:8000"  # this PC only: the server has no password
     volumes:
       - huggingface-cache:/root/.cache/huggingface
     ipc: host
@@ -37,7 +37,7 @@ services:
               count: 1
               capabilities: [ gpu ]
     ports:
-      - "8003:8000"
+      - "127.0.0.1:8003:8000"  # this PC only: the server has no password
     volumes:
       - huggingface-cache:/root/.cache/huggingface
     ipc: host

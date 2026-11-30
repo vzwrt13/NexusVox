@@ -193,3 +193,39 @@ def test_container_stopped_when_dictation_runs_parakeet_on_the_cpu(docker, monke
         pass
     docker.start_profile.assert_called_once()
     docker.stop_profile.assert_called_once_with("parakeet")
+
+
+@pytest.mark.parametrize(
+    ("pro_installed", "notice"),
+    [(False, "Speaker separation comes with NexusVox Pro."), (True, "")],
+)
+def test_the_installed_app_never_tries_the_container(docker, monkeypatch, caplog, pro_installed, notice):
+    monkeypatch.setattr(sf, "is_frozen", lambda: True)
+    monkeypatch.setattr(sf, "probe_server", lambda url: pytest.fail("no probe in the installed app"))
+    monkeypatch.setattr(sf, "_start", lambda *a: pytest.fail("no start in the installed app"))
+    config = _config()
+    with sf.speaker_detection_job(config, wanted=True, what="meeting", pro_installed=pro_installed) as job:
+        assert job.config is config
+        assert job.notice == notice
+        assert job.failed  # so the transcription adds no note of its own
+    assert docker.method_calls == []
+    assert "Docker" not in caplog.text
+
+
+def test_the_installed_app_is_unchanged_when_the_engine_detects_speakers(docker, monkeypatch):
+    monkeypatch.setattr(sf, "is_frozen", lambda: True)
+    config = _config("parakeet-tdt-0.6b", device="cuda")
+    with sf.speaker_detection_job(config, wanted=True) as job:
+        assert job.config is config
+        assert job.notice == ""
+        assert not job.failed
+
+
+def test_a_source_checkout_still_starts_the_container_with_pro_installed(docker, monkeypatch):
+    monkeypatch.setattr(sf, "is_frozen", lambda: False)
+    monkeypatch.setattr(sf, "probe_server", lambda url: False)
+    with sf.speaker_detection_job(_config(), wanted=True, pro_installed=True) as job:
+        assert job.started_container
+        assert job.notice
+    docker.start_profile.assert_called_once_with("parakeet")
+    docker.stop_profile.assert_called_once_with("parakeet")

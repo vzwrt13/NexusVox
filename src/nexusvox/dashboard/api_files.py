@@ -182,6 +182,7 @@ class FilesMixin(DashboardState):
                     wanted=detect,
                     what="upload",
                     active_model=lambda: self._config.inference.model,
+                    pro_installed=self.extensions.has_pro(),
                 ) as speakers:
                     result = self._transcribe_wav_chunks(
                         audio,

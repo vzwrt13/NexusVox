@@ -42,6 +42,8 @@ API_VERSION = 1
 ENTRY_POINT_GROUP = "nexusvox.extensions"
 # Developer switch: exactly "1" starts the app without any entry-point extension (docs/EXTENSIONS.md).
 DISABLE_ENV_VAR = "NEXUSVOX_NO_EXTENSIONS"
+# The `name` of the NexusVox Pro extension; the core never imports it, it only asks whether it is loaded.
+PRO_EXTENSION_NAME = "nexusvox-pro"
 # How long a dictation or selection hook may take before its result is dropped and the text stays as it was.
 HOOK_TIMEOUT_S = 3.0
 # A selection command may wait for a local language model; nobody types meanwhile and the core polish allows longer.
@@ -535,6 +537,10 @@ class ExtensionRegistry:
             self._targets.update({t.id: t for t in builtin_export_targets(self.display_texts)})
         except Exception:
             logger.exception("The built-in export targets could not be registered; continuing without them")
+
+    def has_pro(self) -> bool:
+        """True when the NexusVox Pro extension is loaded (licensed or not)."""
+        return any(e.name == PRO_EXTENSION_NAME for e in self.extensions)
 
     # ---- Hook: file upload transcribed ---------------------------------------
 

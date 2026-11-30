@@ -1305,3 +1305,27 @@ def test_transcribing_the_folder_being_recorded_is_refused_whatever_the_file_tim
 
     assert not result["ok"] and "still being recorded" in result["error"]
     assert (folder / "mic.wav").exists() and (folder / "system.wav").exists()
+
+
+@pytest.mark.parametrize(
+    ("with_pro", "expected"),
+    [(False, ["Speaker separation comes with NexusVox Pro."]), (True, [])],
+)
+def test_the_installed_app_shows_at_most_one_short_speaker_note(meeting_api, tmp_path, monkeypatch, with_pro, expected):
+    api, _ = meeting_api
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
+    api._config.inference.device = "cpu"  # the engine cannot detect speakers
+    if with_pro:
+
+        class Pro(Extension):
+            name = "nexusvox-pro"
+            api_version = 1
+
+        assert api.extensions.add(Pro)
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    result = api.transcribe_meeting(folder)
+
+    assert result["ok"]
+    assert result["notes"] == expected

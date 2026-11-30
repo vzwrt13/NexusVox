@@ -6,9 +6,12 @@ config for it, starts the Parakeet container when it is not running (and stops i
 started it), and returns a short notice for the user. Dictation never sees any of this: it keeps the active model,
 and the job's config is a copy.
 
-When the container cannot be had (no NVIDIA GPU, Docker missing, the installed app, not enough VRAM) the job keeps
+When the container cannot be had (no NVIDIA GPU, Docker missing, not enough VRAM) the job keeps
 the user's own model: Parakeet on the CPU cannot detect speakers either, so switching would only change the
 language coverage. The reason is logged and shown in the notice, and the transcript has no speaker labels.
+
+The installed app ships no containers, so there it never tries one: the job keeps the user's model, and the notice
+only says that speaker separation comes with Pro (nothing with Pro installed, which asks for the count itself).
 """
 
 from __future__ import annotations
@@ -21,12 +24,14 @@ from dataclasses import dataclass, replace
 
 from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, cuda_available, resolve_device
 from ..system import docker_ctl
+from ..system.paths import is_frozen
 from ..transcribers.auto_parakeet import health_url_for, probe_server, warm_up_server
 from .file_transcribe import NO_SPEAKER_LABELS
 
 logger = logging.getLogger(__name__)
 
 HEALTH_TIMEOUT_S = 120.0
+INSTALLED_APP_NOTICE = "Speaker separation comes with NexusVox Pro."
 
 
 @dataclass
@@ -98,6 +103,7 @@ def speaker_detection_job(
     wanted: bool,
     what: str = "job",
     active_model: Callable[[], str] | None = None,
+    pro_installed: bool = False,
 ) -> Iterator[SpeakerJob]:
     """Settle which model audio that wants speaker detection is transcribed with; blocking.
 
@@ -105,11 +111,18 @@ def speaker_detection_job(
     (Parakeet on the CPU does not, so it takes the container path like Whisper). Else
     Parakeet on its GPU container, when it answers or can be started (stopped again on exit if started here), or
     the unchanged `config` with a notice saying why not. `what` ("meeting", "upload") goes into the notice.
+    The installed app (`is_frozen`) never probes or starts the container: the job is `failed`, with
+    `INSTALLED_APP_NOTICE`, or no notice when `pro_installed`.
     `active_model()` names the dictation model at exit: when the user switched to Parakeet meanwhile, the
     container is now dictation's server and stays up.
     """
     if not wanted or runs_with_speaker_detection(config):
         yield SpeakerJob(config)
+        return
+
+    if is_frozen():
+        logger.info("No speaker detection for the %s in the installed app", what)
+        yield SpeakerJob(config, "" if pro_installed else INSTALLED_APP_NOTICE, failed=True)
         return
 
     info = MODEL_REGISTRY[DEFAULT_MODEL]

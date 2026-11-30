@@ -81,6 +81,10 @@ class FileTranscript:
     # `None` for a meeting and in every later view of the row). The file is deleted when the hooks have returned:
     # read it inside the hook; do not keep the path or copy the audio unless the user asked for that. Also additive.
     audio_path: Path | None = None
+    # True when the speaker detection request for this transcription succeeded, so one speaker (or none) is what the
+    # GPU server heard; False when detection was not wanted, unavailable, skipped or failed. Set only for
+    # `on_file_transcribed`: it is not stored, so every later view of the row says False. Also additive.
+    speaker_detection_ran: bool = False
 
     @property
     def best_text(self) -> str:
@@ -96,7 +100,9 @@ def _speaker_names_from_json(raw: str | None) -> dict[int, str]:
 
 
 def file_transcript_from_record(record: FileTranscription) -> FileTranscript:
-    """The hook view of a `file_transcriptions` row (`audio_path` stays None: the upload worker sets it)."""
+    """The hook view of a `file_transcriptions` row. `audio_path` and `speaker_detection_ran` are not stored and
+    keep their defaults: the job that made the row sets them.
+    """
     words: list[Word] = []
     if record.words:
         try:

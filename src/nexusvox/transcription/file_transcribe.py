@@ -225,6 +225,7 @@ async def transcribe_file(
     words: list[Word] = []
     notes: list[str] = []
     words_complete = True  # every word of every chunk's text came back with its timing
+    speaker_detection_ran = False
     offset_s = 0.0  # start of the current chunk on the file's timeline
     try:
         for i, wav_bytes in enumerate(wav_chunks):
@@ -268,7 +269,7 @@ async def transcribe_file(
                 # one GPU, so a request made alongside the chunks would eat into a chunk's timeout.
                 if on_progress:
                     on_progress("diarizing")
-                turns, problem = await _diarize_file(transcriber, wav_chunks)
+                turns, problem, speaker_detection_ran = await _diarize_file(transcriber, wav_chunks)
                 if problem:
                     notes.append(problem)
                 else:
@@ -284,11 +285,15 @@ async def transcribe_file(
     combined.plain_text = plain_text
     combined.words = words
     combined.notes = notes
+    combined.speaker_detection_ran = speaker_detection_ran
     return combined
 
 
-async def _diarize_file(transcriber: BaseTranscriber, wav_chunks: Sequence[bytes]) -> tuple[list[SpeakerTurn], str]:
-    """Speaker turns for the whole file, or no turns and a note saying why there are none.
+async def _diarize_file(
+    transcriber: BaseTranscriber, wav_chunks: Sequence[bytes]
+) -> tuple[list[SpeakerTurn], str, bool]:
+    """Speaker turns for the whole file, or no turns and a note saying why there are none; last, whether the
+    request was answered.
 
     The whole file goes to the server in one request, so speaker numbers stay the same across
     the 60 s transcription chunks. The timeout starts once this app's previous request is done.
@@ -303,10 +308,10 @@ async def _diarize_file(transcriber: BaseTranscriber, wav_chunks: Sequence[bytes
 
             reason = f"timed out after {timeout:.0f} s" if isinstance(exc, httpx.TimeoutException) else str(exc)
             reason = reason or type(exc).__name__
-            return [], f"Speaker detection failed ({reason}); {NO_SPEAKER_LABELS}"
+            return [], f"Speaker detection failed ({reason}); {NO_SPEAKER_LABELS}", False
     if not turns:
-        return [], f"Speaker detection found no speakers; {NO_SPEAKER_LABELS}"
-    return turns, ""
+        return [], f"Speaker detection found no speakers; {NO_SPEAKER_LABELS}", True
+    return turns, "", True
 
 
 def _whole_file_wav(wav_chunks: Sequence[bytes]) -> tuple[io.BytesIO, float]:

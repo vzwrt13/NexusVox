@@ -103,6 +103,8 @@ class TranscriptionResult:
         self.confidence: float | None = None
         # Per-word timing; empty for engines that do not report it.
         self.words: list[Word] = []
+        # A file job's speaker detection request was answered (also when the answer named no speaker).
+        self.speaker_detection_ran = False
         # Human-readable problems (a chunk that timed out, ...) to show next to the result.
         self.notes: list[str] = []
         self._logprobs: list[float] = []

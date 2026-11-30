@@ -518,6 +518,7 @@ async def test_diarize_labels_the_transcript_with_one_call_over_the_whole_file(m
     assert timeout == diarization_timeout(1.5)
     assert result.text == "Speaker 1: Hello there.\n\nSpeaker 2: Hi! How are you?"
     assert [w.speaker for w in result.words] == [1, 1, 2, 2, 2, 2]
+    assert result.speaker_detection_ran is True
     assert result.words[3].start == 1.1  # still shifted to the file's timeline
     assert result.notes == []
 
@@ -536,6 +537,7 @@ async def test_without_diarize_the_server_is_not_asked_for_speakers(monkeypatch)
     assert transcriber.diarize_calls == []
     assert result.text == "hi"
     assert result.words[0].speaker is None
+    assert result.speaker_detection_ran is False
 
 
 @pytest.mark.asyncio
@@ -551,6 +553,7 @@ async def test_a_recording_over_the_detection_cap_skips_speaker_detection_with_a
     result = await ft.transcribe_file([_silent_wav(1.0)], InferenceConfig(model="parakeet-tdt-0.6b"), diarize=True)
 
     assert transcriber.diarize_calls == []  # no request was sent
+    assert result.speaker_detection_ran is False
     assert result.text == "hi"
     assert len(result.notes) == 1
     assert "Speaker detection skipped" in result.notes[0] and "longer than" in result.notes[0]
@@ -580,6 +583,7 @@ async def test_failed_speaker_detection_keeps_the_plain_transcript_with_a_note(m
     assert all(w.speaker is None for w in result.words)
     assert len(result.notes) == 1
     assert "Speaker detection failed" in result.notes[0] and expected in result.notes[0]
+    assert result.speaker_detection_ran is False
     assert transcriber.disconnect_calls == 1
 
 
@@ -596,6 +600,7 @@ async def test_no_turns_found_keeps_the_plain_transcript_with_a_note(monkeypatch
 
     assert result.text == "hi"
     assert result.notes == ["Speaker detection found no speakers; the transcript has no speaker labels."]
+    assert result.speaker_detection_ran is True  # the server answered
 
 
 @pytest.mark.asyncio
@@ -783,6 +788,7 @@ async def test_model_with_speaker_detection_but_a_client_without_it_is_not_told_
     assert result.notes == [
         "Speaker detection is not available with this server; the transcript has no speaker labels."
     ]
+    assert result.speaker_detection_ran is False
 
 
 @pytest.mark.asyncio

@@ -103,6 +103,7 @@ class MeetingTranscriptMixin(DashboardState):
         plain: dict[str, str] = {}
         incomplete: list[str] = []
         confidences: list[float] = []
+        speaker_detection_ran = False  # only the system track asks for speakers
         tracks_16k: dict[str, Path] = {}
         levels: dict[str, list] = {}  # each track's loudness steps, for lining the tracks up
         chunk_s = MAX_CHUNK_MS // 1000
@@ -147,6 +148,7 @@ class MeetingTranscriptMixin(DashboardState):
                 except Exception as exc:
                     logger.error("Transcription failed for meeting %s: %s", folder, exc)
                     return {"ok": False, "error": f"Transcription failed: {exc}"}
+                speaker_detection_ran = speaker_detection_ran or result.speaker_detection_ran
                 done_chunks += len(chunks)
                 del chunks  # one track's chunks at a time
                 alone = f"everyone on it is shown as {numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}."
@@ -243,6 +245,7 @@ class MeetingTranscriptMixin(DashboardState):
             speaker_names={SPEAKER_OWN: self._config.meeting.own_voice_label},
             kind="meeting",
             audio_path=self._stored_audio_path(mix_path) if mix_path else None,
+            speaker_detection_ran=speaker_detection_ran,
         )
         # The recorded tracks are the only audio there is when the mix could not be written: keep them then.
         if result.get("ok") and (mix_path is not None or not store_audio):

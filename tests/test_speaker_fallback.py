@@ -193,3 +193,51 @@ def test_container_stopped_when_dictation_runs_parakeet_on_the_cpu(docker, monke
         pass
     docker.start_profile.assert_called_once()
     docker.stop_profile.assert_called_once_with("parakeet")
+
+
+@pytest.mark.parametrize(
+    ("licensed", "notice"),
+    [
+        (None, "Speaker separation comes with NexusVox Pro; the transcript has no speaker labels."),
+        (False, "Speaker separation needs a valid NexusVox Pro licence; the transcript has no speaker labels."),
+        (True, ""),
+    ],
+)
+def test_the_installed_app_never_starts_the_container(docker, monkeypatch, caplog, licensed, notice):
+    monkeypatch.setattr(sf, "is_frozen", lambda: True)
+    monkeypatch.setattr(sf, "probe_server", lambda url: False)
+    config = _config()
+    with sf.speaker_detection_job(config, wanted=True, what="meeting", pro_licensed=lambda: licensed) as job:
+        assert job.config is config
+        assert job.notice == notice
+        assert job.failed  # so the transcription adds no note of its own
+        assert job.installed_app
+    assert docker.method_calls == []
+    assert "Docker" not in caplog.text
+
+
+def test_the_installed_app_uses_a_container_that_already_runs(docker, monkeypatch):
+    monkeypatch.setattr(sf, "is_frozen", lambda: True)
+    monkeypatch.setattr(sf, "probe_server", lambda url: True)
+    with sf.speaker_detection_job(_config(), wanted=True, what="meeting") as job:
+        assert job.config.model == "parakeet-tdt-0.6b"
+        assert job.notice == "This meeting uses Parakeet for speaker detection."
+        assert not job.installed_app
+    assert docker.method_calls == []
+
+
+@pytest.mark.parametrize(("frozen", "up", "offered"), [(False, False, True), (True, False, False), (True, True, True)])
+def test_the_fallback_is_offered_when_it_can_run(docker, monkeypatch, frozen, up, offered):
+    monkeypatch.setattr(sf, "is_frozen", lambda: frozen)
+    monkeypatch.setattr(sf, "probe_server", lambda url: up)
+    assert sf.fallback_available(_config()) is offered
+
+
+def test_a_source_checkout_still_starts_the_container_with_pro_installed(docker, monkeypatch):
+    monkeypatch.setattr(sf, "is_frozen", lambda: False)
+    monkeypatch.setattr(sf, "probe_server", lambda url: False)
+    with sf.speaker_detection_job(_config(), wanted=True, pro_licensed=lambda: True) as job:
+        assert job.started_container
+        assert job.notice
+    docker.start_profile.assert_called_once_with("parakeet")
+    docker.stop_profile.assert_called_once_with("parakeet")

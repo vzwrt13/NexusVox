@@ -80,6 +80,7 @@ class MeetingTranscriptMixin(DashboardState):
                 wanted=wants_speakers,
                 what="meeting",
                 active_model=lambda: self._config.inference.model,
+                pro_licensed=self.extensions.pro_licensed,
             )
         )
         try:
@@ -152,7 +153,12 @@ class MeetingTranscriptMixin(DashboardState):
                 notes.extend(f"{label}: {n.replace(NO_SPEAKER_LABELS, alone)}" for n in result.notes)
                 words[name] = list(result.words)
                 detected = any(w.speaker is not None for w in result.words)
-                if detect_speakers and not detected and not any(alone in n for n in notes):
+                if (
+                    detect_speakers
+                    and not detected
+                    and not speakers.installed_app
+                    and not any(alone in n for n in notes)
+                ):
                     notes.append(f"{label}: Speaker detection gave no speakers; {alone}")
                 # Detection labels `text` "Speaker N: ..."; the meeting writes its own labels from the words.
                 plain[name] = result.plain_text or result.text

@@ -1607,3 +1607,14 @@ def test_get_device_reports_the_device_the_transcriber_really_uses(
 
 def test_get_device_active_is_unknown_without_a_running_app(session_factory):
     assert DashboardAPI(session_factory, Config()).get_device()["active"] is None
+
+
+def test_the_installed_app_offers_no_speaker_fallback_without_a_container(flask_client, monkeypatch):
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url: False)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.MODEL_REGISTRY", {})  # no model has the flag
+
+    data = flask_client.get("/api/models/current").get_json()
+
+    assert data["diarization_fallback"] is False
+    assert data["diarization_hint"].startswith("Speaker separation comes with NexusVox Pro")

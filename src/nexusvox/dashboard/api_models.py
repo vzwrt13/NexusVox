@@ -16,6 +16,7 @@ from ..config import (
 from ..system.paths import models_dir
 from ..transcription import model_download
 from ..transcription.diarization import speaker_detection_models
+from ..transcription.speaker_fallback import fallback_available, installed_app_notice
 from .api_base import DashboardState, logger
 
 # How long a model's downloaded-or-not answer is reused (seconds).
@@ -77,15 +78,19 @@ class ModelsMixin(DashboardState):
         # container, so the in-process CPU engine cannot. Without a running app, assume the container.
         transcriber = self._get_transcriber() if self._get_transcriber else None
         engine_can = transcriber.supports_diarization if transcriber else True
+        hint = transcriber.no_diarization_reason if flagged and not engine_can else ""
+        fallback = not flagged and fallback_available(self._config.inference)
+        if not flagged and not fallback:  # the installed app without a running container
+            hint = installed_app_notice(self.extensions.pro_licensed()) or "Speaker detection needs the GPU container."
         # `diarization`: the upload dialog's speaker detection works with this model; `diarization_models`
         # names the models it works with, and `diarization_hint` says why it is off for a model that has it.
         return {
             "model": model,
             "diarization": flagged and engine_can,
-            # A model without the flag still gets speakers on an upload: the job runs on Parakeet instead.
-            "diarization_fallback": not flagged,
+            # A model without the flag still gets speakers on an upload when the job can run on Parakeet instead.
+            "diarization_fallback": fallback,
             "diarization_models": speaker_detection_models(),
-            "diarization_hint": transcriber.no_diarization_reason if flagged and not engine_can else "",
+            "diarization_hint": hint,
         }
 
     def set_model(self, model_id: str) -> dict:

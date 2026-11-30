@@ -35,6 +35,14 @@ factory, in `on_file_transcribed` and in every other hook: the exit is logged an
 that does not override a text hook (`on_dictation`, `on_selection_command`, `display_text`, ...) is not called for it
 and costs nothing.
 
+### The reserved name `nexusvox-pro`
+
+The name `nexusvox-pro` belongs to NexusVox Pro; do not use it. It matters in the installed app while no speaker
+detection container is running: without that extension the core's speaker note says speaker separation comes with
+NexusVox Pro. With it, the core calls the `available` checks of its upload actions with upload id 0: when all answer
+True it counts as licensed and no note is shown; otherwise (or with no such check) the note says a valid licence is
+needed.
+
 ## Starting without extensions (developers)
 
 To test the plain Free app while an extension package stays installed (for example an editable install in

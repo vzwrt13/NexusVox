@@ -1104,6 +1104,29 @@ def test_the_hook_learns_whether_speaker_detection_ran_on_the_system_track(meeti
     assert result["text"] == "Speaker 2: hello\n\nSpeaker 1: good"
 
 
+@pytest.mark.parametrize(("speakers", "ran"), [((1,), True), ((1, 2), False)])
+def test_speakers_dropped_for_missing_word_timing_are_not_reported_as_heard(meeting_api, tmp_path, speakers, ran):
+    api, hook = meeting_api
+
+    def untimed_microphone(chunks, **kwargs):
+        result = TranscriptionResult()
+        if kwargs["diarize"]:
+            result.words = [Word(f"word{s}", float(s), s + 0.3, s) for s in speakers]
+            result.finalize(text=" ".join(x.word for x in result.words))
+            result.speaker_detection_ran = True
+        else:
+            result.finalize(text="good")
+        return result
+
+    api._transcribe_wav_chunks = untimed_microphone
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    assert api.transcribe_meeting(folder)["ok"]
+    (seen,) = hook.seen
+    assert seen.speaker_detection_ran is ran
+
+
 def test_custom_own_voice_label_is_used_for_the_microphone(meeting_api, tmp_path):
     api, _ = meeting_api
     _diarized_system.calls = 0

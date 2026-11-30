@@ -190,7 +190,10 @@ class MeetingTranscriptMixin(DashboardState):
                     f"Word timing is missing or incomplete for {' and '.join(incomplete)}, so the meeting is "
                     "not interleaved by time: each track's text follows the other."
                 )
-                if any(w.speaker is not None for w in words.get("system", [])):
+                heard = {w.speaker for w in words.get("system", []) if w.speaker is not None}
+                if len(heard) > 1:  # hooks must not take the one label left for what the server heard
+                    speaker_detection_ran = False
+                if heard:
                     notes.append(
                         "The detected speakers could not be used without the word timing; everyone on the system "
                         f"audio is shown as {numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}."

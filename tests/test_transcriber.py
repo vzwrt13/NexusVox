@@ -303,6 +303,16 @@ async def test_diarize_posts_the_whole_file_to_the_diarization_endpoint(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("payload", [{}, {"segments": None}, {"segments": [{"speaker": 0}]}])
+async def test_an_unreadable_speaker_detection_answer_is_a_failure(monkeypatch, payload):
+    _patch_httpx(monkeypatch, payload)
+    transcriber = OpenAIHttpTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"))
+
+    with pytest.raises(ValueError):
+        await transcriber.diarize(b"RIFF-wav", timeout=1.0)
+
+
+@pytest.mark.asyncio
 async def test_engines_without_speaker_detection_refuse_to_diarize():
     from nexusvox.transcription.transcriber import BaseTranscriber, VoxtralRealtimeTranscriber
 

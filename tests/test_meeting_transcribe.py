@@ -1077,6 +1077,56 @@ def test_system_track_speakers_become_speaker_2_and_up(meeting_api, db, tmp_path
     assert [x["speaker"] for x in stored] == [2, 3, 4, 1, 1]
 
 
+@pytest.mark.parametrize("ran", [True, False])
+def test_the_hook_learns_whether_speaker_detection_ran_on_the_system_track(meeting_api, tmp_path, ran):
+    api, hook = meeting_api
+    asked: list[bool] = []
+
+    def one_other_voice(chunks, **kwargs):
+        asked.append(kwargs["diarize"])
+        result = TranscriptionResult()
+        result.words = [Word("hello", 1.0, 1.3, 1 if ran else None)] if kwargs["diarize"] else [w("good", 6.0)]
+        result.finalize(text=result.words[0].word)
+        result.speaker_detection_ran = ran and kwargs["diarize"]
+        return result
+
+    api._transcribe_wav_chunks = one_other_voice
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    result = api.transcribe_meeting(folder)
+
+    assert result["ok"]
+    assert asked == [False, True]
+    (seen,) = hook.seen
+    assert seen.speaker_detection_ran is ran
+    # The words are the same either way: only the flag tells the two apart.
+    assert result["text"] == "Speaker 2: hello\n\nSpeaker 1: good"
+
+
+@pytest.mark.parametrize(("speakers", "ran"), [((1,), True), ((1, 2), False)])
+def test_speakers_dropped_for_missing_word_timing_are_not_reported_as_heard(meeting_api, tmp_path, speakers, ran):
+    api, hook = meeting_api
+
+    def untimed_microphone(chunks, **kwargs):
+        result = TranscriptionResult()
+        if kwargs["diarize"]:
+            result.words = [Word(f"word{s}", float(s), s + 0.3, s) for s in speakers]
+            result.finalize(text=" ".join(x.word for x in result.words))
+            result.speaker_detection_ran = True
+        else:
+            result.finalize(text="good")
+        return result
+
+    api._transcribe_wav_chunks = untimed_microphone
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    assert api.transcribe_meeting(folder)["ok"]
+    (seen,) = hook.seen
+    assert seen.speaker_detection_ran is ran
+
+
 def test_custom_own_voice_label_is_used_for_the_microphone(meeting_api, tmp_path):
     api, _ = meeting_api
     _diarized_system.calls = 0

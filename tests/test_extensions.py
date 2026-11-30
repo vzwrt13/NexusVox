@@ -24,6 +24,7 @@ from nexusvox.extensions import (
     ExtensionRegistry,
     FileTranscript,
     UploadAction,
+    file_transcript_from_record,
 )
 from nexusvox.transcription.transcriber import TranscriptionResult, Word
 
@@ -489,6 +490,26 @@ def test_a_hook_that_ignores_the_audio_is_unaffected(ext_client, dummy, sample_w
     assert job["result"]["extensions"] == {"dummy": {"words": 4, "note": "Dummy saw it."}}
     (seen,) = dummy.seen
     assert seen.text == "hello from the file"
+
+
+@pytest.mark.parametrize("ran", [True, False])
+def test_an_upload_hook_learns_whether_speaker_detection_ran(ext_client, db, dummy, sample_wav_bytes, monkeypatch, ran):
+    result = TranscriptionResult()
+    result.finalize(text="hello")
+    result.speaker_detection_ran = ran
+
+    async def fake_transcribe(wav, cfg, **kwargs):
+        return result
+
+    monkeypatch.setattr("nexusvox.dashboard.api_files.transcribe_file", fake_transcribe)
+
+    job = upload(ext_client, sample_wav_bytes)
+
+    assert job["state"] == "done", job["error"]
+    (seen,) = dummy.seen
+    assert seen.speaker_detection_ran is ran
+    # Not stored: a later view of the row cannot tell.
+    assert file_transcript_from_record(db.get_file_transcription(seen.id)).speaker_detection_ran is False
 
 
 def test_the_audio_path_defaults_to_none():

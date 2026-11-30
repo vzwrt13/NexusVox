@@ -103,6 +103,8 @@ class TranscriptionResult:
         self.confidence: float | None = None
         # Per-word timing; empty for engines that do not report it.
         self.words: list[Word] = []
+        # A file job's speaker detection request was answered (also when the answer named no speaker).
+        self.speaker_detection_ran = False
         # Human-readable problems (a chunk that timed out, ...) to show next to the result.
         self.notes: list[str] = []
         self._logprobs: list[float] = []
@@ -492,7 +494,12 @@ class OpenAIHttpTranscriber(BaseTranscriber):
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(url, files={"file": ("audio.wav", wav, "audio/wav")})
             response.raise_for_status()
-            return parse_turns(response.json().get("segments"))
+            segments = response.json().get("segments")
+        turns = parse_turns(segments)
+        # An answer that cannot be read is a failure, not "no speakers": only an empty list says that.
+        if not isinstance(segments, list) or (segments and not turns):
+            raise ValueError("the server's answer has no readable speaker segments")
+        return turns
 
     @property
     def connected(self) -> bool:

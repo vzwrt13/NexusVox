@@ -227,18 +227,26 @@ class FilesMixin(DashboardState):
                 cleanup_level=cleanup_level,
                 processing_ms=int((time.monotonic() - started) * 1000),
                 hook_audio_path=audio.path,
+                speaker_detection_ran=result.speaker_detection_ran,
             )
         finally:
             audio.close()
 
     def _store_file_transcription(
-        self, filename: str, notes: list[str], progress, *, hook_audio_path: Path | None = None, **fields
+        self,
+        filename: str,
+        notes: list[str],
+        progress,
+        *,
+        hook_audio_path: Path | None = None,
+        speaker_detection_ran: bool = False,
+        **fields,
     ) -> dict:
         """Save a finished file transcription, run the extension hook and build the job result (blocking).
 
         `fields` go to `Database.save_file_transcription`; the language is detected from the text.
         `hook_audio_path` is the audio file the extension hooks may read (`FileTranscript.audio_path`); it is not
-        stored, and the caller keeps it until this returns.
+        stored, and the caller keeps it until this returns. `speaker_detection_ran` goes to the hooks the same way.
         """
         if progress:
             progress("saving")
@@ -260,7 +268,11 @@ class FilesMixin(DashboardState):
 
         extension_results: dict = {}
         try:
-            transcript = replace(file_transcript_from_record(record), audio_path=hook_audio_path)
+            transcript = replace(
+                file_transcript_from_record(record),
+                audio_path=hook_audio_path,
+                speaker_detection_ran=speaker_detection_ran,
+            )
             extension_results, extension_notes = self.extensions.file_transcribed(transcript)
             notes.extend(extension_notes)
         except Exception as exc:  # the transcript is stored; extensions are an extra

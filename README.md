@@ -128,6 +128,8 @@ pip install -e .
 python -m nexusvox
 ```
 
+The inference servers are local-only (published on `127.0.0.1`: Parakeet 8002, Whisper 8003). For LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml`, at your own risk: they have no password.
+
 Parakeet is the default because it is both the fastest and the most accurate model measured (see [Performance](#performance)) and needs only ~2 GB of VRAM. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
 
 ### CPU

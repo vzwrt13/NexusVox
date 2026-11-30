@@ -49,7 +49,7 @@ def test_incompatible_model_uses_running_container(docker, monkeypatch, model):
     with sf.speaker_detection_job(config, wanted=True, what="meeting") as job:
         assert job.config.model == "parakeet-tdt-0.6b"
         assert job.config.device == "cuda"  # pinned to the server: no cold CPU engine
-        assert job.config.server_url.startswith("http://localhost:8002/")
+        assert job.config.server_url.startswith("http://127.0.0.1:8002/")
         assert job.notice == "This meeting uses Parakeet for speaker detection."
     assert config.model == model  # dictation's config is untouched
     docker.start_profile.assert_not_called()

@@ -60,7 +60,7 @@ def test_config_dataclass_defaults():
     assert cfg.hotkey.mode == "hold"
     assert cfg.audio.sample_rate == 16_000
     assert cfg.audio.chunk_size == 4096
-    assert cfg.inference.server_url == "http://localhost:8002/v1/audio/transcriptions"
+    assert cfg.inference.server_url == "http://127.0.0.1:8002/v1/audio/transcriptions"
     assert cfg.inference.transcription_delay_ms == 480
     assert cfg.inference.model == "parakeet-tdt-0.6b"
     assert cfg.database.path == "nexusvox.db"
@@ -153,7 +153,7 @@ def test_load_config_missing_sections_uses_defaults(tmp_path):
     assert cfg.audio.sample_rate == 16_000
     assert cfg.audio.chunk_size == 4096
     assert cfg.hotkey.modifiers == ["ctrl", "win"]
-    assert cfg.inference.server_url == "http://localhost:8002/v1/audio/transcriptions"
+    assert cfg.inference.server_url == "http://127.0.0.1:8002/v1/audio/transcriptions"
 
 
 def test_load_config_missing_keys_in_section_uses_defaults(tmp_path):
@@ -1012,7 +1012,7 @@ model = "{removed}"
         cfg = load_config(config_path)
 
     assert cfg.inference.model == "parakeet-tdt-0.6b"
-    assert cfg.inference.server_url == "http://localhost:8002/v1/audio/transcriptions"
+    assert cfg.inference.server_url == "http://127.0.0.1:8002/v1/audio/transcriptions"
     assert [r.getMessage() for r in caplog.records if removed in r.getMessage()] == [
         f"Model {removed!r} is no longer available; using parakeet-tdt-0.6b instead."
     ]

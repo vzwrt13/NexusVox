@@ -22,6 +22,7 @@ import websockets
 from websockets.connection import State
 
 from ..config import CUSTOM_PROTOCOLS, MODEL_REGISTRY, InferenceConfig, resolve_compute_type, resolve_device
+from ..config_sections.inference import loopback_url
 from ..system.logsetup import Text
 
 logger = logging.getLogger("nexusvox.transcriber")
@@ -228,7 +229,7 @@ class VoxtralRealtimeTranscriber(BaseTranscriber):
     """
 
     def __init__(self, config: InferenceConfig) -> None:
-        self._server_url = config.server_url
+        self._server_url = loopback_url(config.server_url)
         self._ws: websockets.ClientConnection | None = None
         self.model = "realtime"  # a custom server sets its own model_name
         if not _is_local_url(config.server_url):
@@ -420,7 +421,7 @@ class OpenAIHttpTranscriber(BaseTranscriber):
     supports_diarization = True
 
     def __init__(self, config: InferenceConfig) -> None:
-        self._server_url = config.server_url
+        self._server_url = loopback_url(config.server_url)
         self._audio_buffer = bytearray()
         self._sample_rate = 16_000
         self.model = MODEL_REGISTRY[config.model]["hf_name"]

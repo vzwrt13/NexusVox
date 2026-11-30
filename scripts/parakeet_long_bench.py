@@ -20,7 +20,7 @@ names given with --langs.
 Heavy CPU load: run it while nobody works on the machine.
 
     python scripts/parakeet_long_bench.py fleurs --target-s 45 --items 8
-    python scripts/parakeet_long_bench.py fleurs --config config.toml --gpu-url http://localhost:8002/v1/audio/transcriptions
+    python scripts/parakeet_long_bench.py fleurs --config config.toml --gpu-url http://127.0.0.1:8002/v1/audio/transcriptions
 """
 
 from __future__ import annotations

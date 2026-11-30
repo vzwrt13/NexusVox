@@ -13,7 +13,8 @@ from ..config import (
     resolve_device,
     save_config,
 )
-from ..system.paths import models_dir
+from ..system.paths import is_frozen, models_dir
+from ..transcribers.auto_parakeet import health_url_for, probe_server
 from ..transcription import model_download
 from ..transcription.diarization import speaker_detection_models
 from ..transcription.speaker_fallback import fallback_available, installed_app_notice
@@ -128,10 +129,12 @@ class ModelsMixin(DashboardState):
         """What the setup's model step and Settings > Models show before anything is downloaded.
 
         `hardware` is "gpu" (an NVIDIA GPU) or "cpu". `runs` is "local" (in this process), "docker" (the model's
-        container) or "custom" (the user's server); `backup` is set for engine "auto" on a GPU, whose CPU copy
-        transcribes while the container is down. `state` is "none" (nothing to download here), "missing", "downloading"
-        (with `progress` in percent, None when unknown), "ready" or "error" (with `error`, and `offline` when there was
-        no connection).
+        container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
+        and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes while the
+        container is down. The installed app never starts a container, so it says "docker" or `backup` only while a
+        GPU server answers (blocking probe). `state` is "none" (nothing to download here), "missing", "downloading"
+        (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with `error`, and
+        `offline` when there was no connection).
         """
         inference = self._config.inference
         model_id = inference.model
@@ -143,6 +146,8 @@ class ModelsMixin(DashboardState):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
+        if runs == "docker" and is_frozen() and not probe_server(health_url_for(inference)):
+            runs, backup = ("local" if local else "no_server"), False
         result: dict = {
             "hardware": "gpu" if cuda_available() else "cpu",
             "model": model_id,
@@ -159,7 +164,12 @@ class ModelsMixin(DashboardState):
             return result
         job = model_download.job(local)
         if job["state"] == "downloading":
-            result.update(state="downloading", progress=model_download.progress(local))
+            done = model_download.downloaded_bytes(local)
+            result.update(
+                state="downloading",
+                progress=model_download.progress(local, done),
+                downloaded_mb=done // 1_000_000,
+            )
         elif job["state"] == "error":
             # Before the probe: a download that broke off may have left the probe file, but not the rest.
             result.update(state="error", error=job["error"], offline=job["offline"])

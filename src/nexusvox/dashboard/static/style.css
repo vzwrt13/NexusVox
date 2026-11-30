@@ -655,6 +655,15 @@ canvas { width: 100% !important; max-height: 260px; }
 .model-download-progress::-webkit-progress-bar { background: var(--surface2); }
 .model-download-progress::-webkit-progress-value { background: var(--accent-light); transition: width 0.3s; }
 .model-download-progress::-moz-progress-bar { background: var(--accent-light); }
+/* No value: `appearance: none` drops the browser's own animation, so a band slides along the bar instead. */
+.model-download-progress:indeterminate {
+  background: linear-gradient(90deg, var(--surface2) 35%, var(--accent-light) 50%, var(--surface2) 65%);
+  background-size: 200% 100%;
+  animation: progress-slide 1.4s linear infinite;
+}
+.model-download-progress:indeterminate::-webkit-progress-bar { background: transparent; }
+.model-download-progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes progress-slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* Upload tab */
 .upload-zone {

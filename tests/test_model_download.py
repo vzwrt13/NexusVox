@@ -4,9 +4,11 @@ a hotkey press, and the dashboard's Download box. Nothing here downloads: the mo
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -174,6 +176,115 @@ def test_progress_counts_the_bytes_in_the_cache(monkeypatch, tmp_path):
     (blobs / "b").write_bytes(b"\0" * 5000)
     assert md.progress(PARAKEET) == 99  # never 100 before the load is done
     assert md.progress("custom-server") is None
+
+
+def _repo(monkeypatch, md, tmp_path, expected: int = 4000):
+    repo = tmp_path / "models--istupakov--parakeet-tdt-0.6b-v3-onnx"
+    (repo / "blobs").mkdir(parents=True)
+    monkeypatch.setattr(md, "hf_hub_cache", lambda: tmp_path)
+    monkeypatch.setitem(md.MODEL_REGISTRY[PARAKEET], "download_bytes", expected)
+    return repo
+
+
+def test_progress_sees_a_file_that_is_still_being_written(monkeypatch, tmp_path):
+    """On Windows the directory listing still says 0 bytes for it, which froze the bar at 0%."""
+    from nexusvox.transcription import model_download as md
+
+    repo = _repo(monkeypatch, md, tmp_path)
+    with open(repo / "blobs" / "a.incomplete", "wb") as handle:
+        handle.write(b"\0" * 1000)
+        handle.flush()
+        assert md.downloaded_bytes(PARAKEET) == 1000
+        handle.write(b"\0" * 1000)
+        handle.flush()
+        assert md.progress(PARAKEET) == 50
+
+
+def test_progress_keeps_a_finished_file_that_moved_to_the_snapshot(monkeypatch, tmp_path):
+    from nexusvox.transcription import model_download as md
+
+    repo = _repo(monkeypatch, md, tmp_path)
+    (repo / "snapshots" / "abc").mkdir(parents=True)
+    (repo / "snapshots" / "abc" / "encoder-model.int8.onnx").write_bytes(b"\0" * 3000)
+    (repo / "blobs" / "b.incomplete").write_bytes(b"\0" * 200)
+
+    assert md.progress(PARAKEET) == 80
+
+
+def test_progress_is_unknown_instead_of_stuck_at_zero(monkeypatch, tmp_path):
+    from nexusvox.transcription import model_download as md
+
+    repo = _repo(monkeypatch, md, tmp_path, expected=1_000_000)
+    assert md.progress(PARAKEET) is None  # nothing on disk yet
+    (repo / "blobs" / "config").write_bytes(b"\0" * 100)
+    assert md.progress(PARAKEET) is None  # under one percent
+
+
+def test_progress_ignores_the_partial_file_of_an_earlier_download(monkeypatch, tmp_path, ask_before_download):
+    md = ask_before_download
+    repo = _repo(monkeypatch, md, tmp_path)
+    stale = repo / "blobs" / "a.old.incomplete"
+    stale.write_bytes(b"\0" * 3000)
+    os.utime(stale, (time.time() - 3600, time.time() - 3600))
+    release = threading.Event()
+    md.start(PARAKEET, release.wait)
+    try:
+        (repo / "blobs" / "a.new.incomplete").write_bytes(b"\0" * 1000)
+        assert md.downloaded_bytes(PARAKEET) == 1000
+    finally:
+        release.set()
+        _wait_for(md, PARAKEET)
+
+
+def test_the_running_download_reports_percent_and_megabytes(
+    db, session_factory, ask_before_download, monkeypatch, patch_api, tmp_path
+):
+    md = ask_before_download
+    repo = _repo(monkeypatch, md, tmp_path, expected=10_000_000)
+    _on_disk(monkeypatch, md, False)
+    patch_api("cuda_available", lambda: False)
+    release = threading.Event()
+    engine = _Engine()
+    engine.download_model = release.wait
+    api = _api(db, session_factory, engine, model=PARAKEET, device="cpu")
+    api.start_model_download()
+    try:
+        got = api.get_model_download()
+        assert (got["state"], got["progress"], got["downloaded_mb"]) == ("downloading", None, 0)
+        (repo / "blobs" / "a.incomplete").write_bytes(b"\0" * 3_000_000)
+        got = api.get_model_download()
+        assert (got["progress"], got["downloaded_mb"]) == (30, 3)
+    finally:
+        release.set()
+        _wait_for(md, PARAKEET)
+
+
+# ── Installed app: no Docker text it cannot act on ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("frozen", "answers", "local", "expected"),
+    [
+        (True, False, PARAKEET, ("local", False)),  # a fresh install on an NVIDIA PC
+        (True, True, PARAKEET, ("docker", True)),  # a GPU server is answering
+        (False, False, PARAKEET, ("docker", True)),  # a source checkout starts the container itself
+        (True, False, None, ("no_server", False)),  # nothing to run on this PC
+        (True, True, None, ("docker", False)),
+        (False, False, None, ("docker", False)),
+    ],
+)
+def test_where_the_model_runs_on_a_gpu_pc(
+    db, session_factory, monkeypatch, patch_api, frozen, answers, local, expected
+):
+    patch_api("cuda_available", lambda: True)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: frozen)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: answers)
+    monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
+
+    api = _api(db, session_factory, _Engine(local_model=local), model=PARAKEET, device="cuda")
+    got = api.get_model_download()
+
+    assert (got["runs"], got["backup"]) == expected
 
 
 # ── Engines ─────────────────────────────────────────────────────────────────────────────────────
@@ -535,6 +646,47 @@ def test_the_box_shows_progress_ready_and_the_offline_error():
     assert got[1]["state"] == "ok"
     assert got[2] == {"state": "down", "text": "✕ offline, click Retry"}
     assert got[3] is None
+
+
+@needs_node
+def test_the_box_shows_megabytes_and_never_zero_percent():
+    got = _run_box_js(
+        'const base = { name: "Parakeet", size: "~670 MB", runs: "local", backup: false, state: "downloading" };'
+        "console.log(JSON.stringify(["
+        " describeModelDownload({ ...base, progress: null, downloaded_mb: 0 }),"
+        " describeModelDownload({ ...base, progress: null, downloaded_mb: 4 }),"
+        " describeModelDownload({ ...base, progress: 42, downloaded_mb: 281 })].map((l) => l.text)))"
+    )
+    assert got == [
+        "Downloading Parakeet...",
+        "Downloading Parakeet... 4 MB so far",
+        "Downloading Parakeet... 42% (281 MB)",
+    ]
+    assert "if (!d.progress) bar.removeAttribute" in MODELS_JS
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ".model-download-progress:indeterminate" in css and "@keyframes progress-slide" in css
+
+
+@needs_node
+@pytest.mark.parametrize("runs", ["local", "no_server"])
+def test_the_installed_app_texts_mention_no_docker(runs):
+    """The API answers `local` or `no_server` without backup in the installed app with no server."""
+    d = f'{{ name: "Parakeet", size: "~670 MB", runs: "{runs}", backup: false, state: "missing" }}'
+    got = _run_box_js(
+        f"const d = {d}; console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
+    )
+    assert not any(word in text for text in got for word in ("Docker", "container"))
+    assert ("processor" in got[0]) and (("one-time download" in got[0]) == (runs == "local"))
+
+
+@needs_node
+def test_a_source_checkout_keeps_the_docker_texts():
+    got = _run_box_js(
+        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing" };'
+        "console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
+    )
+    assert "runs in its Docker container on the GPU" in got[0]
+    assert "dictation needs the Docker container" in got[1]
 
 
 @needs_node

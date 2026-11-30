@@ -16,6 +16,7 @@ import logging
 import os
 import socket
 import threading
+import time
 from collections.abc import Callable
 
 from ..config import MODEL_REGISTRY, model_download_state
@@ -61,6 +62,10 @@ _lock = threading.Lock()
 _allowed: set[str] = set()
 # model id -> {"state": "downloading" | "ready" | "error", "error": str | None, "offline": bool}
 _jobs: dict[str, dict] = {}
+# model id -> when its last download was started (`time.time`)
+_started: dict[str, float] = {}
+# How far before the start a partial file's time may lie and still belong to this download (clock granularity).
+_STALE_MARGIN_S = 5.0
 
 
 def is_allowed(model_id: str) -> bool:
@@ -113,6 +118,7 @@ def start(model_id: str, load: Callable[[], object]) -> bool:
         if (_jobs.get(model_id) or {}).get("state") == "downloading":
             return False
         _allowed.add(model_id)
+        _started[model_id] = time.time()
         _jobs[model_id] = {"state": "downloading", "error": None, "offline": False}
     logger.info("Download of the speech model %s started by the user", model_id)
     threading.Thread(target=_run, args=(model_id, load), name="model-download", daemon=True).start()
@@ -155,30 +161,49 @@ def is_offline(exc: BaseException) -> bool:
 
 
 def downloaded_bytes(model_id: str) -> int:
-    """How many bytes of the model's repository are in the cache so far, partial files included."""
+    """How many bytes of the model's repository are in the cache so far, partial files included.
+
+    The sizes come from `os.stat`, never from the directory listing: on Windows the listing keeps the old size of a
+    file that is still being written, so the download would read as 0 bytes until it is done. Finished files are
+    counted in `snapshots` too, because without symlinks (the usual Windows PC) huggingface_hub moves them there
+    out of `blobs`. A partial file left by an earlier, killed download is not counted.
+    """
     info = MODEL_REGISTRY.get(model_id, {})
     repo = info.get("download_repo") or info.get("hf_name")
     if not repo:
         return 0
-    blobs = hf_hub_cache() / ("models--" + str(repo).replace("/", "--")) / "blobs"
+    folder = hf_hub_cache() / ("models--" + str(repo).replace("/", "--"))
+    with _lock:
+        started = _started.get(model_id)
     total = 0
-    try:
-        for entry in os.scandir(blobs):
-            try:
-                total += entry.stat().st_size if entry.is_file() else 0
-            except OSError:
-                continue
-    except OSError:
-        return 0
+    for part in ("blobs", "snapshots"):
+        for root, _dirs, files in os.walk(folder / part):
+            for name in files:
+                path = os.path.join(root, name)
+                try:
+                    if os.path.islink(path):  # points at a blob that is counted already
+                        continue
+                    stat = os.stat(path)
+                except OSError:  # moved or removed meanwhile
+                    continue
+                if name.endswith(".incomplete") and started and stat.st_mtime < started - _STALE_MARGIN_S:
+                    continue
+                total += stat.st_size
     return total
 
 
-def progress(model_id: str) -> int | None:
-    """Percent of the download that is on disk (0-99 while it runs); None when the expected size is unknown."""
+def progress(model_id: str, done: int | None = None) -> int | None:
+    """Percent of the download that is on disk (1-99 while it runs); None when it cannot be told: the expected size is
+    unknown, or not even one percent has reached the disk. The dashboard shows a moving bar then, never a stuck 0%.
+
+    `done` is a `downloaded_bytes` answer the caller already has.
+    """
     expected = MODEL_REGISTRY.get(model_id, {}).get("download_bytes")
     if not isinstance(expected, int) or expected <= 0:
         return None
-    return min(99, int(downloaded_bytes(model_id) * 100 / expected))
+    if done is None:
+        done = downloaded_bytes(model_id)
+    return min(99, int(done * 100 / expected)) or None
 
 
 def _reset() -> None:
@@ -186,3 +211,4 @@ def _reset() -> None:
     with _lock:
         _allowed.clear()
         _jobs.clear()
+        _started.clear()

@@ -4,6 +4,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+# The host ports of docker/docker-compose.yml, published on 127.0.0.1 only.
+CONTAINER_PORTS = frozenset({8002, 8003})
+
+
+def container_port(url: str) -> bool:
+    """Whether `url` names the port of one of the containers."""
+    try:
+        return urlsplit(url).port in CONTAINER_PORTS
+    except ValueError:  # not a port number: the request itself reports it
+        return False
+
+
+def loopback_url(url: str) -> str:
+    """`url` with `localhost` replaced by 127.0.0.1 when it points at a container port.
+
+    Windows tries ::1 first for `localhost`, where no container listens, so every request would wait for that
+    refused connection. Applied where a client takes its URL: the configured one is left as written.
+    """
+    if not container_port(url) or urlsplit(url).hostname != "localhost":  # `hostname` is lower-cased
+        return url
+    parts = urlsplit(url)
+    userinfo, at, _ = parts.netloc.rpartition("@")
+    return urlunsplit(parts._replace(netloc=f"{userinfo}{at}127.0.0.1:{parts.port}"))
+
 
 MODEL_REGISTRY: dict[str, dict[str, object]] = {
     "parakeet-tdt-0.6b": {

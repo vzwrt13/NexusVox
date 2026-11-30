@@ -129,7 +129,7 @@ tests/
 | `test_dashboard_routes.py` | `dashboard/__init__.py`, `dashboard/routes_*.py` | Every topic module's routes reach the app |
 | `test_dashboard_api.py` | `dashboard/routes_*.py` | All `/api/*` HTTP endpoints return correct status codes and JSON shape |
 | `test_transcriber.py` | `transcription/transcriber.py` | BaseTranscriber ABC, factory function, VoxtralRealtimeTranscriber (the custom realtime client), OpenAIHttpTranscriber |
-| `test_docker_compose.py` | `docker/docker-compose.yml`, `config.py` | Ports published on 127.0.0.1 only; saved `localhost` URLs rewritten |
+| `test_docker_compose.py` | `docker/docker-compose.yml`, `config.py` | Ports published on 127.0.0.1 only; `localhost` container URLs sent to 127.0.0.1 |
 | `test_docker_ctl.py` | `system/docker_ctl.py` | Docker profile start/stop, health-check waiting |
 | `test_file_transcribe.py` | `transcription/file_transcribe.py` | Extension detection, WAV passthrough, audio conversion, chunking |
 | `test_file_cleanup.py` | `file_cleanup.py` | Chunking at paragraphs and sentences (English and German), speaker labels kept, per-passage fallback, giving up on a dead model, progress |

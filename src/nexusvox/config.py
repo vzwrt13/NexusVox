@@ -108,10 +108,6 @@ EXAMPLE_CONFIG_PATH = Path(__file__).resolve().parent / "config.example.toml"
 _REMOVED_MODEL_URLS = {"ws://localhost:8000/v1/realtime", "http://localhost:8001/v1/audio/transcriptions"}
 _WARNED_REMOVED_MODELS: set[str] = set()
 
-# The container URLs earlier versions saved. The ports are published on 127.0.0.1 only, and Windows tries ::1
-# first for "localhost", so every request would wait for that refused connection.
-_LOCALHOST_DEFAULT_URLS = {f"http://localhost:{port}/v1/audio/transcriptions" for port in (8002, 8003)}
-
 
 # `[general].log_level`: names of the standard logging levels a user may pick.
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -522,8 +518,6 @@ def load_config(path: Path | None = None) -> Config:
         # Cohere's port), which Parakeet cannot answer; a deliberate address of another host stays.
         if server_url in _REMOVED_MODEL_URLS or server_url.startswith(("ws:", "wss:")):
             server_url = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
-    if server_url in _LOCALHOST_DEFAULT_URLS:
-        server_url = server_url.replace("localhost", "127.0.0.1")
     custom_data = inference_data.get("custom", {})
     custom_protocol = custom_data.get("protocol", "http")
     db_data = data.get("database", {})

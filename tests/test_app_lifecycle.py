@@ -975,3 +975,21 @@ def test_other_failures_keep_their_traceback(monkeypatch, caplog, where, failure
     records = _run_failing_cycle(monkeypatch, caplog, where=where, failure=failure, server_url=server_url)
     assert len(records) == 1 and records[0].exc_info
     assert "not reachable" not in records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    ("server_url", "hinted"),
+    [
+        ("http://gpu-box:8002/v1/audio/transcriptions", True),
+        ("http://192.168.1.20:8003/v1/audio/transcriptions", True),
+        ("http://127.0.0.1:8002/v1/audio/transcriptions", False),
+        ("http://gpu-box:9000/v1/audio/transcriptions", False),
+    ],
+)
+def test_an_unreachable_container_on_another_machine_says_it_is_local_only(monkeypatch, caplog, server_url, hinted):
+    records = _run_failing_cycle(
+        monkeypatch, caplog, where="connect", failure=ConnectionRefusedError("refused"), server_url=server_url
+    )
+    messages = [r.getMessage() for r in records]
+    assert any("not reachable" in m for m in messages)
+    assert any("from their own PC only" in m for m in messages) is hinted

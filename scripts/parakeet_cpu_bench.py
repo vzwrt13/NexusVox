@@ -10,7 +10,7 @@ the Docker container's HTTP endpoint instead (cold start, latency, WER, RTF only
     # fewer logical processors (first N), to find the minimum hardware
     python scripts/parakeet_cpu_bench.py fleurs --threads 4 --long-minutes 5
     # GPU container (docker compose --profile parakeet up), same clips
-    python scripts/parakeet_cpu_bench.py fleurs --gpu-url http://localhost:8002/v1/audio/transcriptions
+    python scripts/parakeet_cpu_bench.py fleurs --gpu-url http://127.0.0.1:8002/v1/audio/transcriptions
 
 Folders are named after the FLEURS language codes (de_de, en_us, es_419, fr_fr, pt_br); each holds the
 WAV files and a refs.tsv ("<file>\\t<reference>" per line), which --fetch writes. Only languages whose

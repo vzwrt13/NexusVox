@@ -8,14 +8,14 @@ from pathlib import Path
 MODEL_REGISTRY: dict[str, dict[str, object]] = {
     "parakeet-tdt-0.6b": {
         "hf_name": "nvidia/parakeet-tdt-0.6b-v3",
-        "default_url": "http://localhost:8002/v1/audio/transcriptions",
+        "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Parakeet TDT 0.6B",
         "docker_profile": "parakeet",
         "word_timestamps": True,
         # Speaker detection for file uploads (the container's /v1/audio/diarization endpoint).
         "diarization": True,
-        "health_url": "http://localhost:8002/health",
+        "health_url": "http://127.0.0.1:8002/health",
         "description": "NVIDIA FastConformer-TDT — 25 European languages with auto language detection",
         "parameters": "600M",
         "architecture": "FastConformer-TDT",
@@ -35,11 +35,11 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
     },
     "whisper-large-v3-turbo": {
         "hf_name": "deepdml/faster-whisper-large-v3-turbo-ct2",
-        "default_url": "http://localhost:8003/v1/audio/transcriptions",
+        "default_url": "http://127.0.0.1:8003/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Whisper Large V3 Turbo",
         "docker_profile": "whisper",
-        "health_url": "http://localhost:8003/health",
+        "health_url": "http://127.0.0.1:8003/health",
         "description": "OpenAI Whisper Large V3 Turbo via faster-whisper — CTranslate2 optimized, 99 languages",
         "parameters": "809M",
         "architecture": "Transformer encoder-decoder (CTranslate2)",

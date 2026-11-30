@@ -50,4 +50,6 @@ Server side (`docker/parakeet_server.py`): `nvidia/diar_streaming_sortformer_4sp
 
 ## Docker Orchestration
 
+`docker/docker-compose.yml` publishes every port on `127.0.0.1` only (the servers have no password; `tests/test_docker_compose.py`). The registry URLs name `127.0.0.1`, not `localhost`, which Windows tries as `::1` first; `load_config` rewrites a saved `localhost` container default.
+
 `system/docker_ctl.py` — `stop_profile`, `start_profile`, `wait_for_healthy`. Thread→async bridge uses `asyncio.run_coroutine_threadsafe`.

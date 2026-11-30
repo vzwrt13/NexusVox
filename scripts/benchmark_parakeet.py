@@ -61,7 +61,7 @@ except ImportError:
     HAS_TQDM = False
 
 MODEL_NAME = "nvidia/parakeet-tdt-0.6b-v3"
-DEFAULT_URL = "http://localhost:8002/v1/audio/transcriptions"
+DEFAULT_URL = "http://127.0.0.1:8002/v1/audio/transcriptions"
 BENCHMARKS_DIR = Path(__file__).resolve().parent.parent / "benchmarks"
 
 

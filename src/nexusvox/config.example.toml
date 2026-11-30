@@ -89,7 +89,7 @@ device = ""
 [inference]
 # Inference server URL (automatically set when switching GPU-backed models).
 # Ignored when a model runs in-process on CPU.
-server_url = "http://localhost:8002/v1/audio/transcriptions"
+server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
 # Transcription model: "parakeet-tdt-0.6b" (default; 25 European languages; in-process on CPU

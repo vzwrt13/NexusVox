@@ -297,7 +297,7 @@ async def test_diarize_posts_the_whole_file_to_the_diarization_endpoint(monkeypa
 
     turns = await transcriber.diarize(b"RIFF-wav", timeout=310.0)
 
-    assert posted["url"] == "http://localhost:8002/v1/audio/diarization"
+    assert posted["url"] == "http://127.0.0.1:8002/v1/audio/diarization"
     assert posted["files"]["file"][1] == b"RIFF-wav"
     assert turns == [SpeakerTurn(0, 0.0, 1.2), SpeakerTurn(1, 1.2, 2.0)]
 

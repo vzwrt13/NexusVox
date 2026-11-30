@@ -69,11 +69,13 @@ docker compose --profile parakeet up --build  # Parakeet (HTTP, port 8002) -- de
 docker compose --profile whisper up --build   # Whisper Large V3 Turbo (HTTP, port 8003)
 ```
 
+Both servers are local-only: their ports are published on `127.0.0.1`, so other devices on your network cannot reach them. If you want LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml` and recreate the container, at your own risk: the server has no password. A container created before this binding stays open to the network until you recreate it with `docker compose --profile parakeet up -d` (or `--profile whisper`).
+
 The first start will download the model and cache it in a Docker volume. Subsequent starts are fast.
 
 The Parakeet container also serves speaker detection for uploads in the dashboard's Recordings tab (*Detect speakers*, up to 4 speakers). Its model downloads on the first upload that uses it, so that upload takes a little longer. A Parakeet image built before speaker detection existed has an older NeMo and must be rebuilt once with `--build`.
 
-Wait until the server reports it is ready. The default Parakeet endpoint will be available at `http://localhost:8002/v1/audio/transcriptions`.
+Wait until the server reports it is ready. The default Parakeet endpoint will be available at `http://127.0.0.1:8002/v1/audio/transcriptions`.
 
 > To run the container in the background, add `-d`:
 > ```bash
@@ -144,7 +146,7 @@ chunk_size = 4096
 
 [inference]
 # Server URL — used by Docker-backed models; ignored when Whisper runs in-process on CPU.
-server_url = "http://localhost:8002/v1/audio/transcriptions"
+server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
 # Transcription model: "parakeet-tdt-0.6b" (default; in-process on CPU or a Docker container on a GPU)

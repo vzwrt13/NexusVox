@@ -22,6 +22,8 @@ from .api_base import DashboardState, logger
 
 # How long a model's downloaded-or-not answer is reused (seconds).
 DOWNLOAD_STATE_TTL_S = 10.0
+# How long the download box reuses the GPU server's answer: it polls every second and the probe blocks.
+SERVER_PROBE_TTL_S = 3.0
 
 
 class ModelsMixin(DashboardState):
@@ -115,6 +117,15 @@ class ModelsMixin(DashboardState):
 
     # ---- Download of the speech model ---------------------------------------
 
+    def _server_answers(self, url: str) -> bool:
+        """`probe_server`, asked once per `SERVER_PROBE_TTL_S` and server."""
+        cached = self._server_probe
+        if cached and cached[0] == url and time.monotonic() - cached[1] < SERVER_PROBE_TTL_S:
+            return cached[2]
+        answers = probe_server(url)
+        self._server_probe = (url, time.monotonic(), answers)
+        return answers
+
     def _local_model(self) -> str | None:
         """The model this PC loads in-process and may have to download: the running engine's, or the config's."""
         transcriber = self._get_transcriber() if self._get_transcriber else None
@@ -132,8 +143,8 @@ class ModelsMixin(DashboardState):
         container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
         and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes while the
         container is down. The installed app never starts a container, so it says "docker" or `backup` only while a
-        GPU server answers (blocking probe). `state` is "none" (nothing to download here), "missing", "downloading"
-        (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with `error`, and
+        GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
+        "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with `error`, and
         `offline` when there was no connection).
         """
         inference = self._config.inference
@@ -146,7 +157,7 @@ class ModelsMixin(DashboardState):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
-        if runs == "docker" and is_frozen() and not probe_server(health_url_for(inference)):
+        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference)):
             runs, backup = ("local" if local else "no_server"), False
         result: dict = {
             "hardware": "gpu" if cuda_available() else "cpu",

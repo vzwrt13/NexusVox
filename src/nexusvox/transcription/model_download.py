@@ -16,7 +16,6 @@ import logging
 import os
 import socket
 import threading
-import time
 from collections.abc import Callable
 
 from ..config import MODEL_REGISTRY, model_download_state
@@ -62,10 +61,8 @@ _lock = threading.Lock()
 _allowed: set[str] = set()
 # model id -> {"state": "downloading" | "ready" | "error", "error": str | None, "offline": bool}
 _jobs: dict[str, dict] = {}
-# model id -> when its last download was started (`time.time`)
-_started: dict[str, float] = {}
-# How far before the start a partial file's time may lie and still belong to this download (clock granularity).
-_STALE_MARGIN_S = 5.0
+# model id -> the partial files (path -> size) that were there when its last download was started
+_leftovers: dict[str, dict[str, int]] = {}
 
 
 def is_allowed(model_id: str) -> bool:
@@ -114,11 +111,12 @@ def start(model_id: str, load: Callable[[], object]) -> bool:
     False when a download of it is already running. `load` raises on failure; the reason is kept for the dashboard,
     with `offline` set when there was no connection.
     """
+    leftovers = {path: stat.st_size for path, stat in _files(model_id, "blobs") if path.endswith(".incomplete")}
     with _lock:
         if (_jobs.get(model_id) or {}).get("state") == "downloading":
             return False
         _allowed.add(model_id)
-        _started[model_id] = time.time()
+        _leftovers[model_id] = leftovers
         _jobs[model_id] = {"state": "downloading", "error": None, "offline": False}
     logger.info("Download of the speech model %s started by the user", model_id)
     threading.Thread(target=_run, args=(model_id, load), name="model-download", daemon=True).start()
@@ -160,35 +158,51 @@ def is_offline(exc: BaseException) -> bool:
     return False
 
 
-def downloaded_bytes(model_id: str) -> int:
-    """How many bytes of the model's repository are in the cache so far, partial files included.
+def _files(model_id: str, part: str) -> list[tuple[str, os.stat_result]]:
+    """The files under `part` ("blobs" or "snapshots") of the model's repository in the cache, symlinks left out.
 
     The sizes come from `os.stat`, never from the directory listing: on Windows the listing keeps the old size of a
-    file that is still being written, so the download would read as 0 bytes until it is done. Finished files are
-    counted in `snapshots` too, because without symlinks (the usual Windows PC) huggingface_hub moves them there
-    out of `blobs`. A partial file left by an earlier, killed download is not counted.
+    file that is still being written, so the download would read as 0 bytes until it is done.
     """
     info = MODEL_REGISTRY.get(model_id, {})
     repo = info.get("download_repo") or info.get("hf_name")
     if not repo:
-        return 0
-    folder = hf_hub_cache() / ("models--" + str(repo).replace("/", "--"))
+        return []
+    found = []
+    for root, _dirs, files in os.walk(hf_hub_cache() / ("models--" + str(repo).replace("/", "--")) / part):
+        for name in files:
+            path = os.path.join(root, name)
+            try:
+                if not os.path.islink(path):  # a link points at a blob that is counted as itself
+                    found.append((path, os.stat(path)))
+            except OSError:  # moved or removed meanwhile
+                continue
+    return found
+
+
+def downloaded_bytes(model_id: str) -> int:
+    """How many bytes of the model's repository are in the cache so far, partial files included.
+
+    Finished files are counted in `snapshots` too, because without symlinks (the usual Windows PC) huggingface_hub
+    moves or copies them there out of `blobs`. Each is counted once: a blob that is also in a snapshot is skipped,
+    whether it was moved between the two walks (same file id) or copied (same size). A partial file that was there
+    before this download started counts only once it has grown (a resumed one), so what an earlier, killed attempt
+    left behind does not.
+    """
     with _lock:
-        started = _started.get(model_id)
-    total = 0
-    for part in ("blobs", "snapshots"):
-        for root, _dirs, files in os.walk(folder / part):
-            for name in files:
-                path = os.path.join(root, name)
-                try:
-                    if os.path.islink(path):  # points at a blob that is counted already
-                        continue
-                    stat = os.stat(path)
-                except OSError:  # moved or removed meanwhile
-                    continue
-                if name.endswith(".incomplete") and started and stat.st_mtime < started - _STALE_MARGIN_S:
-                    continue
-                total += stat.st_size
+        leftovers = _leftovers.get(model_id, {})
+    blobs = _files(model_id, "blobs")  # first: a file moved meanwhile is then seen twice, not missed
+    snapshots = _files(model_id, "snapshots")
+    ids = {(stat.st_dev, stat.st_ino) for _path, stat in snapshots if stat.st_ino}
+    sizes = {stat.st_size for _path, stat in snapshots}
+    total = sum(stat.st_size for _path, stat in snapshots)
+    for path, stat in blobs:
+        partial = path.endswith(".incomplete")
+        if (stat.st_dev, stat.st_ino) in ids or (not partial and stat.st_size in sizes):
+            continue
+        if partial and leftovers.get(path) == stat.st_size:
+            continue
+        total += stat.st_size
     return total
 
 
@@ -211,4 +225,4 @@ def _reset() -> None:
     with _lock:
         _allowed.clear()
         _jobs.clear()
-        _started.clear()
+        _leftovers.clear()

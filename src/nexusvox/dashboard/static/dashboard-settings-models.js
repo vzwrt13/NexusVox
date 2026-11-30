@@ -825,7 +825,7 @@ function describeModelRuntime(d) {
   if (d.runs === "custom") return "Your own server recognises the speech, so there is nothing to download here.";
   if (d.runs === "no_server") {
     return `${d.name} needs a GPU server, and none is answering. To dictate on this PC's processor, ` +
-      "set the compute device to CPU under Settings > Models.";
+      "set Compute Device to CPU under Settings > Advanced, then restart NexusVox.";
   }
   if (d.runs === "docker" && !d.backup) {
     return `${d.name} runs in its Docker container on the GPU, which fetches the model itself. Nothing to download here.`;

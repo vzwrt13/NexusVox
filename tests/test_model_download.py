@@ -211,6 +211,20 @@ def test_progress_keeps_a_finished_file_that_moved_to_the_snapshot(monkeypatch, 
     assert md.progress(PARAKEET) == 80
 
 
+def test_a_file_in_blobs_and_snapshots_is_counted_once(monkeypatch, tmp_path):
+    from nexusvox.transcription import model_download as md
+
+    repo = _repo(monkeypatch, md, tmp_path)
+    snapshot = repo / "snapshots" / "abc"
+    snapshot.mkdir(parents=True)
+    (repo / "blobs" / "etag").write_bytes(b"\0" * 3000)
+    (snapshot / "encoder-model.int8.onnx").write_bytes(b"\0" * 3000)  # copied
+    (repo / "blobs" / "b.incomplete").write_bytes(b"\0" * 200)
+    os.link(repo / "blobs" / "b.incomplete", snapshot / "vocab.txt")  # same file seen twice: moved between the walks
+
+    assert md.downloaded_bytes(PARAKEET) == 3200
+
+
 def test_progress_is_unknown_instead_of_stuck_at_zero(monkeypatch, tmp_path):
     from nexusvox.transcription import model_download as md
 
@@ -231,6 +245,11 @@ def test_progress_ignores_the_partial_file_of_an_earlier_download(monkeypatch, t
     try:
         (repo / "blobs" / "a.new.incomplete").write_bytes(b"\0" * 1000)
         assert md.downloaded_bytes(PARAKEET) == 1000
+        with open(stale, "ab") as handle:  # a Retry that resumes the file: all of it counts again
+            handle.write(b"\0" * 100)
+            handle.flush()
+            os.utime(stale, (time.time() - 3600, time.time() - 3600))  # whatever its time says
+            assert md.downloaded_bytes(PARAKEET) == 4100
     finally:
         release.set()
         _wait_for(md, PARAKEET)
@@ -257,6 +276,22 @@ def test_the_running_download_reports_percent_and_megabytes(
     finally:
         release.set()
         _wait_for(md, PARAKEET)
+
+
+def test_the_server_probe_is_reused_between_polls(db, session_factory, monkeypatch, patch_api):
+    patch_api("cuda_available", lambda: True)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: True)
+    probes: list[str] = []
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: bool(probes.append(url)))
+    monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
+    api = _api(db, session_factory, _Engine(), model=PARAKEET, device="cuda")
+
+    api.get_model_download()
+    api.get_model_download()
+    assert len(probes) == 1
+    api._config.inference.server_url = "http://127.0.0.1:9999/v1/audio/transcriptions"
+    api.get_model_download()  # another server is asked at once
+    assert len(probes) == 2
 
 
 # ── Installed app: no Docker text it cannot act on ──────────────────────────────────────────────
@@ -677,6 +712,9 @@ def test_the_installed_app_texts_mention_no_docker(runs):
     )
     assert not any(word in text for text in got for word in ("Docker", "container"))
     assert ("processor" in got[0]) and (("one-time download" in got[0]) == (runs == "local"))
+    if runs == "no_server":  # the control it names is where it says
+        assert "Compute Device to CPU under Settings > Advanced, then restart" in got[0]
+        assert 'id="device-select"' in HTML[HTML.index('id="settings-advanced"') :]
 
 
 @needs_node

@@ -144,8 +144,8 @@ class ModelsMixin(DashboardState):
         and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes while the
         container is down. The installed app never starts a container, so it says "docker" or `backup` only while a
         GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
-        "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with `error`, and
-        `offline` when there was no connection).
+        "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with
+        `error`, and `offline` when there was no connection).
         """
         inference = self._config.inference
         model_id = inference.model

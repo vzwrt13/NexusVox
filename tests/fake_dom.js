@@ -1,6 +1,7 @@
 // A stand-in DOM for the dashboard tests under Node (tests/test_recordings_js.py): enough of Element for the code
 // under test. innerHTML is kept as a string (no parsing); elements made with createElement form a real tree that
-// querySelector walks. Selectors: one compound (`tag.a.b`, `[attr="v"]`, `#id`, a trailing `:not([disabled])`), optionally after `:scope > `.
+// querySelector walks. Selectors: one compound (`tag.a.b`, `[attr="v"]`, `#id`, a trailing `:not([disabled])`), optionally after `:scope > `;
+// or two, as `a b` or `a > b`.
 const byId = new Map();
 let activeElement = null;
 class El {
@@ -23,6 +24,7 @@ class El {
   set id(v) { this.attrs.id = v; byId.set(v, this); }
   setAttribute(k, v) { if (k === "id") this.id = v; else this.attrs[k] = String(v); }
   getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+  removeAttribute(k) { delete this.attrs[k]; }
   append(...nodes) { for (const n of nodes) { if (typeof n === "string") { this._text += n; continue; }
     if (n.parent) n.remove(); n.parent = this; this.children.push(n); } }
   appendChild(n) { this.append(n); return n; }
@@ -51,6 +53,7 @@ class El {
   all() { return this.children.flatMap((c) => [c, ...c.all()]); }
   querySelectorAll(sel) { const direct = sel.startsWith(":scope > "); const s = direct ? sel.slice(9) : sel;
     const parts = s.trim().split(/\s+/);  // `ancestor descendant`: the last compound inside one matching the first
+    if (parts.length === 3 && parts[1] === ">") return this.all().filter((e) => matches(e, parts[2]) && matches(e.parent, parts[0]));
     if (parts.length === 2) return this.all().filter((e) => matches(e, parts[1]) && ancestor(e, parts[0]));
     return (direct ? this.children : this.all()).filter((e) => matches(e, s)); }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }

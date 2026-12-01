@@ -211,7 +211,7 @@ def _run_js(steps: str):
     if shutil.which("node") is None:
         pytest.skip("Node.js is not installed")
     start = JS.index("// -- Settings pages and search")
-    end = JS.index("settingsLinks().forEach((link) => {")
+    end = JS.index("function bindSettingsLink(")
     tail_start = JS.index("// Text a user can see")
     tail_end = JS.index('document.getElementById("settings-search").addEventListener("input"')
     funcs = JS[start:end] + JS[tail_start:tail_end]
@@ -339,7 +339,7 @@ def test_pollers_of_a_page_wait_for_their_page():
 
 def test_hash_carries_the_page_through_tab_clicks_and_reloads():
     assert 'name === "settings" ? settingsPageHash() : "#" + name' in JS
-    assert 'name === "settings") showSettingsPageBySlug(page || defaultSettingsSlug())' in JS
+    assert 'name === "settings" && !showSettingsPageBySlug(page || defaultSettingsSlug())' in JS
 
 
 def test_navigation_stacks_before_the_page_gets_too_narrow():

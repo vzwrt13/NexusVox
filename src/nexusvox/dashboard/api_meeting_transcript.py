@@ -144,6 +144,8 @@ class MeetingTranscriptMixin(DashboardState):
                         on_progress=track_progress,
                         inference=speakers.config if detect_speakers else None,
                         explain_no_speakers=not (detect_speakers and speakers.failed),
+                        # The microphone is silent or noisy for long stretches: only its speech is transcribed.
+                        cut="speech" if name == "mic" else "pauses",
                     )
                 except Exception as exc:
                     logger.error("Transcription failed for meeting %s: %s", folder, exc)

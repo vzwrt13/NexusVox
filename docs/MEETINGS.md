@@ -38,7 +38,8 @@ played on.
 While a meeting records, the Recordings tab shows a live transcript: what you say under your own-voice label
 (default `Speaker 1`), what everyone else says under `Others`, a few seconds behind the call. It is a preview. Both tracks are
 cut into windows of about six seconds (at a pause where possible) and sent to the transcription model one
-window at a time; silent windows are not sent. The live text cannot tell the other participants apart (so they are all `Others`; the stored transcript numbers them `Speaker 2`, `Speaker 3`, ...), and has no echo filter and no
+window at a time. Of your microphone only what sounds like speech is sent, and silent windows of the system audio
+are skipped. The live text cannot tell the other participants apart (so they are all `Others`; the stored transcript numbers them `Speaker 2`, `Speaker 3`, ...), and has no echo filter and no
 dictation filter, so your microphone may repeat what the speakers play and your dictation shows up under your own-voice label.
 
 The transcript made after **Stop** is the stored one and does not depend on the live view. If the model
@@ -66,6 +67,20 @@ cannot get lost in an edit of the text). A name such as `Speaker 2` is refused, 
 that label. Speaker detection sends the whole system audio in one request, so a meeting longer than two hours
 skips it and shows everyone on the system audio as Speaker 2, with a note. The setting is read when a meeting is transcribed: *Transcribe*
 a meeting recorded earlier to get the new labels; nothing is changed automatically.
+
+## What is transcribed
+
+- **Your microphone: speech only.** It is silent or only noisy for most of a call, and a speech model now and then
+  makes a word up from room noise or breathing, or loses a short "yes" inside a quiet minute. NexusVox therefore
+  looks for speech first (Silero VAD, on your PC, no download) and transcribes only that, with half a second on each
+  side; pauses under a second stay in. A few noises that sound like a voice can still come out as a filler such as
+  "Mm", and a very short answer after a long silence is now and then still missed. Faint sound from your headset that reaches the microphone is real speech and is transcribed (see
+  *Quality* below).
+- **Parakeet on the GPU: short pieces.** Both tracks go to it in pieces of at most 20 seconds, cut at pauses. A
+  longer stretch in one go can make it drift into another language, for example German with English terms coming
+  out as English. Parakeet on the CPU already works this way.
+
+The recorded audio is not changed, and speaker detection still hears the whole system audio.
 
 ## Order of the words
 

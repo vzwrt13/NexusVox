@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pytest
+from synthetic_voice import voice
 
 from nexusvox.config import InferenceConfig, model_needs_docker
 from nexusvox.transcribers import local_parakeet
@@ -307,6 +308,14 @@ def _speech_with_pauses(pause_at_s: list[float], total_s: float, pause_s: float 
     return x
 
 
+def _voice_with_pauses(pause_at_s: list[float], total_s: float, level: float = 1.0, pause_s: float = 0.5) -> np.ndarray:
+    """The synthetic voice (what Silero VAD takes for speech) at `level` of normal, with gaps at `pause_at_s`."""
+    x = voice(total_s, rms=3000.0 * level).astype(np.float32) / 32768.0
+    for at in pause_at_s:
+        x[int((at - pause_s / 2) * SR) : int((at + pause_s / 2) * SR)] = 0.0
+    return x
+
+
 def _seconds(ranges):
     return [(round(a / SR, 2), round(b / SR, 2)) for a, b in ranges]
 
@@ -409,10 +418,12 @@ async def test_long_audio_is_cut_at_pauses_and_the_segments_are_joined(monkeypat
     model = _FakeModel(results=[_Result("first part"), _Result("second part")])
     _install(monkeypatch, model)
 
-    result = await _run_samples(_make(), _speech_with_pauses([14.0], 30.0))
+    result = await _run_samples(_make(), _voice_with_pauses([14.0], 30.0))
 
     assert result.text == "first part second part"
-    assert [c["seconds"] for c in model.calls] == [14.0, 16.0]
+    assert len(model.calls) == 2
+    assert all(c["seconds"] <= local_parakeet.MAX_DIRECT_S for c in model.calls)
+    assert sum(c["seconds"] for c in model.calls) > 28.0
     assert all(c["timed"] is False for c in model.calls)
 
 
@@ -425,9 +436,11 @@ async def test_segment_words_are_shifted_by_the_segment_start(monkeypatch):
     t = _make()
     t.word_timestamps = True
 
-    result = await _run_samples(t, _speech_with_pauses([14.0], 30.0))
+    result = await _run_samples(t, _voice_with_pauses([14.0], 30.0))
 
-    assert [(w.word, w.start) for w in result.words] == [("alpha", 0.0), ("beta", 0.5), ("gamma", 14.25)]
+    assert [w.word for w in result.words] == ["alpha", "beta", "gamma"]
+    assert [w.start for w in result.words][:2] == [0.0, 0.5]
+    assert 13.5 < result.words[2].start < 14.5
     assert len(result.words) == len(result.text.split())
 
 
@@ -448,15 +461,27 @@ async def test_long_audio_without_speech_gives_an_empty_transcript(monkeypatch):
 async def test_a_silent_segment_is_not_decoded_and_adds_no_stray_space(monkeypatch):
     model = _FakeModel(result=_Result("word"))
     _install(monkeypatch, model)
-    x = _speech_with_pauses([], 60.0)
+    x = _voice_with_pauses([], 60.0)
     x[int(20 * SR) : int(40 * SR)] = 0.0  # a stretch of pure silence
-    voiced = [(a, b) for a, b in local_parakeet.split_at_pauses(x) if np.max(np.abs(x[a:b])) > 0.01]
-    assert 0 < len(voiced) < len(local_parakeet.split_at_pauses(x))
 
     result = await _run_samples(_make(), x)
 
-    assert len(model.calls) == len(voiced)
-    assert result.text == " ".join(["word"] * len(voiced))
+    assert 2 <= len(model.calls) <= 4
+    assert sum(c["seconds"] for c in model.calls) < 45.0  # the 20 s of silence stay out
+    assert result.text == " ".join(["word"] * len(model.calls))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", [0.02, 0.1, 1.0])
+async def test_quiet_speech_in_long_audio_is_decoded(monkeypatch, level):
+    """At 2 % of normal level a level threshold dropped the speech; the detector hears it."""
+    model = _FakeModel(result=_Result("word"))
+    _install(monkeypatch, model)
+
+    result = await _run_samples(_make(), _voice_with_pauses([14.0], 30.0, level=level))
+
+    assert len(model.calls) == 2
+    assert result.text == "word word"
 
 
 @pytest.mark.asyncio
@@ -470,7 +495,7 @@ async def test_transcribe_file_cuts_a_long_chunk_at_pauses(monkeypatch):
     model = _FakeModel(result=_Result("spoken", [" spoken"], [0.0]))
     _install(monkeypatch, model)
 
-    pcm = (_speech_with_pauses([14.0], 40.0) * 32767).astype(np.int16).tobytes()
+    pcm = (_voice_with_pauses([14.0], 40.0) * 32767).astype(np.int16).tobytes()
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -483,7 +508,8 @@ async def test_transcribe_file_cuts_a_long_chunk_at_pauses(monkeypatch):
     )
 
     assert result.text == "spoken spoken spoken"
-    assert [w.start for w in result.words][:2] == [0.0, 14.0]
+    assert len(result.words) == 3
+    assert result.words[0].start == 0.0
     assert all(c["timed"] is True and c["seconds"] <= local_parakeet.MAX_DIRECT_S for c in model.calls)
     assert result.notes == []
 

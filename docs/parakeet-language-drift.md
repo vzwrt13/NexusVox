@@ -16,7 +16,7 @@ between the two paths:
 |---|---|---|
 | Meeting track or upload cut into 60 s chunks | `meetings/transcribe.py` `convert_track`, `file_transcribe.py` `MAX_CHUNK_MS` | the same |
 | One transcriber cycle per chunk | `file_transcribe.py` `transcribe_file` | the same |
-| Audio of one model call | the whole chunk: `docker/parakeet_server.py` `_transcribe` calls `model.transcribe` once | at most 20 s (`MAX_DIRECT_S`): `local_parakeet.py` `_recognize` cuts at pauses with `speech_segments`, which also **drops** pieces below a fixed speech level |
+| Audio of one model call | the whole chunk: `docker/parakeet_server.py` `_transcribe` calls `model.transcribe` once | at most 20 s (`MAX_DIRECT_S`): `local_parakeet.py` `_recognize` cuts with the shared meeting cutter `speech_cut.cut_ranges` (Silero VAD finds the speech, so quiet speech stays; silence and noise are not decoded) |
 | Language passed | none: `OpenAIHttpTranscriber.finish` sends `model` (plus word-timestamp fields), the server accepts nothing else | none: `local_parakeet.py` `_decode` calls `recognize` without one |
 
 **A forced language is not available for Parakeet.** The model card says the language is detected automatically. The
@@ -172,7 +172,8 @@ Traps for option 1:
   where the normal-level signal has its pauses, and 6 as whole chunks. Find the pauses relative to the recording's
   level.
 - Do not use `speech_segments`. It also drops pieces below an absolute speech level (`_SPEECH_RMS`): the quiet clip lost
-  45 of 45 sentences. The CPU path does this today for audio over 20 s.
+  45 of 45 sentences. The CPU path used it for audio over 20 s until #427; it now uses `speech_cut.cut_ranges` (German
+  `pocket-tts` audio at 2 % of normal level: word error rate 1.00 before, 0.02 after; at normal level 0.04 both).
 - Measure 10, 15 and 20 s on real speech (`scripts/parakeet_long_bench.py`) before choosing. 10 s did better after short
   English openers, 20 s after the long English passage.
 - The fix proposed for invented text on silent tracks (issue #424: transcribe only the detected speech) changes the same

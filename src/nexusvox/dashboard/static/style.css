@@ -1496,6 +1496,22 @@ canvas { width: 100% !important; max-height: 260px; }
 .settings-link[data-card="settings-advanced"]::before { background-image: url("icons/duotone-advanced.svg"); }
 #settings-advanced > .nexus-section-title::before { background-image: url("icons/duotone-advanced.svg"); }
 
+/* What extensions add (docs/EXTENSIONS.md). Their Settings pages have no icon and keep the dot of an extension tab. */
+.settings-link.settings-ext-link[data-card]::before,
+#tab-settings .settings-ext-card > .nexus-section-title::before {
+  width: 6px;
+  height: 6px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background-color: #3a3a42;
+}
+.settings-link.settings-ext-link.active::before { background-color: var(--accent-light); }
+.settings-sub > .nexus-section-title .pro-label { margin-left: 8px; }
+.locked-preview { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; max-width: 560px; min-width: 0; }
+.locked-preview-text { margin: 0; font-size: 14px; color: var(--text-dim); }
+.locked-preview-image { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); border-radius: var(--radius-ctl); }
+.locked-preview .status-line { margin: 0; }
+
 /* Home: status, three starting points, the newest recordings and this week, a tip. */
 .home-status { margin: 0 0 20px; font-size: 14px; }
 .home-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-bottom: 20px; }

@@ -28,7 +28,8 @@ def run_js(body: str):
     };
     const window = { scrollTo: (x, y) => calls.push(["scrollTo", x, y]) };
     for (const f of ["openAnalyticsTab", "loadFlaggedTranscriptions", "openRecordingsTab", "loadMeetingSettings",
-      "loadReviewTranscriptions", "loadBenchmarks", "openExtensionPanel", "markActiveSubtab", "loadMicrophones"])
+      "loadReviewTranscriptions", "loadBenchmarks", "openExtensionPanel", "markActiveSubtab", "loadMicrophones",
+      "openShownSettingsExtensions"])
       globalThis[f] = (...args) => calls.push([f, ...args]);
     globalThis.stopReviewAudio = () => {};
     globalThis.cancelHotkeyRecording = () => {};

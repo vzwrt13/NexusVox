@@ -833,7 +833,7 @@ function openSettingsPageFromElsewhere(id) {
   return card;
 }
 
-settingsLinks().forEach((link) => {
+function bindSettingsLink(link) {
   link.addEventListener("click", (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey) return; // the browser opens the href (#settings/<page>) in a new tab
     e.preventDefault();
@@ -842,7 +842,8 @@ settingsLinks().forEach((link) => {
     // Stacked below the sidebar tabs on a narrow window the page can be far below the fold: show its top.
     document.getElementById("settings-pages").scrollIntoView({ block: "start" });
   });
-});
+}
+settingsLinks().forEach(bindSettingsLink);
 
 // Text a user can see and read as a label or hint: no option lists, buttons, fields, hidden parts or user data.
 function searchableText(node) {

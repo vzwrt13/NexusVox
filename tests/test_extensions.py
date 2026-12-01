@@ -553,6 +553,7 @@ def test_without_extensions_an_upload_adds_nothing_but_an_empty_extensions_dict(
         "api_version": API_VERSION,
         "extensions": [],
         "panels": [],
+        "settings_pages": [],
         "exports": [],
         "upload_actions": [],
     }

@@ -2,7 +2,7 @@
 
 NexusVox can load optional extension packages. An extension is an ordinary Python package that is
 installed next to NexusVox (`pip install ...`) and announces itself through an entry point. With none
-installed nothing changes: no tab, no export link, no extra step after an upload.
+installed nothing changes: no tab, no Settings page, no export link, no extra step after an upload.
 
 The interface lives in `nexusvox.extensions` and is part of the NexusVox core (PolyForm Noncommercial 1.0.0).
 
@@ -103,6 +103,7 @@ def dashboard_panels(self) -> list[DashboardPanel]:
 |------------------------|---------|
 | `id` | Lower-case letters, digits, `-` and `_`; unique across all extensions (a taken id is skipped) |
 | `title` | The tab's label |
+| `badge` | Optional small label next to the title, e.g. `"Pro"`; see [older releases](#older-releases) |
 | `static_dir` | Absolute path of an existing folder, served at `/ext/<id>/` (use `Path(__file__).parent / "static"`; a relative or missing one drops the panel) |
 | `script` | File in `static_dir` the browser loads when the tab is first opened (default `panel.js`) |
 | `blueprint` | Optional Flask `Blueprint`, mounted at `/api/ext/<id>/`: the tab's backend |
@@ -155,6 +156,61 @@ Register recording tabs from the panel's `recording_script`: the dashboard adds 
 ```python
 DashboardPanel("my-tab", "My Tab", static_dir=Path(__file__).parent / "static", recording_script="recording.js")
 ```
+
+## Settings pages and the locked preview
+
+```python
+def settings_pages(self) -> list[SettingsPage]:
+    static = Path(__file__).parent / "static"
+    return [
+        SettingsPage("my-modes", "App modes", static, script="modes.js", badge="Pro"),
+        SettingsPage("my-auto", "Auto summary", static, script="auto.js", badge="Pro", section_of="meetings"),
+    ]
+```
+
+| `SettingsPage` field | Meaning |
+|----------------------|---------|
+| `id` | Same rules as a panel id; panels and Settings pages share one set of ids (a taken id is skipped) |
+| `title` | The page's name in the Settings navigation and its heading |
+| `static_dir` | As for `DashboardPanel`: an absolute, existing folder, served at `/ext/<id>/` |
+| `script` | File in `static_dir` the browser loads when the page is first shown (default `settings.js`) |
+| `blueprint` | Optional Flask `Blueprint`, mounted at `/api/ext/<id>/`; a page may as well call the blueprint of your tab |
+| `badge` | Optional small label next to the title, e.g. `"Pro"` |
+| `section_of` | Empty: a page of its own, listed before *Privacy*. `dictation`, `vocabulary`, `text-polish`, `models`, `meetings`, `privacy` or `advanced` (`nexusvox.extensions.CORE_SETTINGS_PAGES`): no page of its own, the content is a section headed by `title` at the end of that core page. Anything else drops the entry |
+
+The script registers what the page shows:
+
+```js
+NexusVoxExt.registerSettingsPage("my-modes", (container) => {
+  container.textContent = "Your settings";
+});
+```
+
+`render(container)` runs once, when the page is first shown (a section: when its core page is) or when the user first searches Settings, so that the search can find what it draws. Keep the container if you want to draw it again later, for example once a licence was activated. A script file that several entries name can run once for each of them, so wrap its top-level declarations. A `render` that throws, or a script that does not load, shows "This page failed to load." `registerSettingsPage` returns `false` for an id the dashboard does not list. A page of its own is addressed as `#settings/ext-<id>` and a tab as `#ext-<id>`, so one of your pages can link to another with a plain `<a href="#settings/ext-my-modes">`. Follow the dashboard's style: one short sentence per setting, with more detail on hover.
+
+### The locked preview
+
+For a feature your extension has locked, draw the core's preview block instead of the controls:
+
+```js
+NexusVoxExt.registerSettingsPage("my-modes", async (container) => {
+  const { unlocked } = await fetch("/api/ext/my-tab/licence").then((r) => r.json());
+  if (unlocked) return drawControls(container);
+  NexusVoxExt.lockedPreview(container, {
+    text: "App modes write in the style of the app you dictate into.",
+    image: "/ext/my-modes/example.png", // optional; made-up data only
+    imageAlt: "The App modes page with sample data",
+    badge: "", // "Pro" by default; "" leaves it out under a title that has the badge already
+    onTry: (button) => startTrial(container),
+  });
+});
+```
+
+`lockedPreview(container, options)` replaces the container's content with a badge, the one sentence in `text`, the example image (left out without `image`, and when it does not load) and a *Try 7 days* button, and returns the block. It works in any container: a Settings page or section, your tab, a recording tab. **The core does no licensing**: your extension decides when to show the preview, and `onTry(button)` is all that the button does. The button is disabled while a promise returned by `onTry` is pending; when it throws or rejects, the block says "That did not work. Please try again." Without an `onTry` function there is no button.
+
+### Older releases
+
+Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`.
 
 ## Hook 3: export targets
 
@@ -210,7 +266,7 @@ working: `pro-transcript` and `pro-research-*` are read as the "By speaker" row,
 
 ## Listing what is loaded
 
-`GET /api/extensions` (the built-in `txt`, `srt` and `vtt` exports are always in `exports`) returns `{api_version, extensions, panels, exports, upload_actions}` for the dashboard.
+`GET /api/extensions` (the built-in `txt`, `srt` and `vtt` exports are always in `exports`) returns `{api_version, extensions, panels, settings_pages, exports, upload_actions}` for the dashboard.
 
 ## Availability and upload actions
 

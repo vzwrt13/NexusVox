@@ -259,6 +259,7 @@ function activateTab(name, { keepScroll = false } = {}) {
   if (name === "settings") {
     loadMeetingSettings();
     loadMicrophones();
+    openShownSettingsExtensions();
   }
   if (name === "review") loadReviewTranscriptions();
   if (name === "dev") loadBenchmarks();
@@ -276,8 +277,9 @@ function bindTab(btn) {
 }
 
 // ── Extensions ───────────────────────────────────────────────────────
-// An installed extension package may add tabs and export links (docs/EXTENSIONS.md). With none
-// installed GET /api/extensions lists nothing and the page is unchanged.
+// An installed extension package may add tabs, Settings pages and export links (docs/EXTENSIONS.md). With none
+// installed GET /api/extensions lists nothing and the page is unchanged. The Settings pages and the locked preview
+// are in dashboard-extension-ui.js, which adds its calls to NexusVoxExt.
 const extensionPanels = {};
 let extensionExports = [];
 let extensionUploadActions = [];
@@ -333,6 +335,14 @@ function renderExtensionPanel(panel) {
   }
 }
 
+// The small label an extension puts next to a title, e.g. "Pro".
+function extensionBadge(text) {
+  const badge = document.createElement("span");
+  badge.className = "pro-label";
+  badge.textContent = text;
+  return badge;
+}
+
 async function loadExtensions() {
   try {
     const info = await fetch("/api/extensions").then((r) => r.json());
@@ -345,6 +355,7 @@ async function loadExtensions() {
       btn.className = "tab";
       btn.dataset.tab = "ext-" + p.id;
       btn.textContent = p.title;
+      if (p.badge) btn.append(extensionBadge(p.badge));
       nav.appendChild(btn);
       bindTab(btn);
       const section = document.createElement("section");
@@ -355,6 +366,7 @@ async function loadExtensions() {
         title: p.title, script: p.script, recordingScript: p.recording_script || null, section, container: null, render: null,
       };
     });
+    addSettingsPages(info.settings_pages || []);
   } catch (err) {
     console.error("Failed to load extensions:", err);
   }

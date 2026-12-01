@@ -54,6 +54,9 @@ DISPLAY_TEXT_S = 0.01
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _SUFFIX_PATTERN = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]*")
 _MIMETYPE_PATTERN = re.compile(r"[\w.+-]+/[\w.+-]+(; ?charset=[\w-]+)?")
+# The core's own Settings pages, by the name their address carries (`#settings/<name>`): a `SettingsPage` may add a
+# section to one of them (`section_of`). A test keeps this in step with index.html.
+CORE_SETTINGS_PAGES = ("dictation", "vocabulary", "text-polish", "models", "meetings", "privacy", "advanced")
 
 
 @dataclass(frozen=True)
@@ -145,6 +148,7 @@ class DashboardPanel:
     `/api/ext/<id>/`, so its routes are the panel's backend. `recording_script` (optional, also in `static_dir`)
     is loaded when the dashboard's Recordings tab opens, so it can add tabs to the recording detail pane with
     `NexusVoxExt.registerRecordingTab`; keep it light, it runs whether or not the panel's own tab is ever opened.
+    `badge` (optional, e.g. "Pro") is a small label next to the tab's title.
     """
 
     id: str  # lower-case letters, digits, `-` and `_`; unique across all extensions
@@ -153,6 +157,27 @@ class DashboardPanel:
     script: str = "panel.js"
     blueprint: Blueprint | None = None
     recording_script: str | None = None
+    badge: str = ""
+
+
+@dataclass(frozen=True)
+class SettingsPage:
+    """An extra page under Settings, or a section on one of the core's Settings pages.
+
+    `static_dir` is served at `/ext/<id>/`; the browser loads `/ext/<id>/<script>` when the Settings tab is first
+    opened, and the script registers a render function with `NexusVoxExt.registerSettingsPage("<id>", container =>
+    ...)`, which runs when the page is first shown. `blueprint` (optional) is mounted at `/api/ext/<id>/`. The page
+    is addressed as `#settings/ext-<id>`. With `section_of` (a name of `CORE_SETTINGS_PAGES`) there is no page of its
+    own: the content is a section, headed by `title`, at the end of that core page.
+    """
+
+    id: str  # same rules as `DashboardPanel.id`; panels and Settings pages share one set of ids
+    title: str
+    static_dir: Path
+    script: str = "settings.js"
+    blueprint: Blueprint | None = None
+    badge: str = ""  # optional small label next to the title, e.g. "Pro"
+    section_of: str = ""
 
 
 @dataclass(frozen=True)
@@ -309,6 +334,10 @@ class Extension:
         """Extra dashboard tabs."""
         return []
 
+    def settings_pages(self) -> list[SettingsPage]:
+        """Extra pages under Settings, and sections on the core's Settings pages."""
+        return []
+
     def export_targets(self) -> list[ExportTarget]:
         """Extra ways to export a stored file transcription."""
         return []
@@ -351,15 +380,35 @@ def _is_local_path(value: object) -> bool:
     return not parts.scheme and not parts.netloc
 
 
-def _problem_with_panel(panel: DashboardPanel) -> str:
-    """Why a panel cannot be served, or an empty string."""
-    if not isinstance(panel.title, str) or not panel.title:
+def _problem_with_page(page: DashboardPanel | SettingsPage) -> str:
+    """Why a tab or a Settings page cannot be served, or an empty string: the checks both share."""
+    if not isinstance(page.title, str) or not page.title:
         return "it has no title"
-    folder = Path(panel.static_dir)
+    folder = Path(page.static_dir)
     if not folder.is_absolute():
         return f"static_dir {str(folder)!r} is not absolute (use Path(__file__).parent / ...)"
     if not folder.is_dir():
         return f"static_dir {str(folder)!r} is not a folder"
+    if not isinstance(page.badge, str):
+        return "badge is not a string"
+    return ""
+
+
+def _problem_with_settings_page(page: SettingsPage) -> str:
+    """Why a Settings page cannot be shown, or an empty string."""
+    if reason := _problem_with_page(page):
+        return reason
+    if not isinstance(page.script, str) or not page.script:
+        return "script must be a file name in static_dir"
+    if page.section_of not in ("", *CORE_SETTINGS_PAGES):
+        return f"section_of {page.section_of!r} is not a core Settings page ({', '.join(CORE_SETTINGS_PAGES)})"
+    return ""
+
+
+def _problem_with_panel(panel: DashboardPanel) -> str:
+    """Why a panel cannot be served, or an empty string."""
+    if reason := _problem_with_page(panel):
+        return reason
     if panel.recording_script is not None and (
         not isinstance(panel.recording_script, str) or not panel.recording_script
     ):
@@ -368,10 +417,19 @@ def _problem_with_panel(panel: DashboardPanel) -> str:
 
 
 def _describe_panel(panel: DashboardPanel) -> dict:
-    """A panel as `GET /api/extensions` lists it; `recording_script` only when the panel has one."""
+    """A panel as `GET /api/extensions` lists it; `recording_script` and `badge` only when the panel has one."""
     described = {"id": panel.id, "title": panel.title, "script": f"/ext/{panel.id}/{panel.script}"}
     if panel.recording_script:
         described["recording_script"] = f"/ext/{panel.id}/{panel.recording_script}"
+    if panel.badge:
+        described["badge"] = panel.badge
+    return described
+
+
+def _describe_settings_page(page: SettingsPage) -> dict:
+    """A Settings page as `GET /api/extensions` lists it; `badge` and `section_of` only when set."""
+    described = {"id": page.id, "title": page.title, "script": f"/ext/{page.id}/{page.script}"}
+    described.update({k: v for k in ("badge", "section_of") if (v := getattr(page, k))})
     return described
 
 
@@ -433,6 +491,7 @@ class ExtensionRegistry:
 
     extensions: list[Extension] = field(default_factory=list)
     _panels: dict[str, DashboardPanel] = field(default_factory=dict)
+    _settings_pages: dict[str, SettingsPage] = field(default_factory=dict)
     _targets: dict[str, ExportTarget] = field(default_factory=dict)
     _actions: dict[str, UploadAction] = field(default_factory=dict)
     _target_owner: dict[str, str] = field(default_factory=dict)  # id -> the name of the extension that registered it
@@ -493,8 +552,17 @@ class ExtensionRegistry:
             if any(e.name == extension.name for e in self.extensions):
                 logger.error("Extension name %r is already taken; skipped", label)
                 return False
+            served = {**self._panels, **self._settings_pages}  # one set of ids: both are served at /ext/<id>/
             panels = self._claim(
-                extension.dashboard_panels(), self._panels, DashboardPanel, label, "panel", _problem_with_panel
+                extension.dashboard_panels(), served, DashboardPanel, label, "panel", _problem_with_panel
+            )
+            pages = self._claim(
+                extension.settings_pages(),
+                {**served, **{p.id: p for p in panels}},
+                SettingsPage,
+                label,
+                "Settings page",
+                _problem_with_settings_page,
             )
             targets = self._claim(
                 extension.export_targets(), self._targets, ExportTarget, label, "export target", _problem_with_target
@@ -512,6 +580,7 @@ class ExtensionRegistry:
             logger.exception("Extension %r failed while registering and is skipped", source or loaded)
             return False
         self._panels.update({p.id: p for p in panels})
+        self._settings_pages.update({p.id: p for p in pages})
         self._targets.update({t.id: t for t in targets})
         self._actions.update({a.id: a for a in actions})
         self._target_owner.update({t.id: extension.name for t in targets})
@@ -890,13 +959,20 @@ class ExtensionRegistry:
             return None
         return value
 
-    # ---- Hooks: dashboard panels and export targets --------------------------
+    # ---- Hooks: dashboard panels, Settings pages and export targets ----------
 
     def panels(self) -> list[DashboardPanel]:
         return list(self._panels.values())
 
     def panel(self, panel_id: str) -> DashboardPanel | None:
         return self._panels.get(panel_id)
+
+    def settings_pages(self) -> list[SettingsPage]:
+        return list(self._settings_pages.values())
+
+    def served_page(self, page_id: str) -> DashboardPanel | SettingsPage | None:
+        """The tab or Settings page whose `static_dir` is served at `/ext/<page_id>/`."""
+        return self._panels.get(page_id) or self._settings_pages.get(page_id)
 
     def export_targets(self) -> list[ExportTarget]:
         return list(self._targets.values())
@@ -1011,11 +1087,12 @@ class ExtensionRegistry:
                     self._forgotten.discard(transcription_id)
 
     def describe(self) -> dict:
-        """What the dashboard needs to show the extensions' panels and export links."""
+        """What the dashboard needs to show the extensions' tabs, Settings pages and export links."""
         return {
             "api_version": API_VERSION,
             "extensions": [{"name": e.name, "version": e.version} for e in self.extensions],
             "panels": [_describe_panel(p) for p in self._panels.values()],
+            "settings_pages": [_describe_settings_page(p) for p in self._settings_pages.values()],
             "exports": [_describe_export(t) for t in self._targets.values()],
             "upload_actions": [
                 {"id": a.id, "label": a.label, "endpoint": a.endpoint, "panel": a.panel} for a in self._actions.values()

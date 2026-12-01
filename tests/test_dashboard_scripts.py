@@ -19,6 +19,7 @@ ORDER = [
     "dashboard-pip-whats-new.js",
     "dashboard-pip-tour.js",
     "dashboard-settings.js",
+    "dashboard-extension-ui.js",
     "dashboard-feedback.js",
     "dashboard-settings-models.js",
     "dashboard-settings-vocabulary.js",
@@ -116,6 +117,7 @@ def test_the_scripts_run_together_in_order():
     assert out.returncode == 0, out.stderr
     result = json.loads(out.stdout)
     assert {"registerPanel", "registerUploadAction", "showTranscript", "registerRecordingTab"} <= set(result["ext"])
+    assert {"registerSettingsPage", "lockedPreview"} <= set(result["ext"])
     assert result["loaders"] == 1
     # A file's duration is a float: Upload rounds it, the Meetings timer shows whole seconds with hours.
     assert result["clocks"] == ["3:25", "1:06", "1:01:01", "01:01"]

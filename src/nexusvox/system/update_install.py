@@ -3,7 +3,8 @@ r"""Install a newer release from inside the app: download the installer, check i
 Nothing happens before the user clicks *Install update* in the dashboard (the 1.0 promise: no network call the user
 did not ask for). Then, in this order:
 
-1. **Download** `NexusVox-Setup.exe` of the release the last *Check for updates* found, and only from there: the URL
+1. **Download** `NexusVox-Update.exe` (else `NexusVox-Setup.exe`) of the release the last *Check for updates* found,
+   and only from there: the URL
    must be that asset of this repository (`update_check.is_installer_url`) and every redirect must stay on GitHub's
    release-asset hosts (`REDIRECT_HOSTS`), over https. The file goes to ``%LOCALAPPDATA%\NexusVox\updates`` as a
    ``.part`` file; its size must match what GitHub announced, and its SHA-256 too when GitHub sent a digest. Cancel

@@ -23,6 +23,12 @@ LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 # The one release asset the app may download: the per-user installer, under its fixed name (packaging/nexusvox.iss).
 INSTALLER_NAME = "NexusVox-Setup.exe"
+# A byte-identical copy of the installer that only the in-app updater downloads, so GitHub's download counts tell new
+# installs (`NexusVox-Setup.exe`) and in-app updates apart without any telemetry. Releases without it, or where it
+# differs from the setup, use `NexusVox-Setup.exe`. Only apps from 1.0.4 on download the update copy: updates from
+# older apps still count as `NexusVox-Setup.exe` downloads.
+UPDATE_ASSET_NAME = "NexusVox-Update.exe"
+_ASSET_NAMES = (UPDATE_ASSET_NAME, INSTALLER_NAME)
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 _TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -38,26 +44,49 @@ def is_release_url(url: object) -> bool:
 
 
 def is_installer_url(url: object) -> bool:
-    """True only for `NexusVox-Setup.exe` attached to a release of this project; the one file the app downloads."""
+    """True only for the installer (`NexusVox-Update.exe` or `NexusVox-Setup.exe`) of a release of this project."""
     if not isinstance(url, str) or not url.startswith(_DOWNLOAD_PREFIX):
         return False
     tag, slash, name = url[len(_DOWNLOAD_PREFIX) :].partition("/")
-    return bool(slash) and name == INSTALLER_NAME and bool(_TAG_RE.match(tag)) and ".." not in tag
+    return bool(slash) and name in _ASSET_NAMES and bool(_TAG_RE.match(tag)) and ".." not in tag
 
 
-def _installer(assets: object) -> dict | None:
-    """`{"url", "size", "sha256"}` of the release's installer, or None when the release has none this app may use."""
-    if not isinstance(assets, list):
-        return None
+def _candidate(assets: list, name: str) -> dict | None | bool:
+    """The usable `{"url", "size", "sha256"}` of the asset called `name`; None when it is absent, False when it is
+    there but unusable."""
     for asset in assets:
-        if not isinstance(asset, dict) or asset.get("name") != INSTALLER_NAME:
+        if not isinstance(asset, dict) or asset.get("name") != name:
             continue
         url, size, digest = asset.get("browser_download_url"), asset.get("size"), asset.get("digest")
-        if not is_installer_url(url) or not isinstance(size, int) or isinstance(size, bool) or size <= 0:
-            return None
+        if not is_installer_url(url) or not url.endswith("/" + name):
+            return False
+        if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+            return False
         sha256 = digest[len("sha256:") :] if isinstance(digest, str) and _DIGEST_RE.match(digest) else None
         return {"url": url, "size": size, "sha256": sha256}
     return None
+
+
+def _same_file(a: dict, b: dict) -> bool:
+    """True when two assets are the same bytes as far as GitHub tells: the digests when both have one, else the size."""
+    if a["sha256"] and b["sha256"]:
+        return a["sha256"] == b["sha256"]
+    return a["size"] == b["size"]
+
+
+def _installer(assets: object) -> dict | None:
+    """`{"url", "size", "sha256"}` of the release's installer, or None when the release has none this app may use.
+
+    `NexusVox-Update.exe` is preferred, but only when it is the same file as `NexusVox-Setup.exe` (a maintainer who
+    re-uploads just one of them, or a draft published with CI's unsigned copy, must not break every update). A release
+    without it (older ones) uses `NexusVox-Setup.exe`."""
+    if not isinstance(assets, list):
+        return None
+    update = _candidate(assets, UPDATE_ASSET_NAME)
+    setup = _candidate(assets, INSTALLER_NAME)
+    if update and (not setup or _same_file(update, setup)):
+        return update
+    return setup or None
 
 
 # httpx applies this to each phase (connect, read, ...) and not to the DNS lookup, so `_get` also caps the whole call.

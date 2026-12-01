@@ -74,7 +74,8 @@ operation involves capabilities that look alarming out of context:
   *Check for updates* in the dashboard's sidebar: one GET to `api.github.com` for
   the newest release (`system/update_check.py`), with no identifier of you or your
   PC; and, only after a second click on *Install update*, the download of that
-  release's `NexusVox-Setup.exe` (`system/update_install.py`). The download is
+  release's installer, `NexusVox-Update.exe` (a copy of `NexusVox-Setup.exe`; the setup is used when a release has
+  no copy or the two differ) (`system/update_install.py`). The download is
   accepted only from this repository's release on `github.com` and GitHub's
   release-asset hosts, must match the size and SHA-256 GitHub announced, and is run
   only when Windows confirms a valid, timestamped Authenticode signature by

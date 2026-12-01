@@ -150,6 +150,12 @@ The weights are not distributed with NexusVox; onnx-asr downloads them (about 67
 Face on first use. CC-BY-4.0 allows use, modification and redistribution, commercial use included,
 provided NVIDIA is credited; NexusVox credits the model here and in [README.md](README.md).
 
+### Speech detection: Silero VAD
+
+- Model: `silero_vad_v6.onnx` (https://github.com/snakers4/silero-vad), distributed inside the faster-whisper package
+- License: MIT, https://github.com/snakers4/silero-vad/blob/master/LICENSE
+- Used by: `src/nexusvox/transcription/speech_cut.py`, to transcribe only the speech of a meeting's microphone track.
+
 ### Speaker detection: NVIDIA Streaming Sortformer
 
 - Model: `nvidia/diar_streaming_sortformer_4spk-v2`

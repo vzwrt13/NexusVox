@@ -198,6 +198,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
     needs_docker = False
     device = "cpu"
     supports_word_timestamps = True
+    cuts_long_audio = True
     no_diarization_reason = SPEAKERS_NEED_GPU
 
     _model_cache: dict[tuple[str, str], object] = {}

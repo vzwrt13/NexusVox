@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import bisect
 import io
 import logging
 import os
@@ -12,6 +13,7 @@ import wave
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from ..config import MODEL_REGISTRY, InferenceConfig
 from .diarization import diarization_timeout, format_transcript, label_words, speaker_detection_models
@@ -178,6 +180,7 @@ async def transcribe_file(
     diarize: bool = False,
     on_progress: Callable[..., None] | None = None,
     explain_no_speakers: bool = True,
+    cut: Literal["speech", "pauses"] | None = None,
 ) -> TranscriptionResult:
     """Transcribe WAV chunks via the shared transcriber factory and join results.
 
@@ -191,6 +194,11 @@ async def transcribe_file(
     `MAX_DETECTION_S` skips it with a note instead of sending one huge request.
 
     With `explain_no_speakers` False the note about missing speaker detection is left out (the caller has said why).
+
+    `cut` (meetings) changes what one model call gets, see `speech_cut`: "speech" transcribes only detected speech
+    (the microphone), "pauses" cuts all of the audio at pauses into pieces of at most 20 s for the Parakeet server
+    and changes nothing for other engines. Word times stay on the file's timeline. Speaker detection always gets
+    the whole file.
 
     `on_progress(stage, current, total)` is called as the work moves on: `"transcribing"` as chunk
     `current` of `total` starts, `"diarizing"` when only speaker detection is left.
@@ -221,12 +229,23 @@ async def transcribe_file(
     if wants_words:
         transcriber.word_timestamps = True
     wants_speakers = diarize and wants_words and bool(entry.get("diarization")) and transcriber.supports_diarization
+    # The in-process Parakeet cuts long audio itself; Whisper and a custom server take it as it is.
+    if cut == "pauses" and (
+        entry.get("inprocess_engine") != "parakeet-onnx" or getattr(transcriber, "cuts_long_audio", False)
+    ):
+        cut = None
+    cutter = None
+    if cut:
+        from .speech_cut import TrackCutter  # lazily: it needs numpy, which a core-only install lacks
+
+        cutter = TrackCutter(speech_only=cut == "speech")
     texts: list[str] = []
     words: list[Word] = []
     notes: list[str] = []
     words_complete = True  # every word of every chunk's text came back with its timing
     speaker_detection_ran = False
     offset_s = 0.0  # start of the current chunk on the file's timeline
+    chunk_starts: list[float] = []
     try:
         for i, wav_bytes in enumerate(wav_chunks):
             logger.info("Transcribing chunk %d/%d", i + 1, len(wav_chunks))
@@ -234,24 +253,36 @@ async def transcribe_file(
                 on_progress("transcribing", i + 1, len(wav_chunks))
             with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
                 pcm_data = wf.readframes(wf.getnframes())
-
-            async with _server_turn():  # the timeout starts once no other request of this app is running
-                await transcriber.connect()
-                for offset in range(0, len(pcm_data), _SEND_CHUNK_BYTES):
-                    await transcriber.send_audio_chunk(pcm_data[offset : offset + _SEND_CHUNK_BYTES])
-                result = await transcriber.finish(timeout=120.0)
-            texts.append(result.text)
-
-            label = f"Chunk {i + 1} of {len(wav_chunks)}"
-            if not result.done:
-                notes.append(f"{label} timed out; its text may be incomplete or missing.")
-            elif wants_words and result.text and not result.words:
-                notes.append(f"{label} came back without word timestamps.")
-            # The server skips a word whose timing it cannot read, so count them against the text.
-            words_complete = words_complete and len(result.words) >= len(result.text.split())
-            words.extend(Word(w.word, w.start + offset_s, w.end + offset_s) for w in result.words)
+            chunk_starts.append(offset_s)
+            if cutter is None:
+                pieces = [(offset_s, pcm_data)]
+            else:
+                pieces = cutter.feed(pcm_data, final=i == len(wav_chunks) - 1)
             offset_s += len(pcm_data) / 2 / 16_000  # PCM16 mono at 16 kHz
 
+            for start_s, piece in pieces:
+                async with _server_turn():  # the timeout starts once no other request of this app is running
+                    await transcriber.connect()
+                    for offset in range(0, len(piece), _SEND_CHUNK_BYTES):
+                        await transcriber.send_audio_chunk(piece[offset : offset + _SEND_CHUNK_BYTES])
+                    result = await transcriber.finish(timeout=120.0)
+                texts.append(result.text)
+
+                # The chunk the piece starts in; with `cut` that can be an earlier one than the one just read.
+                label = f"Chunk {bisect.bisect_right(chunk_starts, start_s)} of {len(wav_chunks)}"
+                note = ""
+                if not result.done:
+                    note = f"{label} timed out; its text may be incomplete or missing."
+                elif wants_words and result.text and not result.words:
+                    note = f"{label} came back without word timestamps."
+                if note and note not in notes:
+                    notes.append(note)
+                # The server skips a word whose timing it cannot read, so count them against the text.
+                words_complete = words_complete and len(result.words) >= len(result.text.split())
+                words.extend(Word(w.word, w.start + start_s, w.end + start_s) for w in result.words)
+
+        if cutter is not None and cutter.error is not None:
+            notes.append(f"Speech detection failed ({cutter.error}); the audio was transcribed with its silence.")
         text = " ".join(t for t in texts if t).strip()
         plain_text = text
         if diarize and not wants_speakers:

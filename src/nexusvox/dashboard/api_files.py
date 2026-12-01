@@ -333,6 +333,7 @@ class FilesMixin(DashboardState):
         on_progress: Callable[..., None] | None = None,
         inference=None,
         explain_no_speakers: bool = True,
+        cut=None,
     ):
         """Transcribe WAV chunks with the current model, or with `inference` when a job brings its own (blocking)."""
         return asyncio.run(
@@ -343,6 +344,7 @@ class FilesMixin(DashboardState):
                 diarize=diarize,
                 on_progress=on_progress,
                 explain_no_speakers=explain_no_speakers,
+                cut=cut,
             )
         )
 

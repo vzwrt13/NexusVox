@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from synthetic_voice import voice
 
 from nexusvox.config import Config
 from nexusvox.dashboard.api import DashboardAPI
@@ -911,6 +912,83 @@ def test_meeting_without_readable_tracks_is_an_error(meeting_api, tmp_path):
 def test_uploads_keep_kind_upload(db):
     row = db.save_file_transcription(text="x", language="en", duration_ms=1, original_filename="a.wav")
     assert (row.kind, row.audio_path) == ("upload", None)
+
+
+# ---- What each track gives the model ----------------------------------------
+
+
+def test_only_the_microphone_is_cut_to_speech(meeting_api, tmp_path):
+    api, _ = meeting_api
+    fake = api._transcribe_wav_chunks
+    asked = []
+
+    def spy(chunks, **kwargs):
+        asked.append(kwargs["cut"])
+        return fake(chunks, **kwargs)
+
+    api._transcribe_wav_chunks = spy
+    folder = tmp_path / "m"
+    write_meeting(folder, tone(2, 3000), tone(2, 3000))
+
+    api.transcribe_meeting(folder)
+
+    assert asked == ["speech", "pauses"]  # microphone, system audio
+
+
+class _SaysYes:
+    """An engine that makes one word out of anything it is sent, as a model does out of noise now and then."""
+
+    needs_docker = False
+    supports_word_timestamps = True
+    supports_diarization = False
+    no_diarization_reason = ""
+    word_timestamps = False
+    cuts_long_audio = False
+
+    async def prepare(self):
+        pass
+
+    async def connect(self):
+        pass
+
+    async def send_audio_chunk(self, pcm):
+        pass
+
+    async def finish(self, timeout=120.0):
+        result = TranscriptionResult()
+        result.words = [Word("ja", 0.5, 0.8)]
+        result.finalize(text="ja")
+        return result
+
+    async def disconnect(self):
+        pass
+
+
+@pytest.mark.parametrize("answers", [False, True])
+def test_a_noisy_microphone_adds_no_text_and_a_lone_answer_stays(db, session_factory, tmp_path, monkeypatch, answers):
+    monkeypatch.setattr("nexusvox.transcription.file_transcribe.create_transcriber", lambda *a, **kw: _SaysYes())
+    # No speaker detection: the job then never looks for, or starts, a GPU server.
+    monkeypatch.setattr("nexusvox.meetings.transcribe.MAX_DETECTION_S", 0.0)
+    config = Config()
+    config.database.path = str(db._engine.url.database)
+    api = DashboardAPI(session_factory, config, db=db)
+    hiss = (np.random.default_rng(0).standard_normal(60 * 16_000) * 100).astype(np.int16)
+    if answers:
+        said = voice(0.7)
+        hiss[30 * 16_000 : 30 * 16_000 + len(said)] += said
+    folder = tmp_path / "m"
+    write_meeting(folder, hiss, tone(5, 3000))
+
+    result = api.transcribe_meeting(folder)
+
+    assert result["ok"], result
+    words = json.loads(db.get_file_transcription(result["id"]).words)
+    mine = [x for x in words if x["speaker"] == 1]
+    if answers:
+        assert [x["word"] for x in mine] == ["ja"] and mine[0]["start"] == pytest.approx(30.0, abs=0.4)
+    else:
+        assert mine == []
+    assert [x["word"] for x in words if x["speaker"] != 1] == ["ja"]  # the system track is transcribed as before
 
 
 # ---- Leaving dictation out --------------------------------------------------

@@ -163,6 +163,8 @@ class BaseTranscriber(ABC):
     device: str = "local"
     # True when the app should call `warm_up()` in the background at start and after a switch to this engine.
     warms_up_at_start: bool = False
+    # True when `finish()` itself cuts long audio at pauses before the model gets it (the in-process Parakeet).
+    cuts_long_audio: bool = False
     # True when the engine can report per-word timing; `word_timestamps` then asks for it.
     supports_word_timestamps: bool = False
     word_timestamps: bool = False

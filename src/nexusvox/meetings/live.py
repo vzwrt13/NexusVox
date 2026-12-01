@@ -2,8 +2,9 @@
 
 The recorder hands every audio block of both tracks to `LiveTranscriber.feed`. A worker thread collects each track
 into windows of about `WINDOW_S` seconds, cut at the quietest moment of the window's last two seconds so a word is
-rarely split, and sends one window at a time through the transcription callback. Silent windows are not sent, a
-track the worker cannot keep up with drops its oldest audio, and the tap never blocks the audio thread.
+rarely split, and sends one window at a time through the transcription callback. Of the microphone only detected
+speech is sent, of the system track only windows that are not silent; a track the worker cannot keep up with drops
+its oldest audio, and the tap never blocks the audio thread.
 
 This transcript is only a preview: nothing is stored, the files on disk are untouched, and the job that runs after
 Stop still produces the stored transcript. Live text has no echo filter, no speaker detection and no dictation
@@ -22,6 +23,7 @@ from collections.abc import Callable
 import numpy as np
 
 from ..config import DEFAULT_OWN_VOICE_LABEL
+from ..transcription.speech_cut import cut_ranges
 from ..transcription.transcriber import BaseTranscriber
 from .recorder import AudioFormat
 from .transcribe import block_power, downmix, resample
@@ -326,14 +328,28 @@ class LiveTranscriber:
         self._drain_queue()
         self._pending.clear()
 
-    def _transcribe_window(self, name: str, window: np.ndarray, rate: int, at_s: float) -> None:
-        block = max(1, int(BLOCK_S * rate))
-        loudest = _block_rms(window, block)
+    def _pieces(self, name: str, window: np.ndarray, rate: int) -> list[np.ndarray]:
+        """What of a window goes to the model, as 16 kHz int16 arrays; empty when there is nothing to send.
+
+        The microphone sends its detected speech only (`speech_cut`, like the stored job), so a quiet answer
+        counts and noise does not; the system track sends the whole window unless it is silent.
+        """
+        if name == "mic":
+            audio = resample(window, rate)
+            return [audio[a:b] for a, b in cut_ranges(audio, speech_only=True)]
+        loudest = _block_rms(window, max(1, int(BLOCK_S * rate)))
         if len(loudest) == 0 or loudest.max() < SILENCE_RMS:
+            return []
+        return [resample(window, rate)]
+
+    def _transcribe_window(self, name: str, window: np.ndarray, rate: int, at_s: float) -> None:
+        pieces = self._pieces(name, window, rate)
+        if not pieces:
             return
         started = self._clock()
         try:
-            text = self._transcribe(resample(window, rate).tobytes()).strip()
+            texts = [self._transcribe(piece.tobytes()).strip() for piece in pieces]
+            text = " ".join(t for t in texts if t)
             error = None
         except Exception as exc:  # a failed window is lost, the next one may work
             logger.warning("Live transcription of a %s window failed: %s", name, exc)

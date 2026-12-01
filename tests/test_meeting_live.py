@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pytest
+from synthetic_voice import voice
 
 from nexusvox.config import MeetingConfig
 from nexusvox.meetings.live import LiveTranscriber, _block_rms
@@ -23,6 +24,11 @@ def _tone(seconds: float, amplitude: int = 3000, rate: int = RATE, channels: int
     t = np.arange(int(seconds * rate)) / rate
     mono = (np.sin(2 * np.pi * 220 * t) * amplitude).astype("<i2")
     return np.repeat(mono, channels).tobytes()
+
+
+def _mic(seconds: float) -> bytes:
+    """Talking on the microphone: only detected speech is sent from it, and a tone is none."""
+    return voice(seconds).tobytes()
 
 
 def _wait(predicate, timeout=5.0):
@@ -49,7 +55,7 @@ def test_each_track_is_sent_in_windows_and_labelled_with_speaker_numbers():
 
     live = _live(transcribe)
     fmt = AudioFormat(RATE, 1)
-    live.feed("mic", fmt, _tone(1.2))
+    live.feed("mic", fmt, _mic(1.2))
     live.feed("system", AudioFormat(48_000, 2), _tone(1.2, rate=48_000, channels=2))
     assert _wait(lambda: len(live.segments_since()) == 2)
     live.stop()
@@ -65,7 +71,7 @@ def test_a_silent_window_is_not_sent():
     live = _live(lambda wav: calls.append(wav) or "x")
     live.feed("mic", AudioFormat(RATE, 1), bytes(RATE * 2 * 3))  # 3 s of digital silence: three windows
     assert _wait(lambda: live._queue.empty() and live._pending["mic"].frames < RATE)
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     assert _wait(lambda: live.segments_since())
     live.stop()
     assert len(calls) == 1 and live.status()["windows"] == 1  # only the window with speech reached the model
@@ -93,7 +99,7 @@ def test_a_failing_window_is_lost_and_the_next_one_works():
         return "back again"
 
     live = _live(transcribe)
-    live.feed("mic", AudioFormat(RATE, 1), _tone(2.5))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(2.5))
     assert _wait(lambda: live.segments_since())
     live.stop()
     assert live.segments_since()[0]["text"] == "back again"
@@ -103,10 +109,10 @@ def test_a_failing_window_is_lost_and_the_next_one_works():
 def test_a_track_that_falls_behind_drops_its_oldest_audio():
     release = threading.Event()
     live = _live(lambda wav: release.wait(5) and "late")
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     assert _wait(lambda: live.status()["windows"] == 0 and not live._queue.qsize())
     for _ in range(40):  # 40 s while the first window is stuck in the model
-        live.feed("mic", AudioFormat(RATE, 1), _tone(1.0))
+        live.feed("mic", AudioFormat(RATE, 1), _mic(1.0))
     release.set()
     assert _wait(lambda: live.status()["skipped_s"] > 0)
     live.stop()
@@ -115,7 +121,7 @@ def test_a_track_that_falls_behind_drops_its_oldest_audio():
 def test_feeding_never_blocks_and_stop_ends_the_worker():
     live = _live(lambda wav: "x")
     live.stop()
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.0))  # ignored after stop
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.0))  # ignored after stop
     assert not live.active
 
 
@@ -204,7 +210,7 @@ def test_session_feeds_the_live_view_and_ends_it_at_stop():
     rec = _Recorder()
     session, live = _session(True, rec)
     session.start()
-    rec.tap("mic", AudioFormat(RATE, 1), _tone(1.3))
+    rec.tap("mic", AudioFormat(RATE, 1), _mic(1.3))
     assert _wait(lambda: session.live()["segments"])
     out = session.live()
     assert out["recording"] and out["segments"][0]["label"] == "Speaker 1" and out["status"]["active"]
@@ -235,7 +241,7 @@ def test_config_round_trips_live_transcript(tmp_path, enabled):
 def test_labels_follow_the_own_voice_setting_and_never_say_me_or_others():
     live = LiveTranscriber(lambda wav: "hi", window_s=1.0, labels=lambda: {"mic": "Vincent", "system": "Others"})
     live.start()
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     live.feed("system", AudioFormat(RATE, 1), _tone(1.2))
     assert _wait(lambda: len(live.segments_since()) == 2)
     live.stop()
@@ -249,7 +255,7 @@ def test_blocks_fed_before_start_are_timed_from_the_meeting_start():
     now = [5000.0]
     live = LiveTranscriber(lambda wav: "hi", clock=lambda: now[0], window_s=1.0)  # created = meeting clock zero
     now[0] += 0.5
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))  # the recorder feeds before the worker starts
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))  # the recorder feeds before the worker starts
     live.start()
     assert _wait(lambda: live.segments_since())
     live.stop()
@@ -261,10 +267,10 @@ def test_audio_fed_during_a_slow_window_is_kept_and_the_backlog_limit_applies(mo
     release = threading.Event()
     texts = iter(["first", "second", "third", "fourth"])
     live = _live(lambda wav: release.wait(5) and next(texts))
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     assert _wait(lambda: live._queue.empty())
     for _ in range(300):  # 30 s of 100 ms blocks, far more than the old 2000-block queue could hold for two tracks
-        live.feed("mic", AudioFormat(RATE, 1), _tone(0.1))
+        live.feed("mic", AudioFormat(RATE, 1), _mic(0.1))
         live.feed("system", AudioFormat(RATE, 1), _tone(0.1))
     release.set()
     assert _wait(lambda: live.status()["skipped_s"] > 0)
@@ -277,7 +283,7 @@ def test_the_track_waiting_longest_goes_first():
     live = LiveTranscriber(lambda wav: order.append(1) or "x", window_s=1.0)
     live.feed("system", AudioFormat(RATE, 1), _tone(1.2))
     live._drain()
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     live._drain()
     assert live._ready()[0] == "system"
 
@@ -287,7 +293,7 @@ def test_a_dictation_take_holds_back_new_windows():
     live = LiveTranscriber(lambda wav: "x", window_s=1.0)
     live.pause_while(lambda: taking[0])
     live.start()
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     time.sleep(0.6)
     assert live.segments_since() == []
     taking[0] = False
@@ -359,7 +365,7 @@ def test_live_times_follow_the_recorders_clock_zero_not_the_creation_time():
     now = [100.0]
     live = LiveTranscriber(lambda pcm: "hi", clock=lambda: now[0], window_s=1.0)
     now[0] = 102.7  # the first 1.2 s block arrives; the recorder took its zero at 101.5 (after resolving devices)
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     live.start(t0=101.5)
     assert _wait(lambda: live.segments_since())
     live.stop()
@@ -372,7 +378,7 @@ def test_a_worker_that_dies_stops_the_queue_from_growing():
     live.start()
     assert _wait(lambda: not live.active)
     assert "boom" in live.status()["error"]
-    live.feed("mic", AudioFormat(RATE, 1), _tone(0.5))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(0.5))
     assert live._queue.empty()  # `feed` stopped queueing: memory stays flat for the rest of the meeting
 
 
@@ -385,7 +391,7 @@ def test_a_window_the_server_did_not_finish_is_an_error_not_a_silent_success():
     wt.close()
 
     live = _live(wt_raising := (lambda wav: (_ for _ in ()).throw(TimeoutError("slow"))))
-    live.feed("mic", AudioFormat(RATE, 1), _tone(1.2))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(1.2))
     assert _wait(lambda: live.status()["error"])
     live.stop()
     assert "slow" in live.status()["error"] and wt_raising
@@ -517,7 +523,7 @@ def test_a_block_fed_just_as_the_worker_dies_does_not_stay_queued():
             live._stop.set()  # the worker ended right after the block was queued
 
     live._queue = Queue()
-    live.feed("mic", AudioFormat(RATE, 1), _tone(0.5))
+    live.feed("mic", AudioFormat(RATE, 1), _mic(0.5))
     assert live._queue.empty()
 
 

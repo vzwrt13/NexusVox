@@ -162,6 +162,12 @@ jobs:
           name: installer
           path: dist/
 
+      # The in-app updater downloads a byte-identical copy under its own name, so GitHub's download counts tell new
+      # installs (NexusVox-Setup.exe) and in-app updates (NexusVox-Update.exe) apart. The maintainer's signed upload
+      # (packaging/sign_release.ps1 -Tag) replaces both.
+      - name: Copy the installer under the update name
+        run: cp dist/NexusVox-Setup.exe dist/NexusVox-Update.exe
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

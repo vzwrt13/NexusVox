@@ -108,6 +108,42 @@ def test_check_reports_the_installer_with_its_size_and_digest(monkeypatch):
     assert result["installer"] == {"url": URL, "size": 123, "sha256": digest}
 
 
+UPDATE_URL = URL.replace("NexusVox-Setup.exe", "NexusVox-Update.exe")
+
+
+def test_check_prefers_the_update_asset_over_the_setup(monkeypatch):
+    _release(
+        monkeypatch,
+        [
+            {"name": "NexusVox-Setup.exe", "browser_download_url": URL, "size": 123},
+            {"name": "NexusVox-Update.exe", "browser_download_url": UPDATE_URL, "size": 123},
+        ],
+    )
+    assert update_check.check_for_update("1.0.0")["installer"]["url"] == UPDATE_URL
+
+
+def test_check_falls_back_to_the_setup_when_the_release_has_no_update_asset(monkeypatch):
+    _release(monkeypatch, [{"name": "NexusVox-Setup.exe", "browser_download_url": URL, "size": 123}])
+    assert update_check.check_for_update("1.0.0")["installer"]["url"] == URL
+
+
+def test_check_does_not_fall_back_when_the_update_asset_is_unusable(monkeypatch):
+    _release(
+        monkeypatch,
+        [
+            {"name": "NexusVox-Update.exe", "browser_download_url": URL, "size": 123},  # URL names the other file
+            {"name": "NexusVox-Setup.exe", "browser_download_url": URL, "size": 123},
+        ],
+    )
+    assert update_check.check_for_update("1.0.0")["installer"] is None
+
+
+def test_installer_url_accepts_both_asset_names():
+    assert update_check.is_installer_url(UPDATE_URL)
+    assert update_check.is_installer_url(URL)
+    assert not update_check.is_installer_url(UPDATE_URL + ".zip")
+
+
 def test_check_offers_no_installer_for_the_same_version(monkeypatch):
     _release(monkeypatch, [{"name": "NexusVox-Setup.exe", "browser_download_url": URL, "size": 123}])
     assert update_check.check_for_update("9.0.0")["installer"] is None

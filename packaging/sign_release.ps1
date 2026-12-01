@@ -40,6 +40,13 @@
 .PARAMETER BuildInstaller
     Script block that builds the installer. Default: runs packaging/build_installer.py. The self-test replaces it.
 
+.PARAMETER Tag
+    Release tag (for example v1.0.4). When given, the signed installer is uploaded to that release under both asset
+    names with one `gh release upload --clobber`: `NexusVox-Setup.exe` (website download, manual installs) and
+    `NexusVox-Update.exe` (a byte-identical copy that only the in-app updater downloads), so GitHub's download counts
+    separate new installs from in-app updates. Without it nothing is uploaded; the copy is still made next to the
+    installer.
+
 .PARAMETER PfxPath
     TEST ONLY. Sign with this .pfx file instead of a certificate in the store. Used by
     packaging/test_sign_release.ps1 with a throw-away self-signed certificate. Never point it at a real
@@ -67,6 +74,7 @@ param(
     [string]$AppExe,
     [string]$InstallerExe,
     [scriptblock]$BuildInstaller,
+    [string]$Tag,
     [string]$PfxPath,
     [string]$PfxPassword,
     [switch]$NoTimestamp,
@@ -157,6 +165,16 @@ if (-not (Test-Path -LiteralPath $InstallerExe)) { throw "The installer build di
 Sign-File $InstallerExe
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $InstallerExe).Hash
+# The same signed file under the second name; Copy-Item keeps every byte, so the signature stays valid.
+$updateExe = Join-Path (Split-Path -Parent $InstallerExe) "NexusVox-Update.exe"
+Copy-Item -LiteralPath $InstallerExe -Destination $updateExe -Force
+if ($Tag) {
+    Write-Host "Uploading both asset names to release $Tag"
+    & gh release upload $Tag $InstallerExe $updateExe --clobber
+    if ($LASTEXITCODE -ne 0) { throw "gh release upload failed (exit code $LASTEXITCODE)" }
+}
+
 Write-Host ""
 Write-Host "Done. Signed installer: $InstallerExe"
+Write-Host "Update copy: $updateExe"
 Write-Host "SHA256: $hash"

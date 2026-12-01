@@ -67,13 +67,15 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
 3. Run the script:
 
    ```powershell
-   powershell -File packaging\sign_release.ps1
+   powershell -File packaging\sign_release.ps1 -Tag <tag>
    ```
 
    It signs `dist\NexusVox\NexusVox.exe`, builds the installer from the signed exe (`packaging/build_installer.py`;
    Inno Setup signs the embedded uninstaller and the setup with the same `signtool` command), signs
    `dist\installer\NexusVox-Setup.exe` again so the result never depends on the build, and runs `signtool verify /pa /v`
-   on both files. Parameters: `-Thumbprint`, `-TimestampUrl` (default `http://time.certum.pl`), `-SignTool`, `-Python`;
+   on both files. With `-Tag` it then copies the installer to `dist\installer\NexusVox-Update.exe` (byte-identical, so
+   the signature stays valid) and uploads both files to the draft with one `gh release upload --clobber`, which also
+   does step 6. Parameters: `-Thumbprint`, `-TimestampUrl` (default `http://time.certum.pl`), `-SignTool`, `-Python`;
    `Get-Help .\packaging\sign_release.ps1` lists the rest.
 4. Check the result yourself:
 
@@ -86,10 +88,14 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
 5. **Install it once.** The shipped installer is the one built on your PC, not the one CI built and tested. Install
    `dist\installer\NexusVox-Setup.exe` over your current copy, start NexusVox, then check the Digital Signatures tab of
    `unins000.exe` in the install folder. If anything differs from CI's tested installer, stop here.
-6. Replace the unsigned installer on the draft (same file name, the website links to it):
+6. The unsigned installer on the draft was replaced by step 3 (`-Tag`), under both names: `NexusVox-Setup.exe` (the
+   website links to it; manual installs) and `NexusVox-Update.exe` (only the in-app updater downloads it). GitHub counts
+   downloads per asset, so new installs and in-app updates show up separately, with no telemetry:
+   `gh release view <tag> --json assets --jq ".assets[] | [.name, .downloadCount]"`. If you ran the script without
+   `-Tag`, upload by hand:
 
    ```powershell
-   gh release upload <tag> dist\installer\NexusVox-Setup.exe --clobber
+   gh release upload <tag> dist\installer\NexusVox-Setup.exe dist\installer\NexusVox-Update.exe --clobber
    ```
 
 7. **Check that the draft holds the FFmpeg source**, then publish. The installer ships an LGPL FFmpeg, and the LGPL asks
@@ -103,7 +109,7 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
    ```
 
    The list must show `ffmpeg-<version>-source.tar.gz` and `ffmpeg-builds-<release>-scripts.tar.gz` next to
-   `NexusVox-Setup.exe`. If they are missing (the workflow step failed), repair the draft from a checkout of the tag,
+   `NexusVox-Setup.exe` and `NexusVox-Update.exe`. If they are missing (the workflow step failed), repair the draft from a checkout of the tag,
    which the script insists on: `git checkout <tag>`, then `python packaging\attach_ffmpeg_source.py <tag>` (it also
    refuses a release without the installer and a published one; `--allow-published` adds the source to a published
    release). If a run stops with "is not the pinned file", GitHub served other content for the same commit: check that
@@ -129,8 +135,8 @@ vendor that flags it. Do not upload other builds under the same version.
 
 ## What the app checks before it installs an update
 
-*Install update* in the dashboard (`src/nexusvox/system/update_install.py`) downloads `NexusVox-Setup.exe` from the
-release and runs it only when Windows (`WinVerifyTrust`, through `system/authenticode.py`) confirms the signature is
+*Install update* in the dashboard (`src/nexusvox/system/update_install.py`) downloads `NexusVox-Update.exe` (a copy of the
+installer; releases without it fall back to `NexusVox-Setup.exe`) from the release and runs it only when Windows (`WinVerifyTrust`, through `system/authenticode.py`) confirms the signature is
 valid and trusted, carries a timestamp, and the signing certificate's common name or organisation is exactly
 `NightShift AI GmbH` (`SIGNER`). Anything else deletes the file unrun. So:
 

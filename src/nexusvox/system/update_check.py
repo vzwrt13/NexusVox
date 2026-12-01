@@ -23,6 +23,11 @@ LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases"
 # The one release asset the app may download: the per-user installer, under its fixed name (packaging/nexusvox.iss).
 INSTALLER_NAME = "NexusVox-Setup.exe"
+# A byte-identical copy of the installer that only the in-app updater downloads, so GitHub's download counts tell new
+# installs (`NexusVox-Setup.exe`) and in-app updates apart without any telemetry. Releases without it fall back to
+# `NexusVox-Setup.exe`.
+UPDATE_ASSET_NAME = "NexusVox-Update.exe"
+_ASSET_NAMES = (UPDATE_ASSET_NAME, INSTALLER_NAME)
 _DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
 _TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -38,25 +43,30 @@ def is_release_url(url: object) -> bool:
 
 
 def is_installer_url(url: object) -> bool:
-    """True only for `NexusVox-Setup.exe` attached to a release of this project; the one file the app downloads."""
+    """True only for the installer (`NexusVox-Update.exe` or `NexusVox-Setup.exe`) of a release of this project."""
     if not isinstance(url, str) or not url.startswith(_DOWNLOAD_PREFIX):
         return False
     tag, slash, name = url[len(_DOWNLOAD_PREFIX) :].partition("/")
-    return bool(slash) and name == INSTALLER_NAME and bool(_TAG_RE.match(tag)) and ".." not in tag
+    return bool(slash) and name in _ASSET_NAMES and bool(_TAG_RE.match(tag)) and ".." not in tag
 
 
 def _installer(assets: object) -> dict | None:
-    """`{"url", "size", "sha256"}` of the release's installer, or None when the release has none this app may use."""
+    """`{"url", "size", "sha256"}` of the release's installer, or None when the release has none this app may use.
+
+    `NexusVox-Update.exe` is preferred; a release without it (older ones) falls back to `NexusVox-Setup.exe`."""
     if not isinstance(assets, list):
         return None
-    for asset in assets:
-        if not isinstance(asset, dict) or asset.get("name") != INSTALLER_NAME:
-            continue
-        url, size, digest = asset.get("browser_download_url"), asset.get("size"), asset.get("digest")
-        if not is_installer_url(url) or not isinstance(size, int) or isinstance(size, bool) or size <= 0:
-            return None
-        sha256 = digest[len("sha256:") :] if isinstance(digest, str) and _DIGEST_RE.match(digest) else None
-        return {"url": url, "size": size, "sha256": sha256}
+    for wanted in _ASSET_NAMES:
+        for asset in assets:
+            if not isinstance(asset, dict) or asset.get("name") != wanted:
+                continue
+            url, size, digest = asset.get("browser_download_url"), asset.get("size"), asset.get("digest")
+            if not is_installer_url(url) or not isinstance(size, int) or isinstance(size, bool) or size <= 0:
+                return None
+            if not url.endswith("/" + wanted):
+                return None
+            sha256 = digest[len("sha256:") :] if isinstance(digest, str) and _DIGEST_RE.match(digest) else None
+            return {"url": url, "size": size, "sha256": sha256}
     return None
 
 

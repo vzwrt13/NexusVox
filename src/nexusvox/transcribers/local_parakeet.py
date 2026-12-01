@@ -6,7 +6,7 @@ Hugging Face once the user has started the download in the dashboard (`model_dow
 load raises `ModelNotDownloaded`. `load_status` reports the download and the load to the dashboard.
 
 One model call handles roughly 20 s of audio well, so longer audio (long dictations, file uploads) is
-cut at speech pauses into segments of at most `MAX_DIRECT_S` (`split_at_pauses`) and each segment goes
+cut at speech pauses into segments of at most `MAX_DIRECT_S` (`speech_cut.cut_ranges`) and each segment goes
 through the same plain model call a short dictation uses; the segments' text and word timings are joined.
 """
 
@@ -298,7 +298,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
         # Too long for one call: cut at pauses, then every segment is a plain call like a short dictation.
         texts: list[str] = []
         words: list[Word] = []
-        for start, end in speech_segments(samples):
+        for start, end in self._speech_ranges(samples):
             if cancelled.is_set():
                 return "", []
             if end - start < _MIN_SAMPLES:
@@ -307,6 +307,18 @@ class LocalParakeetTranscriber(BaseTranscriber):
             texts.append(text)
             words.extend(segment_words)
         return " ".join(t for t in texts if t), words
+
+    @staticmethod
+    def _speech_ranges(samples: np.ndarray) -> list[tuple[int, int]]:
+        """The pieces of long audio to decode: at most `MAX_DIRECT_S` each, silence and noise left out.
+
+        The meeting cutter finds speech with Silero VAD, which hears a whisper where a level threshold
+        (`speech_segments`) drops it. If detection fails, all of the audio is cut at pauses instead.
+        """
+        from ..transcription.speech_cut import cut_ranges  # lazily: speech_cut imports this module
+
+        pcm = np.clip(samples * 32768.0, -32768, 32767).astype(np.int16)
+        return cut_ranges(pcm, speech_only=True)
 
     def _decode(self, model, chunk: np.ndarray, offset_s: float) -> tuple[str, list[Word]]:
         """One model call on audio the model takes whole; word times are shifted by `offset_s`."""

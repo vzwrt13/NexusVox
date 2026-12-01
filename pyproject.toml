@@ -51,7 +51,8 @@ dependencies = [
     # Cap: faster-whisper <= 1.2.1 passes
     # `metadata_errors` to av.open(), which av 19 rejects. Drop the cap when a faster-whisper release works with
     # av 19 (clean venv, one Whisper transcription). Background: PR #187, docs/installer-research.md.
-    "faster-whisper>=1.0.2",
+    # 1.2.1 is the first release that bundles Silero VAD v6, which transcription/speech_cut.py is tuned for.
+    "faster-whisper>=1.2.1",
     "av<19",
     # Parakeet TDT on CPU (ONNX int8). Pinned to a minor series: onnx-asr's recognition and VAD
     # results are what transcribers/local_parakeet.py reads.

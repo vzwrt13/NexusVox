@@ -201,7 +201,8 @@ async def transcribe_file(
     the whole file.
 
     `on_progress(stage, current, total)` is called as the work moves on: `"transcribing"` as chunk
-    `current` of `total` starts, `"diarizing"` when only speaker detection is left.
+    `current` of `total` starts (with `cut`: as a piece that ends in chunk `current` is sent), `"diarizing"` when only
+    speaker detection is left.
 
     Dispatches through `create_transcriber` so CPU users (in-process Whisper)
     and GPU users (Docker-backed HTTP/WS) share one code path.
@@ -249,7 +250,9 @@ async def transcribe_file(
     try:
         for i, wav_bytes in enumerate(wav_chunks):
             logger.info("Transcribing chunk %d/%d", i + 1, len(wav_chunks))
-            if on_progress:
+            # With `cut`, pieces trail the chunks (the cutter holds back what may still grow): progress then follows
+            # the audio of the piece being sent, below.
+            if on_progress and (cutter is None or i == 0):
                 on_progress("transcribing", i + 1, len(wav_chunks))
             with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
                 pcm_data = wf.readframes(wf.getnframes())
@@ -261,6 +264,9 @@ async def transcribe_file(
             offset_s += len(pcm_data) / 2 / 16_000  # PCM16 mono at 16 kHz
 
             for start_s, piece in pieces:
+                if on_progress and cutter is not None:
+                    reached = bisect.bisect_right(chunk_starts, start_s + len(piece) / 2 / 16_000 - 1e-6)
+                    on_progress("transcribing", max(1, reached), len(wav_chunks))
                 async with _server_turn():  # the timeout starts once no other request of this app is running
                     await transcriber.connect()
                     for offset in range(0, len(piece), _SEND_CHUNK_BYTES):
@@ -281,6 +287,8 @@ async def transcribe_file(
                 words_complete = words_complete and len(result.words) >= len(result.text.split())
                 words.extend(Word(w.word, w.start + start_s, w.end + start_s) for w in result.words)
 
+        if on_progress and cutter is not None:
+            on_progress("transcribing", len(wav_chunks), len(wav_chunks))
         if cutter is not None and cutter.error is not None:
             notes.append(f"Speech detection failed ({cutter.error}); the audio was transcribed with its silence.")
         text = " ".join(t for t in texts if t).strip()

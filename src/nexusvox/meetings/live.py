@@ -201,6 +201,8 @@ class LiveTranscriber:
         self._windows = 0
         self._skipped_s = 0.0
         self._error: str | None = None
+        # Set once speech detection failed: the microphone is then sent by loudness like the system track.
+        self._detection_error: str | None = None
 
     @property
     def active(self) -> bool:
@@ -243,9 +245,14 @@ class LiveTranscriber:
                 "windows": self._windows,
                 "load": round(min(1.0, self._busy_s / elapsed), 3) if elapsed else 0.0,
                 "skipped_s": round(self._skipped_s, 1),
-                "error": self._error,
+                "error": self._error or self._detection_note(),
                 "count": len(self._segments),
             }
+
+    def _detection_note(self) -> str | None:
+        if self._detection_error is None:
+            return None
+        return f"Speech detection failed ({self._detection_error}); the microphone is sent by loudness instead."
 
     # ---- worker ----------------------------------------------------------------
 
@@ -332,28 +339,39 @@ class LiveTranscriber:
         """What of a window goes to the model, as 16 kHz int16 arrays; empty when there is nothing to send.
 
         The microphone sends its detected speech only (`speech_cut`, like the stored job), so a quiet answer
-        counts and noise does not; the system track sends the whole window unless it is silent.
+        counts and noise does not. The system track, and the microphone once speech detection has failed, send the
+        whole window unless it is silent: a broken detector must not send every silent window to the model.
         """
-        if name == "mic":
+        if name == "mic" and self._detection_error is None:
             audio = resample(window, rate)
-            return [audio[a:b] for a, b in cut_ranges(audio, speech_only=True)]
+            failures: list[Exception] = []
+            ranges = cut_ranges(audio, speech_only=True, on_error=failures.append)
+            if not failures:
+                return [audio[a:b] for a, b in ranges]
+            with self._lock:  # logged once by `cut_ranges`: no later window asks the detector again
+                self._detection_error = str(failures[0]) or type(failures[0]).__name__
         loudest = _block_rms(window, max(1, int(BLOCK_S * rate)))
         if len(loudest) == 0 or loudest.max() < SILENCE_RMS:
             return []
         return [resample(window, rate)]
 
     def _transcribe_window(self, name: str, window: np.ndarray, rate: int, at_s: float) -> None:
+        started = self._clock()  # speech detection is part of the load
         pieces = self._pieces(name, window, rate)
         if not pieces:
+            with self._lock:
+                self._busy_s += self._clock() - started
             return
-        started = self._clock()
-        try:
-            texts = [self._transcribe(piece.tobytes()).strip() for piece in pieces]
-            text = " ".join(t for t in texts if t)
-            error = None
-        except Exception as exc:  # a failed window is lost, the next one may work
-            logger.warning("Live transcription of a %s window failed: %s", name, exc)
-            text, error = "", str(exc)
+        texts: list[str] = []
+        error = None
+        for piece in pieces:
+            try:
+                texts.append(self._transcribe(piece.tobytes()).strip())
+            except Exception as exc:  # the rest of the window is lost, what came back stays; the next window may work
+                logger.warning("Live transcription of a %s window failed: %s", name, exc)
+                error = str(exc)
+                break
+        text = " ".join(t for t in texts if t)
         busy = self._clock() - started
         with self._lock:
             self._busy_s += busy

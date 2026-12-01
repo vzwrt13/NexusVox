@@ -102,7 +102,7 @@ def test_without_speech_only_every_sample_is_kept_in_pieces_of_at_most_twenty_se
     assert all(b - a <= 20 * SR for a, b in pieces)
 
 
-def test_the_detector_runs_with_the_settings_of_the_ticket(monkeypatch):
+def test_the_detector_runs_with_its_settings(monkeypatch):
     asked = []
     monkeypatch.setattr(
         "faster_whisper.vad.get_speech_timestamps", lambda samples, options: asked.append(options) or []
@@ -110,8 +110,38 @@ def test_the_detector_runs_with_the_settings_of_the_ticket(monkeypatch):
 
     assert speech_cut.detect_speech(np.zeros(SR, dtype=np.float32)) == []
     [options] = asked
-    assert (options.threshold, options.speech_pad_ms, options.min_silence_duration_ms) == (0.5, 500, 1000)
+    assert (options.threshold, options.speech_pad_ms, options.min_silence_duration_ms) == (0.6, 500, 1000)
     assert options.min_speech_duration_ms == 0  # a lone "ja" counts
+
+
+def test_the_detector_starts_afresh_on_overlapping_blocks_and_joins_what_two_blocks_heard(monkeypatch):
+    answers = iter(
+        [
+            [{"start": 2 * SR, "end": 9 * SR}],  # block 1 (0 to 10 s): runs into the overlap ...
+            [{"start": 0, "end": 3 * SR}, {"start": 11 * SR, "end": 12 * SR}],  # block 2 (8 to 18 s): ... and goes on
+            [],  # block 3 (16 to 26 s)
+        ]
+    )
+    lengths = []
+
+    def fake(samples, options):
+        lengths.append(len(samples))
+        return next(answers)
+
+    monkeypatch.setattr("faster_whisper.vad.get_speech_timestamps", fake)
+
+    ranges = speech_cut.detect_speech(np.zeros(26 * SR, dtype=np.float32))
+
+    assert lengths == [10 * SR] * 3  # each block starts 2 s before the end of the one before
+    assert ranges == [(2 * SR, 11 * SR), (19 * SR, 20 * SR)]
+
+
+def test_the_silero_model_the_licence_file_names_is_the_one_that_ships():
+    from pathlib import Path
+
+    import faster_whisper
+
+    assert (Path(faster_whisper.__file__).parent / "assets" / "silero_vad_v6.onnx").is_file()
 
 
 def test_a_failing_detector_costs_no_audio(monkeypatch):
@@ -239,7 +269,8 @@ async def test_word_times_are_shifted_by_each_pieces_start(monkeypatch):
     piece_starts = [a / SR for a, _ in cut_ranges(audio, speech_only=True)]
     assert piece_starts == pytest.approx([29.5, 99.5], abs=0.3)
     # The engine times its word 0.5 s into what it was given: the transcript has it that far into the piece.
-    assert [w.start for w in result.words] == pytest.approx([s + 0.5 for s in piece_starts], abs=0.05)
+    # (The job cuts window by window, so the frames of the detector can sit up to 0.1 s off those of one pass.)
+    assert [w.start for w in result.words] == pytest.approx([s + 0.5 for s in piece_starts], abs=0.1)
     assert result.text == "um um"
 
 
@@ -320,6 +351,92 @@ def test_live_microphone_sends_speech_only_also_when_it_is_quiet():
     [length] = live_sends("mic", audio)
 
     assert 1.0 <= length <= 2.2
+
+
+def broken_detector(monkeypatch):
+    calls = []
+
+    def fail(samples):
+        calls.append(1)
+        raise RuntimeError("no model")
+
+    monkeypatch.setattr(speech_cut, "detect_speech", fail)
+    return calls
+
+
+def test_live_microphone_falls_back_to_the_loudness_gate_when_detection_fails_and_asks_only_once(monkeypatch):
+    from nexusvox.meetings.live import LiveTranscriber
+
+    calls = broken_detector(monkeypatch)
+    sent = []
+    live = LiveTranscriber(lambda pcm: sent.append(len(pcm)) or "x")
+
+    for window in (quiet(6), noise("room", -35, seconds=6), quiet(6)):
+        live._transcribe_window("mic", window.astype(np.float32), SR, 0.0)
+
+    assert calls == [1]  # no later window asks the detector again
+    assert len(sent) == 1  # only the window that is not silent
+    assert live.status()["error"] == "Speech detection failed (no model); the microphone is sent by loudness instead."
+
+
+def test_live_text_that_came_back_stays_when_a_later_piece_of_the_window_fails():
+    from nexusvox.meetings.live import LiveTranscriber
+
+    answers = iter(["yes, let's do that"])
+
+    def transcribe(pcm):
+        try:
+            return next(answers)
+        except StopIteration:
+            raise TimeoutError("the server did not answer") from None
+
+    live = LiveTranscriber(transcribe)
+    audio = quiet(8)
+    said = voice(0.9)
+    audio[SR : SR + len(said)] = said
+    audio[5 * SR : 5 * SR + len(said)] = said  # two speech ranges in one window
+
+    live._transcribe_window("mic", audio.astype(np.float32), SR, 3.0)
+
+    assert [s["text"] for s in live.segments_since()] == ["yes, let's do that"]
+    assert live.status()["error"] == "the server did not answer"
+
+
+def test_live_load_counts_the_time_speech_detection_takes(monkeypatch):
+    from nexusvox.meetings.live import LiveTranscriber
+
+    now = [100.0]
+
+    def slow_detection(pcm, **kwargs):
+        now[0] += 0.4
+        return []
+
+    monkeypatch.setattr("nexusvox.meetings.live.cut_ranges", slow_detection)
+    live = LiveTranscriber(lambda pcm: "x", clock=lambda: now[0])
+
+    live._transcribe_window("mic", quiet(6).astype(np.float32), SR, 0.0)
+    now[0] = 104.0
+
+    assert live.status()["load"] == pytest.approx(0.1)  # 0.4 s of the 4 s since the start
+
+
+async def test_progress_follows_the_audio_being_sent_when_the_track_is_cut(monkeypatch):
+    engine = Engine()
+    seen = []
+    monkeypatch.setattr(ft, "create_transcriber", lambda *a, **kw: engine)
+    audio = noise("room", -30, seconds=180)  # three chunks
+
+    await ft.transcribe_file(
+        chunks(audio), PARAKEET, word_timestamps=True, cut="pauses", on_progress=lambda *a: seen.append(a)
+    )
+
+    stages = [a for a in seen if a[0] == "transcribing"]
+    currents = [a[1] for a in stages]
+    assert currents == sorted(currents) and currents[0] == 1 and currents[-1] == 3
+    assert all(a[2] == 3 for a in stages)
+    # What the cutter holds back is not counted as the last chunk: most pieces are sent while an earlier one is the
+    # one in progress.
+    assert currents.count(3) < len(currents) / 2
 
 
 def test_live_system_track_sends_the_whole_window():

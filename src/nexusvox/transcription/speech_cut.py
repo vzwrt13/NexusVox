@@ -23,27 +23,48 @@ from ..transcribers.local_parakeet import SAMPLE_RATE, split_at_pauses
 
 logger = logging.getLogger(__name__)
 
-# Silero's speech probability above which audio counts as speech. Lower values let far more noise through.
-VAD_THRESHOLD = 0.5
+# Silero's speech probability above which audio counts as speech. Lower values let far more noise through. With
+# the fresh start per block below a short word scores 0.8 or more, so 0.6 finds every lone answer of the test
+# audio where one pass over a minute at 0.5 missed one in nine, and takes fewer noises for speech.
+VAD_THRESHOLD = 0.6
 # Added on both sides of detected speech, so the first and last sound of a word are not cut off.
 VAD_PAD_S = 0.5
 # Speech separated by less than this stays one piece.
 VAD_JOIN_GAP_S = 1.0
+# Silero carries its state through the audio it is given, and after a long quiet stretch a lone short word scores far
+# lower (0.29 against 0.92 in a short clip). The detector therefore starts afresh on overlapping blocks of this length.
+VAD_BLOCK_S = 10.0
+VAD_BLOCK_OVERLAP_S = 2.0  # longer than a short word, so every one lies whole inside a block
 # A speech range that ends closer than this to the end of the audio heard so far may still grow.
 _OPEN_SAMPLES = int((VAD_JOIN_GAP_S + VAD_PAD_S) * SAMPLE_RATE)
 
 
 def detect_speech(samples: np.ndarray) -> list[tuple[int, int]]:
-    """(start, end) sample ranges of speech in float samples, padded and with short gaps joined."""
+    """(start, end) sample ranges of speech in float samples, padded and with short gaps joined.
+
+    Needs faster-whisper 1.2.1 or later (the Silero v6 model, which the settings here were measured with).
+    """
     from faster_whisper.vad import VadOptions, get_speech_timestamps  # lazily: it loads CTranslate2
 
     options = VadOptions(
         threshold=VAD_THRESHOLD,
-        min_speech_duration_ms=0,  # a lone "ja" counts (older faster-whisper versions drop 250 ms by default)
+        min_speech_duration_ms=0,  # a lone "ja" counts
         min_silence_duration_ms=int(VAD_JOIN_GAP_S * 1000),
         speech_pad_ms=int(VAD_PAD_S * 1000),
     )
-    return [(int(s["start"]), int(s["end"])) for s in get_speech_timestamps(samples, options)]
+    block = int(VAD_BLOCK_S * SAMPLE_RATE)
+    overlap = int(VAD_BLOCK_OVERLAP_S * SAMPLE_RATE)
+    found = []
+    for at in range(0, max(1, len(samples) - overlap), block - overlap):
+        heard = get_speech_timestamps(samples[at : at + block], options)
+        found.extend((at + int(s["start"]), at + int(s["end"])) for s in heard)
+    ranges: list[tuple[int, int]] = []
+    for start, end in sorted(found):  # what two blocks both heard is one range
+        if ranges and start <= ranges[-1][1]:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
+        else:
+            ranges.append((start, end))
+    return ranges
 
 
 def cut_ranges(

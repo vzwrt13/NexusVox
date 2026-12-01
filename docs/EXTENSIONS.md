@@ -186,7 +186,7 @@ NexusVoxExt.registerSettingsPage("my-modes", (container) => {
 });
 ```
 
-`render(container)` runs once, when the page is first shown (a section: when its core page is) or when the user first searches Settings, so that the search can find what it draws. Keep the container if you want to draw it again later, for example once a licence was activated. A script file that several entries name can run once for each of them, so wrap its top-level declarations. A `render` that throws, or a script that does not load, shows "This page failed to load." `registerSettingsPage` returns `false` for an id the dashboard does not list. A page of its own is addressed as `#settings/ext-<id>` and a tab as `#ext-<id>`, so one of your pages can link to another with a plain `<a href="#settings/ext-my-modes">`. Follow the dashboard's style: one short sentence per setting, with more detail on hover.
+`render(container)` runs once, when the page is first shown (a section: when its core page is) or when the user first searches Settings, so that the search can find what it draws. Keep the container if you want to draw it again later, for example once a licence was activated. A script file that several entries name can run once for each of them, so wrap its top-level declarations. `render` may be `async`. A `render` that throws or rejects, or a script that does not load, shows "This page failed to load." `registerSettingsPage` returns `false` for an id the dashboard does not list. A page of its own is addressed as `#settings/ext-<id>` and a tab as `#ext-<id>`, so one of your pages can link to another with a plain `<a href="#settings/ext-my-modes">`. Follow the dashboard's style: one short sentence per setting, with more detail on hover.
 
 ### The locked preview
 
@@ -206,7 +206,7 @@ NexusVoxExt.registerSettingsPage("my-modes", async (container) => {
 });
 ```
 
-`lockedPreview(container, options)` replaces the container's content with a badge, the one sentence in `text`, the example image (left out without `image`, and when it does not load) and a *Try 7 days* button, and returns the block. It works in any container: a Settings page or section, your tab, a recording tab. **The core does no licensing**: your extension decides when to show the preview, and `onTry(button)` is all that the button does. The button is disabled while a promise returned by `onTry` is pending; when it throws or rejects, the block says "That did not work. Please try again." Without an `onTry` function there is no button.
+`lockedPreview(container, options)` replaces the container's content with a badge, the one sentence in `text`, the example image (left out without `image`, and when it does not load) and a *Try 7 days* button, and returns the block. It works in any container: a Settings page or section, your tab, a recording tab. **The core does no licensing**: your extension decides when to show the preview, and `onTry(button)` is all that the button does. The button is disabled while a promise returned by `onTry` is pending; when it throws or rejects, the block says "That did not work. Please try again." Without an `onTry` function there is no button (an informational block).
 
 ### Older releases
 

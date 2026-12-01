@@ -77,16 +77,17 @@ function requestSettingsExtension(entry) {
   document.head.appendChild(script);
 }
 
-function drawSettingsExtension(entry) {
+// `render` may be async: a rejection shows the failure line like a throw, and the search looks again once the
+// content is there (it ran before the content existed).
+async function drawSettingsExtension(entry) {
   if (entry.drawn) return;
   entry.drawn = true;
   try {
-    entry.render(entry.container);
+    await Promise.resolve(entry.render(entry.container));
   } catch (err) {
     console.error("Extension Settings page failed:", entry.script, err);
     entry.container.textContent = "This page failed to load.";
   }
-  // The search ran before this content existed: let it look again.
   if (document.getElementById("settings-search").value) applySettingsSearch();
 }
 
@@ -142,8 +143,8 @@ function lockedPreview(container, { text = "", image = "", imageAlt = "", badge 
       }
     });
     block.append(button, status);
-  } else {
-    console.error("lockedPreview needs an onTry function for its button.");
+  } else if (onTry !== undefined) {
+    console.warn("lockedPreview: onTry must be a function; the block has no button.");
   }
   container.replaceChildren(block);
   return block;

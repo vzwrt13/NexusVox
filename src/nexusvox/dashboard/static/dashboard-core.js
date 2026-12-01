@@ -259,7 +259,8 @@ function activateTab(name, { keepScroll = false } = {}) {
   if (name === "settings") {
     loadMeetingSettings();
     loadMicrophones();
-    openShownSettingsExtensions();
+    // Defined in dashboard-extension-ui.js; the tab and the hash must work even when that file did not run.
+    if (typeof openShownSettingsExtensions === "function") openShownSettingsExtensions();
   }
   if (name === "review") loadReviewTranscriptions();
   if (name === "dev") loadBenchmarks();
@@ -415,7 +416,11 @@ function restoreTabFromHash() {
     replaceHash(window.location.pathname + window.location.search);
     activateTab("home");
   } else if (TAB_ALIASES[name]) replaceHash("#" + TAB_ALIASES[name]);
-  else if (name === "settings") showSettingsPageBySlug(page || defaultSettingsSlug());
+  else if (name === "settings" && !showSettingsPageBySlug(page || defaultSettingsSlug())) {
+    // A page that is gone (an extension that was removed) must not stay in the URL: show the first page instead.
+    showSettingsPageBySlug(defaultSettingsSlug());
+    replaceHash(settingsPageHash());
+  }
   return Promise.resolve();
 }
 

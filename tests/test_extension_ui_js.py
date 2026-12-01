@@ -27,6 +27,8 @@ def settings_page(body: str):
         + """
 const window = { NexusVoxExt: {} };
 console.error = () => {};
+const warned = []; console.warn = (...a) => warned.push(a);
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const pushPage = () => {};
 page([["tab-settings", "section"], ["settings-search", "input"], ["settings-no-match", "p"]]);
 const nav = document.createElement("nav"); nav.id = "settings-nav";
@@ -245,3 +247,37 @@ def test_an_extension_tab_carries_its_badge_and_settings_pages_are_added():
     """
     )
     assert result == [[["ext-ask", "AskPro", 1], ["ext-plain", "Plain", 0]], ["modes"]]
+
+
+def test_an_async_render_that_fails_says_so_and_the_search_looks_again_when_it_is_done():
+    result = settings_page("""
+    addSettingsPages(PAGES);
+    let searches = 0;
+    const original = applySettingsSearch;
+    applySettingsSearch = () => { searches += 1; original(); };
+    const search = document.getElementById("settings-search");
+    search.value = "x";
+    search.dispatch("input");
+    const afterInput = searches;
+    window.NexusVoxExt.registerSettingsPage("modes", async () => { await tick(); throw new Error("offline"); });
+    window.NexusVoxExt.registerSettingsPage("summary", async (c) => { await tick(); c.textContent = "late"; });
+    const during = searches;
+    (async () => {
+      await tick(); await tick();
+      out([afterInput, during, searches,
+        document.getElementById("settings-card-ext-modes").querySelector(".ext-settings-content").textContent,
+        document.getElementById("meeting-settings-card").querySelector(".ext-settings-content").textContent]);
+    })();
+    """)
+    assert result == [0, 0, 2, "This page failed to load.", "late"]
+
+
+def test_a_locked_preview_without_a_trial_action_is_valid_and_silent():
+    result = settings_page("""
+    const box = document.createElement("div");
+    const block = window.NexusVoxExt.lockedPreview(box, { text: "Just a note." });
+    const wrong = document.createElement("div");
+    const withWrong = window.NexusVoxExt.lockedPreview(wrong, { text: "x", onTry: "later" });
+    out([block.children.map((c) => c.className), withWrong.children.length, warned.length]);
+    """)
+    assert result == [["pro-label", "locked-preview-text"], 2, 1]

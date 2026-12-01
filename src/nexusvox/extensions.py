@@ -164,11 +164,12 @@ class DashboardPanel:
 class SettingsPage:
     """An extra page under Settings, or a section on one of the core's Settings pages.
 
-    `static_dir` is served at `/ext/<id>/`; the browser loads `/ext/<id>/<script>` when the Settings tab is first
-    opened, and the script registers a render function with `NexusVoxExt.registerSettingsPage("<id>", container =>
-    ...)`, which runs when the page is first shown. `blueprint` (optional) is mounted at `/api/ext/<id>/`. The page
-    is addressed as `#settings/ext-<id>`. With `section_of` (a name of `CORE_SETTINGS_PAGES`) there is no page of its
-    own: the content is a section, headed by `title`, at the end of that core page.
+    `static_dir` is served at `/ext/<id>/`; the browser loads `/ext/<id>/<script>` when the page is first shown (a
+    section: when its core page is) or when the user first searches Settings, and the script registers a render
+    function with `NexusVoxExt.registerSettingsPage("<id>", container => ...)` (it may be async), which then draws
+    the page once. `blueprint` (optional) is mounted at `/api/ext/<id>/`. The page is addressed as
+    `#settings/ext-<id>`. With `section_of` (a name of `CORE_SETTINGS_PAGES`) there is no page of its own: the
+    content is a section, headed by `title`, at the end of that core page.
     """
 
     id: str  # same rules as `DashboardPanel.id`; panels and Settings pages share one set of ids

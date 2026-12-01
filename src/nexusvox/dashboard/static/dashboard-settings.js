@@ -820,9 +820,11 @@ function defaultSettingsSlug() {
   return settingsLinks()[0].dataset.page;
 }
 
+// False when there is no such page (an extension's page that is gone).
 function showSettingsPageBySlug(slug) {
   const link = settingsLinks().find((l) => l.dataset.page === slug);
   if (link) showSettingsPage(link.dataset.card);
+  return Boolean(link);
 }
 
 // Open a page from another tab (the Meetings link on the Recordings tab) and bring it into view.

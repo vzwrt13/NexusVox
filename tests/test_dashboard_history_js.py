@@ -46,7 +46,7 @@ const activateTab = (name) => {
   activations.push(name);
   return ["home", "settings", "analytics", "recordings"].includes(name);
 };
-const showSettingsPageBySlug = (slug) => { settingsPage = slug; };
+const showSettingsPageBySlug = (slug) => { if (slug === "ext-gone") return false; settingsPage = slug; return true; };
 let lookups = 0;
 const showRecording = (id, options) => {
   lookups += 1;
@@ -279,3 +279,16 @@ def test_the_back_button_of_a_mouse_and_alt_left_do_not_arm_the_guard():
     assert "if (e.button === 0) guardHistory()" in init
     assert "if (!e.altKey) guardHistory()" in init
     assert "markHistoryReady" in init
+
+
+@needs_node
+def test_a_settings_page_that_is_gone_shows_the_first_page_and_leaves_the_url():
+    # A bookmark of an extension's page, after the extension was removed.
+    r = run_js(
+        CLICKS
+        + """
+        act(); pushPage("#settings/ext-gone"); restoreTabFromHash();
+        console.log(JSON.stringify([settingsPage, window.location.hash, shown]));
+        """
+    )
+    assert r == ["dictation", "#settings/dictation", "settings"]

@@ -159,6 +159,9 @@ if (-not $PfxPath) {
 # again: signing is repeated on purpose so the result never depends on what the build command did.
 Sign-File $AppExe
 if (Test-Path -LiteralPath $InstallerExe) { Remove-Item -LiteralPath $InstallerExe -Force }  # never sign a stale build
+# The update copy of an earlier release must not survive a failed run: a manual upload would publish its old bytes.
+$updateExe = Join-Path (Split-Path -Parent $InstallerExe) "NexusVox-Update.exe"
+if (Test-Path -LiteralPath $updateExe) { Remove-Item -LiteralPath $updateExe -Force }
 Write-Host "Building the installer"
 & $BuildInstaller
 if (-not (Test-Path -LiteralPath $InstallerExe)) { throw "The installer build did not produce $InstallerExe" }
@@ -166,9 +169,12 @@ Sign-File $InstallerExe
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $InstallerExe).Hash
 # The same signed file under the second name; Copy-Item keeps every byte, so the signature stays valid.
-$updateExe = Join-Path (Split-Path -Parent $InstallerExe) "NexusVox-Update.exe"
 Copy-Item -LiteralPath $InstallerExe -Destination $updateExe -Force
 if ($Tag) {
+    # Only a draft may be overwritten: a mistyped or older tag must not replace the installer of a published release.
+    $isDraft = (& gh release view $Tag --json isDraft --jq ".isDraft")
+    if ($LASTEXITCODE -ne 0) { throw "gh release view $Tag failed (exit code $LASTEXITCODE)" }
+    if ("$isDraft" -ne "true") { throw "Release $Tag is not a draft: refusing to replace its assets." }
     Write-Host "Uploading both asset names to release $Tag"
     & gh release upload $Tag $InstallerExe $updateExe --clobber
     if ($LASTEXITCODE -ne 0) { throw "gh release upload failed (exit code $LASTEXITCODE)" }

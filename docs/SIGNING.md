@@ -87,12 +87,16 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
    Both must end with `Successfully verified`, show **NightShift AI GmbH** as the signer and list a timestamp.
 5. **Install it once.** The shipped installer is the one built on your PC, not the one CI built and tested. Install
    `dist\installer\NexusVox-Setup.exe` over your current copy, start NexusVox, then check the Digital Signatures tab of
-   `unins000.exe` in the install folder. If anything differs from CI's tested installer, stop here.
+   `unins000.exe` in the install folder. If anything differs from CI's tested installer, stop here. (`-Tag` has already
+   uploaded to the draft by now; a draft is not public, so fix and rerun the script, or delete the two assets.)
 6. The unsigned installer on the draft was replaced by step 3 (`-Tag`), under both names: `NexusVox-Setup.exe` (the
    website links to it; manual installs) and `NexusVox-Update.exe` (only the in-app updater downloads it). GitHub counts
    downloads per asset, so new installs and in-app updates show up separately, with no telemetry:
-   `gh release view <tag> --json assets --jq ".assets[] | [.name, .downloadCount]"`. If you ran the script without
-   `-Tag`, upload by hand:
+   `gh release view <tag> --json assets --jq ".assets[] | [.name, .downloadCount]"`. Only apps from 1.0.4 on download
+   `NexusVox-Update.exe`: an older app that updates still downloads `NexusVox-Setup.exe`, so the Setup count includes
+   those updates until they have all moved on. The script refuses a tag that is not a draft. If you ran it without
+   `-Tag`, upload both files by hand, **always both** (the app only uses the Update copy while it matches the Setup, but
+   a draft left with CI's unsigned copy next to a signed Setup sends every update to the Setup count):
 
    ```powershell
    gh release upload <tag> dist\installer\NexusVox-Setup.exe dist\installer\NexusVox-Update.exe --clobber
@@ -104,12 +108,13 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
    library linked into it). `gh release upload --clobber` of the installer leaves it alone. Look before you publish:
 
    ```powershell
-   gh release view <tag> --json assets --jq ".assets[].name"
+   gh release view <tag> --json assets --jq ".assets[] | [.name, .size, .digest]"
    gh release edit <tag> --draft=false
    ```
 
    The list must show `ffmpeg-<version>-source.tar.gz` and `ffmpeg-builds-<release>-scripts.tar.gz` next to
-   `NexusVox-Setup.exe` and `NexusVox-Update.exe`. If they are missing (the workflow step failed), repair the draft from a checkout of the tag,
+   `NexusVox-Setup.exe` and `NexusVox-Update.exe`, and the Setup and Update lines must show the same size and digest
+   (they are the same signed file). If they are missing (the workflow step failed), repair the draft from a checkout of the tag,
    which the script insists on: `git checkout <tag>`, then `python packaging\attach_ffmpeg_source.py <tag>` (it also
    refuses a release without the installer and a published one; `--allow-published` adds the source to a published
    release). If a run stops with "is not the pinned file", GitHub served other content for the same commit: check that

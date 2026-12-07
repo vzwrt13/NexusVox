@@ -55,6 +55,7 @@
   --radius: 18px;
   --radius-sm: 12px;
   --radius-ctl: 10px;
+  --ext-icon: none; /* an extension's Settings icon, set per element by setExtensionIcon */
   --font: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
@@ -1496,16 +1497,18 @@ canvas { width: 100% !important; max-height: 260px; }
 .settings-link[data-card="settings-advanced"]::before { background-image: url("icons/duotone-advanced.svg"); }
 #settings-advanced > .nexus-section-title::before { background-image: url("icons/duotone-advanced.svg"); }
 
-/* What extensions add (docs/EXTENSIONS.md). Their Settings pages have no icon and keep the dot of an extension tab. */
-.settings-link.settings-ext-link[data-card]::before,
-#tab-settings .settings-ext-card > .nexus-section-title::before {
+/* What extensions add (docs/EXTENSIONS.md). A Settings page with an icon draws it like a core page; one without keeps the dot of an extension tab. */
+.settings-link.has-icon[data-card]::before,
+#tab-settings .settings-ext-card.has-icon > .nexus-section-title::before { background-image: var(--ext-icon); }
+.settings-link.settings-ext-link:not(.has-icon)[data-card]::before,
+#tab-settings .settings-ext-card:not(.has-icon) > .nexus-section-title::before {
   width: 6px;
   height: 6px;
   margin: 0 5px;
   border-radius: 50%;
   background-color: #3a3a42;
 }
-.settings-link.settings-ext-link.active::before { background-color: var(--accent-light); }
+.settings-link.settings-ext-link:not(.has-icon).active::before { background-color: var(--accent-light); }
 .settings-sub > .nexus-section-title .pro-label { margin-left: 8px; }
 .locked-preview { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 12px; max-width: 560px; min-width: 0; }
 .locked-preview-text { margin: 0; font-size: 14px; color: var(--text-dim); }

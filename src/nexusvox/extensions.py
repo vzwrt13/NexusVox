@@ -26,6 +26,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 from .system.logsetup import Text
 from .transcription.transcriber import Word
@@ -50,6 +51,8 @@ HOOK_TIMEOUT_S = 3.0
 SELECTION_COMMAND_TIMEOUT_S = 15.0
 # Extra time per text for `display_text`, which is called for every cue of a subtitle export.
 DISPLAY_TEXT_S = 0.01
+# The longest `SettingsPage.icon` sent to the dashboard: far more than a 16 px glyph needs.
+MAX_ICON_CHARS = 8192
 
 _ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _SUFFIX_PATTERN = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -170,6 +173,12 @@ class SettingsPage:
     the page once. `blueprint` (optional) is mounted at `/api/ext/<id>/`. The page is addressed as
     `#settings/ext-<id>`. With `section_of` (a name of `CORE_SETTINGS_PAGES`) there is no page of its own: the
     content is a section, headed by `title`, at the end of that core page.
+
+    `icon` is the page's icon in the Settings navigation and next to its heading, as inline SVG markup like the
+    core's own (`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>`). The dashboard draws it as
+    an image, so scripts, event handlers and external files in it do nothing. An icon that is not well-formed SVG,
+    not a string or longer than `MAX_ICON_CHARS` leaves the default dot; the page stays. A section has no
+    navigation entry, so its icon is not used.
     """
 
     id: str  # same rules as `DashboardPanel.id`; panels and Settings pages share one set of ids
@@ -179,6 +188,7 @@ class SettingsPage:
     blueprint: Blueprint | None = None
     badge: str = ""  # optional small label next to the title, e.g. "Pro"
     section_of: str = ""
+    icon: str = ""  # optional inline SVG; empty shows the dot of an extension entry
 
 
 @dataclass(frozen=True)
@@ -403,6 +413,24 @@ def _problem_with_settings_page(page: SettingsPage) -> str:
         return "script must be a file name in static_dir"
     if page.section_of not in ("", *CORE_SETTINGS_PAGES):
         return f"section_of {page.section_of!r} is not a core Settings page ({', '.join(CORE_SETTINGS_PAGES)})"
+    # A cosmetic problem never drops the page, and a section shows no icon at all.
+    if not page.section_of and page.icon != "" and (reason := _problem_with_icon(page.icon)):
+        logger.warning("Settings page %r keeps the default dot: its icon %s", page.id, reason)
+    return ""
+
+
+def _problem_with_icon(icon: object) -> str:
+    """Why an icon cannot be drawn, or an empty string. The browser shows only well-formed SVG as an image."""
+    if not isinstance(icon, str):
+        return "is not a string"
+    if len(icon) > MAX_ICON_CHARS:
+        return f"is longer than {MAX_ICON_CHARS} characters"
+    try:
+        root = ElementTree.fromstring(icon.strip())
+    except (ElementTree.ParseError, ValueError, LookupError):  # the last two: text no XML encoding can hold
+        return "is not well-formed XML"
+    if root.tag != "{http://www.w3.org/2000/svg}svg":
+        return 'is not an <svg> element with xmlns="http://www.w3.org/2000/svg"'
     return ""
 
 
@@ -428,9 +456,11 @@ def _describe_panel(panel: DashboardPanel) -> dict:
 
 
 def _describe_settings_page(page: SettingsPage) -> dict:
-    """A Settings page as `GET /api/extensions` lists it; `badge` and `section_of` only when set."""
+    """A Settings page as `GET /api/extensions` lists it; `badge`, `section_of` and a drawable `icon` only when set."""
     described = {"id": page.id, "title": page.title, "script": f"/ext/{page.id}/{page.script}"}
     described.update({k: v for k in ("badge", "section_of") if (v := getattr(page, k))})
+    if not page.section_of and not _problem_with_icon(page.icon):
+        described["icon"] = page.icon.strip()  # whitespace before an XML prolog would break the image
     return described
 
 

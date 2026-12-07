@@ -12,6 +12,7 @@ from nexusvox.dashboard.api import DashboardAPI
 from nexusvox.extensions import (
     API_VERSION,
     CORE_SETTINGS_PAGES,
+    MAX_ICON_CHARS,
     DashboardPanel,
     Extension,
     ExtensionRegistry,
@@ -70,6 +71,72 @@ def test_settings_pages_and_the_tab_badge_are_listed(static):
     ]
     assert described["panels"][0]["badge"] == "Pro"
     assert "badge" not in described["panels"][1]
+
+
+def test_an_icon_is_passed_through_the_extensions_route_and_an_empty_one_is_left_out(
+    db, session_factory, static, no_config_save
+):
+    icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>'
+    reg = registry_with(pages=[SettingsPage("modes", "Modes", static, icon=icon), SettingsPage("bare", "Bare", static)])
+    api = DashboardAPI(session_factory, Config(), db=db, extensions=reg)
+
+    with _create_app(api).test_client() as client:
+        modes, bare = client.get("/api/extensions").get_json()["settings_pages"]
+
+    assert modes["icon"] == icon
+    assert "icon" not in bare
+
+
+SVG_NS = 'xmlns="http://www.w3.org/2000/svg"'
+CIRCLE = f'<svg {SVG_NS} viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>'
+
+
+@pytest.mark.parametrize(
+    "icon",
+    [
+        f"\n    {CIRCLE}\n",
+        f'\n<?xml version="1.0" encoding="UTF-8"?>\n<!-- exported by a design tool -->\n{CIRCLE}',
+        "<svg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'/>",
+    ],
+)
+def test_an_icon_as_design_tools_and_triple_quotes_write_it_is_kept(static, caplog, icon):
+    reg = registry_with(pages=[SettingsPage("modes", "Modes", static, icon=icon)])
+
+    assert reg.describe()["settings_pages"][0]["icon"] == icon.strip()
+    assert "default dot" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "icon, reason",
+    [
+        (None, "is not a string"),
+        ("not svg", "is not well-formed XML"),
+        (f"<svg {SVG_NS}><path></svg>", "is not well-formed XML"),
+        ("<img src=x onerror=alert(1)>", "is not well-formed XML"),
+        (f"<svg {SVG_NS}>\udcff</svg>", "is not well-formed XML"),
+        ('<svg viewBox="0 0 24 24"><!-- http://www.w3.org/2000/svg --></svg>', "is not an <svg> element"),
+        (f"<svgx {SVG_NS}/>", "is not an <svg> element"),
+        ('<svg xmlns:svg="http://www.w3.org/2000/svg"/>', "is not an <svg> element"),
+        (f"<svg {SVG_NS}>{' ' * MAX_ICON_CHARS}</svg>", "is longer than"),
+    ],
+)
+def test_an_icon_that_cannot_be_drawn_is_left_out_and_the_page_stays(static, caplog, icon, reason):
+    reg = registry_with(pages=[SettingsPage("modes", "Modes", static, icon=icon)])
+
+    (page,) = reg.describe()["settings_pages"]
+
+    assert page["id"] == "modes" and "icon" not in page
+    assert reason in caplog.text
+
+
+@pytest.mark.parametrize("icon", [None, "not svg", CIRCLE])
+def test_the_icon_of_a_section_is_ignored(static, caplog, icon):
+    reg = registry_with(pages=[SettingsPage("auto", "Auto", static, section_of="privacy", icon=icon)])
+
+    (page,) = reg.describe()["settings_pages"]
+
+    assert page["id"] == "auto" and "icon" not in page
+    assert "icon" not in caplog.text
 
 
 def test_without_extensions_or_without_the_hook_no_page_is_listed():

@@ -211,7 +211,7 @@ NexusVoxExt.registerSettingsPage("my-modes", async (container) => {
 
 ### Older releases
 
-Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`. `icon` came after the first `SettingsPage`: a NexusVox without it raises on the argument, so require the release that has it.
+Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages (with their `icon`) and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`.
 
 ## Hook 3: export targets
 

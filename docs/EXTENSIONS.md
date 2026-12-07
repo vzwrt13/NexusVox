@@ -176,6 +176,7 @@ def settings_pages(self) -> list[SettingsPage]:
 | `script` | File in `static_dir` the browser loads when the page is first shown (default `settings.js`) |
 | `blueprint` | Optional Flask `Blueprint`, mounted at `/api/ext/<id>/`; a page may as well call the blueprint of your tab |
 | `badge` | Optional small label next to the title, e.g. `"Pro"` |
+| `icon` | Optional icon in the Settings navigation and next to the heading: inline SVG markup in the format of the core's own icons, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">…</svg>` (they use `#6c5ce7` for the shape and `#00d2a0` for the detail). It must start with `<svg` and declare the `xmlns`, or the entry is dropped. It is drawn as an image, so scripts, event handlers and external files in it do nothing and `currentColor` does not follow the page. Empty: a small dot. A section (`section_of`) shows none |
 | `section_of` | Empty: a page of its own, listed before *Privacy*. `dictation`, `vocabulary`, `text-polish`, `models`, `meetings`, `privacy` or `advanced` (`nexusvox.extensions.CORE_SETTINGS_PAGES`): no page of its own, the content is a section headed by `title` at the end of that core page. Anything else drops the entry |
 
 The script registers what the page shows:
@@ -210,7 +211,7 @@ NexusVoxExt.registerSettingsPage("my-modes", async (container) => {
 
 ### Older releases
 
-Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`.
+Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`. `icon` came after the first `SettingsPage`: a NexusVox without it raises on the argument, so require the release that has it.
 
 ## Hook 3: export targets
 

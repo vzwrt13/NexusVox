@@ -1,6 +1,9 @@
 """What extensions draw into the page, run under Node with the stand-in DOM of tests/fake_dom.js: Settings pages
 and sections, the tab badge and the locked preview."""
 
+import json
+from urllib.parse import unquote
+
 from dashboard_js import STATIC
 from test_dashboard_fixes_js import (  # noqa: F401 - pytestmark skips without Node
     FAKE_DOM,
@@ -83,6 +86,28 @@ def test_a_page_is_listed_before_privacy_with_its_badge_and_a_section_joins_its_
         "section": ["settings-sub", "Auto summary"],
         "scripts": [],
     }
+
+
+def test_an_icon_becomes_an_image_on_the_link_and_the_card_and_never_markup():
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>'
+    result = settings_page(f"""
+    addSettingsPages([{{ ...PAGES[0], icon: {json.dumps(svg)} }}, {{ id: "bare", title: "Bare", script: "/b.js" }}]);
+    const link = (id) => nav.querySelector(`[data-page="ext-${{id}}"]`);
+    const card = document.getElementById("settings-card-ext-modes");
+    out({{
+      images: [link("modes"), card].map((el) => el.style.getPropertyValue("--ext-icon")),
+      marked: [link("modes"), card, link("bare")].map((el) => el.classList.contains("has-icon")),
+      bare: link("bare").style.getPropertyValue("--ext-icon"),
+      markup: [nav, pages].flatMap((root) => root.all()).filter((e) => e.innerHTML || e.tagName === "SVG").length,
+    }});
+    """)
+    image = result["images"][0]
+    assert image.startswith('url("data:image/svg+xml,') and image.endswith('")')
+    encoded = image[len('url("data:image/svg+xml,') : -len('")')]
+    assert unquote(encoded) == svg and not set(encoded) & set('"<>\\\n')
+    assert result["images"][1] == image
+    assert result["marked"] == [True, True, False]
+    assert result["bare"] == "" and result["markup"] == 0
 
 
 def test_a_page_loads_its_script_when_first_shown_and_draws_once():

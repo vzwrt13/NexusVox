@@ -170,6 +170,11 @@ class SettingsPage:
     the page once. `blueprint` (optional) is mounted at `/api/ext/<id>/`. The page is addressed as
     `#settings/ext-<id>`. With `section_of` (a name of `CORE_SETTINGS_PAGES`) there is no page of its own: the
     content is a section, headed by `title`, at the end of that core page.
+
+    `icon` is the page's icon in the Settings navigation and next to its heading, as inline SVG markup like the
+    core's own (`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">...</svg>`). The dashboard draws it as
+    an image, so scripts, event handlers and external files in it do nothing. A section has no navigation entry,
+    so its icon is not shown.
     """
 
     id: str  # same rules as `DashboardPanel.id`; panels and Settings pages share one set of ids
@@ -179,6 +184,7 @@ class SettingsPage:
     blueprint: Blueprint | None = None
     badge: str = ""  # optional small label next to the title, e.g. "Pro"
     section_of: str = ""
+    icon: str = ""  # optional inline SVG; empty shows the dot of an extension entry
 
 
 @dataclass(frozen=True)
@@ -401,6 +407,10 @@ def _problem_with_settings_page(page: SettingsPage) -> str:
         return reason
     if not isinstance(page.script, str) or not page.script:
         return "script must be a file name in static_dir"
+    if not isinstance(page.icon, str) or (
+        page.icon and not (page.icon.startswith("<svg") and "http://www.w3.org/2000/svg" in page.icon)
+    ):
+        return "icon is not SVG markup that starts with <svg and declares the SVG xmlns"
     if page.section_of not in ("", *CORE_SETTINGS_PAGES):
         return f"section_of {page.section_of!r} is not a core Settings page ({', '.join(CORE_SETTINGS_PAGES)})"
     return ""
@@ -428,9 +438,9 @@ def _describe_panel(panel: DashboardPanel) -> dict:
 
 
 def _describe_settings_page(page: SettingsPage) -> dict:
-    """A Settings page as `GET /api/extensions` lists it; `badge` and `section_of` only when set."""
+    """A Settings page as `GET /api/extensions` lists it; `badge`, `section_of` and `icon` only when set."""
     described = {"id": page.id, "title": page.title, "script": f"/ext/{page.id}/{page.script}"}
-    described.update({k: v for k in ("badge", "section_of") if (v := getattr(page, k))})
+    described.update({k: v for k in ("badge", "section_of", "icon") if (v := getattr(page, k))})
     return described
 
 

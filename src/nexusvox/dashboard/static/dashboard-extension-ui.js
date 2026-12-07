@@ -15,7 +15,7 @@ function addSettingsPages(pages) {
   }
 }
 
-function addSettingsPage({ id, title, script, badge, section_of: sectionOf }) {
+function addSettingsPage({ id, title, script, badge, section_of: sectionOf, icon }) {
   const heading = document.createElement("h4");
   heading.className = "nexus-section-title";
   heading.append(title);
@@ -24,7 +24,7 @@ function addSettingsPage({ id, title, script, badge, section_of: sectionOf }) {
   container.className = "ext-settings-content";
   const cardId = sectionOf
     ? addSettingsSection(sectionOf, heading, container)
-    : addSettingsCard(id, title, badge, heading, container);
+    : addSettingsCard(id, title, badge, icon, heading, container);
   if (!cardId) return;
   settingsExtensions[id] = { script, cardId, container, render: null, requested: false, drawn: false };
 }
@@ -42,7 +42,7 @@ function addSettingsSection(slug, heading, container) {
 }
 
 // A page of its own, listed before Privacy so that the utility pages stay last.
-function addSettingsCard(id, title, badge, heading, container) {
+function addSettingsCard(id, title, badge, icon, heading, container) {
   const card = document.createElement("div");
   card.className = "settings-card settings-ext-card";
   card.id = "settings-card-ext-" + id;
@@ -57,8 +57,16 @@ function addSettingsCard(id, title, badge, heading, container) {
   document.getElementById("settings-pages").insertBefore(card, document.getElementById("settings-card-privacy"));
   const privacy = settingsLinks().find((l) => l.dataset.page === "privacy");
   document.getElementById("settings-nav").insertBefore(link, privacy);
+  if (icon) [link, card].forEach((el) => setExtensionIcon(el, icon));
   bindSettingsLink(link);
   return card.id;
+}
+
+// The extension's SVG only ever becomes an image (style.css draws `--ext-icon` where a core page has its icon):
+// a browser runs no script and loads nothing from inside an image, so the markup never enters the page.
+function setExtensionIcon(el, svg) {
+  el.style.setProperty("--ext-icon", `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+  el.classList.add("has-icon");
 }
 
 // The script of an entry is fetched when its page is first shown (or searched), like an extension tab's.

@@ -72,6 +72,20 @@ def test_settings_pages_and_the_tab_badge_are_listed(static):
     assert "badge" not in described["panels"][1]
 
 
+def test_an_icon_is_passed_through_the_extensions_route_and_an_empty_one_is_left_out(
+    db, session_factory, static, no_config_save
+):
+    icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>'
+    reg = registry_with(pages=[SettingsPage("modes", "Modes", static, icon=icon), SettingsPage("bare", "Bare", static)])
+    api = DashboardAPI(session_factory, Config(), db=db, extensions=reg)
+
+    with _create_app(api).test_client() as client:
+        modes, bare = client.get("/api/extensions").get_json()["settings_pages"]
+
+    assert modes["icon"] == icon
+    assert "icon" not in bare
+
+
 def test_without_extensions_or_without_the_hook_no_page_is_listed():
     assert ExtensionRegistry().describe()["settings_pages"] == []
     old = ExtensionRegistry()
@@ -88,6 +102,9 @@ def test_without_extensions_or_without_the_hook_no_page_is_listed():
         ({"badge": None}, "badge is not a string"),
         ({"script": ""}, "script must be a file name"),
         ({"section_of": "meeting"}, "is not a core Settings page"),
+        ({"icon": None}, "icon is not SVG markup"),
+        ({"icon": "<img src=x onerror=alert(1)>"}, "icon is not SVG markup"),
+        ({"icon": '<svg viewBox="0 0 24 24"></svg>'}, "icon is not SVG markup"),
     ],
 )
 def test_a_malformed_page_is_dropped_and_the_others_stay(static, caplog, broken, reason):

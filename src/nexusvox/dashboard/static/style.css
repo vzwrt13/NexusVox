@@ -55,6 +55,7 @@
   --radius: 18px;
   --radius-sm: 12px;
   --radius-ctl: 10px;
+  --ext-icon: none; /* an extension's Settings icon, set per element by setExtensionIcon */
   --font: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
@@ -1497,7 +1498,6 @@ canvas { width: 100% !important; max-height: 260px; }
 #settings-advanced > .nexus-section-title::before { background-image: url("icons/duotone-advanced.svg"); }
 
 /* What extensions add (docs/EXTENSIONS.md). A Settings page with an icon draws it like a core page; one without keeps the dot of an extension tab. */
-.settings-ext-link, .settings-ext-card { --ext-icon: none; } /* an extension's SVG, set inline by setExtensionIcon */
 .settings-link.has-icon[data-card]::before,
 #tab-settings .settings-ext-card.has-icon > .nexus-section-title::before { background-image: var(--ext-icon); }
 .settings-link.settings-ext-link:not(.has-icon)[data-card]::before,

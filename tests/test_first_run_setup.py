@@ -146,10 +146,8 @@ def test_a_named_microphone_is_found_on_wasapi_and_unnamed_means_the_default():
 
 
 def test_dictation_records_from_the_chosen_microphone(monkeypatch):
-    try:
-        import nexusvox.audio.capture as capture_module
-    except Exception:  # sounddevice raises OSError without the PortAudio library (Linux CI)
-        pytest.skip("nexusvox.audio.capture needs PortAudio")
+    import nexusvox.audio.capture as capture_module
+
     opened: list[dict] = []
     monkeypatch.setattr(
         capture_module,
@@ -379,10 +377,7 @@ def test_a_restart_is_skipped_while_a_stream_is_open(fresh_refresh_clock):
 
 
 def test_dictation_falls_back_to_the_default_microphone_when_the_chosen_one_cannot_open(monkeypatch):
-    try:
-        import nexusvox.audio.capture as capture_module
-    except Exception:  # sounddevice raises OSError without the PortAudio library (Linux CI)
-        pytest.skip("nexusvox.audio.capture needs PortAudio")
+    import nexusvox.audio.capture as capture_module
     from nexusvox.audio import state as audio_state
 
     tried: list[dict] = []
@@ -569,7 +564,7 @@ def test_a_renumbered_mme_default_microphone_stays_on_mme(monkeypatch):
 def test_a_failed_dashboard_open_on_first_start_is_logged(monkeypatch, caplog):
     try:
         from nexusvox.app.core import NexusVoxApp
-    except Exception:  # Windows-only imports (pynput hook, PortAudio) on other platforms
+    except Exception:  # Windows-only imports (pynput hook) on other platforms
         pytest.skip("nexusvox.app.core needs the Windows runtime")
 
     app = NexusVoxApp.__new__(NexusVoxApp)

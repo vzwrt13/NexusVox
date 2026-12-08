@@ -10,7 +10,7 @@ from app_parts import patch_app
 from nexusvox.config import Config, ExperimentalConfig
 from nexusvox.extensions import HOOK_TIMEOUT_S, ActiveApp
 
-if sys.platform != "win32":  # pynput hook, tray, SendInput and PortAudio imports; on Windows a failure must show
+if sys.platform != "win32":  # pynput hook, tray and SendInput imports; on Windows a failure must show
     pytest.skip("nexusvox.app.core needs the Windows runtime", allow_module_level=True)
 
 import nexusvox.app.core as app_module  # noqa: E402

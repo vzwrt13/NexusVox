@@ -622,7 +622,7 @@ def test_main_applies_the_configured_log_level(monkeypatch):
         def open_dashboard_from_second_start(self):
             pass
 
-    # The real app module binds PortAudio at import, which CI runners on Linux do not have.
+    # The real app module needs the Windows runtime, which CI runners on Linux do not have.
     monkeypatch.setitem(sys.modules, "nexusvox.app.core", types.SimpleNamespace(NexusVoxApp=App))
     monkeypatch.delitem(sys.modules, "nexusvox.__main__", raising=False)
     entry = importlib.import_module("nexusvox.__main__")

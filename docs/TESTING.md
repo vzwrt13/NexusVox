@@ -73,6 +73,7 @@ Warnings are usually harmless deprecation notices. Focus on passed/failed counts
 tests/
 ├── conftest.py                    # Shared fixtures (reusable setup code)
 ├── app_parts.py                   # patch_app: replaces a name in every part of NexusVoxApp
+├── fake_sounddevice.py            # Stands in for sounddevice in every test
 ├── test_transcription_result.py   # TranscriptionResult: text + confidence math
 ├── test_config.py                 # Config loading, saving, defaults
 ├── test_config_exports.py         # Every name nexusvox.config has to keep exporting
@@ -165,6 +166,14 @@ These modules depend on Windows APIs or real hardware and can't run in a test en
 - `app/` — orchestrates all of the above
 
 ## Key Concepts
+
+### No real audio
+
+`conftest.py` replaces `sounddevice` with `tests/fake_sounddevice.py` before any test is collected, on every platform. The real library raises `OSError` at import where PortAudio is missing (the Ubuntu CI runners), and a test must not play a sound or open a microphone. The stand-in behaves like a PC without audio devices; a test that needs a device or a stream replaces the name it uses:
+
+```python
+monkeypatch.setattr(audio_module.sd, "InputStream", lambda **kw: fake_stream)
+```
 
 ### Fixtures (`conftest.py`)
 

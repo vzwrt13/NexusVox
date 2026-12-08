@@ -7,6 +7,7 @@ import logging
 import sys
 import wave
 
+import fake_sounddevice
 import pytest
 
 from nexusvox.config import Config, DatabaseConfig, ExperimentalConfig
@@ -15,6 +16,9 @@ from nexusvox.dashboard.api import DashboardAPI
 from nexusvox.dashboard.guard import COOKIE_NAME
 from nexusvox.storage.db import Database
 from nexusvox.transcription.model_download import is_allowed as _real_is_allowed
+
+# Before any test module is collected: `nexusvox.audio.capture` binds `sounddevice` at import.
+sys.modules["sounddevice"] = fake_sounddevice
 
 
 @pytest.fixture(autouse=True)
@@ -84,17 +88,6 @@ def ask_before_download(monkeypatch):
 
     monkeypatch.setattr(model_download, "is_allowed", _real_is_allowed)
     return model_download
-
-
-@pytest.fixture(autouse=True)
-def _tests_never_play_sound(monkeypatch):
-    """No test makes the speakers chime: the app's start/stop/error beeps go through ``sounddevice.play``."""
-    try:
-        import sounddevice
-    except (ImportError, OSError):  # no PortAudio on this runner: nothing can play
-        return
-    monkeypatch.setattr(sounddevice, "play", lambda *args, **kwargs: None)
-    monkeypatch.setattr(sounddevice, "wait", lambda *args, **kwargs: None)
 
 
 WINDOW_ACTIONS = ("open_app", "close_app", "focus_app", "fullscreen_app", "minimize_app", "snap_app")

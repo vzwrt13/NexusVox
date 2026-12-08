@@ -124,6 +124,63 @@ tag. The tag run creates the draft release. Then, on your PC, from a checkout of
 
 8. Log out of SimplySign Desktop.
 
+### A release with Pro
+
+The public installer carries the Pro add-on, locked until a licence key is entered. It is built here, on your PC, from
+a local checkout of the private `nexusvox-pro` repository: CI holds no token for it, and the installer CI puts on the
+draft is core-only. Once per signing environment you need Nuitka in it (the version `nexusvox-pro` pins) next to the
+Visual Studio C++ build tools. Its `public_key.pem` must hold the current **and** the reserve key, or the build stops.
+
+Log in to SimplySign Desktop (step 1), then run these in order, in the checkout of the tag with the signing environment
+active. They replace steps 2 and 3:
+
+```powershell
+$pro = "F:\Claude-Projects\nexusvox-pro"
+git -C $pro status --short                    # must print nothing
+git -C $pro fetch origin
+git -C $pro switch main                       # or: git -C $pro checkout <Pro tag>
+git -C $pro merge --ff-only origin/main       # skip this line for a Pro tag
+
+python -m pip install .
+python -m pip install --no-deps --force-reinstall .
+python -m pip install nuitka==4.3.4
+python packaging\build.py --check
+python packaging\check_bootloader.py
+python packaging\build.py --clean
+
+powershell -File packaging\sign_release.ps1 -ProCheckout $pro -Tag <tag>
+```
+
+The script refuses a Pro checkout with uncommitted changes, or one whose HEAD is neither a tag nor `origin/main` as last
+fetched. It prints the Pro commit at the start and the end (note it down with the release), builds an export of that
+commit with `tools\build_extensions.py` into `dist\NexusVox\extensions` before signing anything, and stops if that
+build or its ship check fails.
+
+Then do step 4 and step 5. To check Pro in the installed app, quit NexusVox from the tray, run
+`dist\installer\NexusVox-Setup.exe` with *Start NexusVox* unticked on the last page, and start it once without a licence
+key. The environment variable points the app at a key file that does not exist, so a key installed on your PC stays
+where it is:
+
+```powershell
+$app = "$env:LOCALAPPDATA\Programs\NexusVox"
+(Get-ChildItem "$app\extensions\nexusvox_pro" -Filter "licensing.*").Name     # only licensing.<abi>.pyd
+Test-Path "$app\extensions\nexusvox_pro\public_key.pem"                        # False
+$env:NEXUSVOX_PRO_LICENSE_FILE = "$env:TEMP\no-pro-licence.key"
+Start-Process "$app\NexusVox.exe"
+Remove-Item Env:NEXUSVOX_PRO_LICENSE_FILE
+Start-Sleep -Seconds 30
+Select-String "$env:LOCALAPPDATA\NexusVox\logs\nexusvox.log" -Pattern "Pro licence at start|Loaded extension nexusvox-pro" |
+    Select-Object -Last 2
+```
+
+Both lines must carry the time of this start: `Pro licence at start: locked (missing, plan -)` and
+`Loaded extension nexusvox-pro <version>`. If one is missing or older, wait a little and run `Select-String` again; if
+it stays that way, do not publish. Afterwards quit NexusVox from the tray and start it normally. Then continue with
+steps 7 and 8.
+
+A core-only release after a Pro run needs a fresh `python packaging\build.py --clean`: without `-ProCheckout` the
+script packs whatever `dist\NexusVox` holds.
+
 ### Test the script without the real certificate
 
 `powershell -File packaging\test_sign_release.ps1` creates a throw-away self-signed certificate in memory, runs the

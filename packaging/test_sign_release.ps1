@@ -9,6 +9,9 @@
       - the installer build runs after the app exe is signed (the order the release depends on),
       - the installer carries the signature, and a stale installer from an earlier build is not kept,
       - the guards refuse what they must (with the intended message, not just any error),
+      - -ProCheckout builds the add-on from the checked-out commit before anything is signed, refuses a dirty checkout
+        or an unreleased commit, and leaves no half-built add-on behind; without it nothing changes. It uses a
+        throw-away git repository with a stand-in tools\build_extensions.py, so it needs git and python on PATH,
       - the helpers pick certificates and thumbprints correctly, including a certificate without a key usage.
     It never touches the real certificate, SimplySign, the certificate store or the dist\ folder, and it needs no
     network (no timestamp). The certificate is not trusted, so `signtool verify /pa` is expected to fail on it: the
@@ -102,6 +105,94 @@ try {
     Check ((Get-Content $log) -eq "CN=NexusVox signing self-test") "the installer was built after the app exe was signed"
     Check ((Get-FileHash $installer).Hash -ne $stale) "the stale installer was replaced"
 
+    Check (-not (Test-Path (Join-Path $work "app\extensions"))) "without -ProCheckout no extensions folder is made"
+
+    # --- -ProCheckout: a throw-away repository whose build tool records what it saw.
+    $pro = Join-Path $work "pro"
+    $hooks = Join-Path $work "no-hooks"
+    New-Item -ItemType Directory -Path $hooks, (Join-Path $pro "tools") | Out-Null
+    function Invoke-TestGit {
+        & git -C $pro -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false -c core.autocrlf=false -c "core.hooksPath=$hooks" @args
+        if ($LASTEXITCODE -ne 0) { throw "git $args failed" }
+    }
+    Set-Content -Path (Join-Path $pro "tools\build_extensions.py") -Encoding Ascii -Value @'
+import hashlib, os, sys
+from pathlib import Path
+
+extensions = Path(sys.argv[sys.argv.index("--extensions") + 1])
+repo = Path(__file__).resolve().parent.parent
+(extensions / "nexusvox_pro").mkdir(parents=True)
+app_hash = hashlib.sha256((extensions.parent / "NexusVox.exe").read_bytes()).hexdigest().upper()
+(extensions / "nexusvox_pro" / "built.txt").write_text(f"{app_hash}\n{(repo / 'build').exists()}\n{' '.join(sys.argv[1:])}\n")
+sys.exit(int(os.environ.get("NEXUSVOX_TEST_PRO_EXIT", "0")))
+'@
+    Set-Content -Path (Join-Path $pro ".gitignore") -Encoding Ascii -Value "build/"
+    Invoke-TestGit init --quiet --initial-branch=main
+    Invoke-TestGit add .
+    Invoke-TestGit commit --quiet -m "first"
+    Invoke-TestGit update-ref refs/remotes/origin/main HEAD
+    New-Item -ItemType Directory -Path (Join-Path $pro "build") | Out-Null
+    Set-Content -Path (Join-Path $pro "build\stale.txt") -Value "an ignored leftover of an earlier build"
+
+    $extensions = Join-Path $work "app\extensions"
+    $built = Join-Path $extensions "nexusvox_pro\built.txt"
+    $proBuild = {
+        Set-Content -Path $log -Value (Test-Path $built)
+        Copy-Item $stub $installer
+    }.GetNewClosure()
+    $common = @{ PfxPath = $pfx; PfxPassword = $password; NoTimestamp = $true; SkipVerify = $true
+                 AppExe = $appExe; InstallerExe = $installer; BuildInstaller = $proBuild; ProCheckout = $pro }
+
+    # A run that must succeed, starting from an unsigned app exe and a leftover of an earlier run.
+    function Test-ProRun([string]$Case) {
+        Copy-Item $stub $appExe -Force
+        $unsigned = (Get-FileHash $appExe).Hash
+        New-Item -ItemType Directory -Force -Path $extensions | Out-Null
+        Set-Content -Path (Join-Path $extensions "old.txt") -Value "an earlier run"
+        $output = (& $script @common 6>&1 | Out-String)
+        $sha = Invoke-TestGit rev-parse HEAD
+        Check ($output -match "Pro commit in this build: $sha") "${Case}: the Pro commit is printed"
+        $seen = @(Get-Content $built)
+        Check ($seen[0] -eq $unsigned) "${Case}: the add-on is built before the app exe is signed"
+        Check ($seen[1] -eq "False") "${Case}: ignored files of the checkout are not part of the build"
+        Check ($seen[2] -notmatch "--allow-single-key") "${Case}: a release never allows a single key"
+        Check ((Get-Content $log) -eq "True") "${Case}: the add-on is there when the installer is built"
+        Check (-not (Test-Path (Join-Path $extensions "old.txt"))) "${Case}: the extensions folder of an earlier run is replaced"
+        Check ((Get-EmbeddedSigner $installer) -eq "CN=NexusVox signing self-test") "${Case}: the installer is signed"
+    }
+
+    # A run that must stop with its own reason, before anything is signed or built.
+    function Test-ProRefusal([string]$Case, [string]$Reason) {
+        Copy-Item $stub $appExe -Force
+        $unsigned = (Get-FileHash $appExe).Hash
+        Remove-Item $log -ErrorAction SilentlyContinue
+        $message = Get-ErrorMessage { & $script @common }
+        Check ($message -match $Reason) "${Case} is refused ($message)"
+        Check ((Get-FileHash $appExe).Hash -eq $unsigned -and -not (Test-Path $log)) "${Case}: nothing is signed or built"
+    }
+
+    Test-ProRun "a clean checkout on origin/main"
+
+    Set-Content -Path (Join-Path $pro "untracked.txt") -Value "new"
+    Test-ProRefusal "a checkout with an untracked file" "has uncommitted changes"
+    Remove-Item (Join-Path $pro "untracked.txt")
+    Add-Content -Path (Join-Path $pro ".gitignore") -Value "dist/"
+    Test-ProRefusal "a checkout with a modified file" "has uncommitted changes"
+    Invoke-TestGit commit --quiet -am "second"
+    Test-ProRefusal "an unreleased commit" "neither tagged nor origin/main"
+    Invoke-TestGit tag -a v0.0.1 -m "release"
+    Test-ProRun "a tagged commit"
+
+    $env:NEXUSVOX_TEST_PRO_EXIT = "1"
+    try { Test-ProRefusal "a failing Pro build" "The Pro build or its ship check failed" }
+    finally { Remove-Item Env:NEXUSVOX_TEST_PRO_EXIT }
+    Check (-not (Test-Path $extensions)) "a failing Pro build leaves no half-built add-on behind"
+
+    $common.ProCheckout = Join-Path $work "no-such-checkout"
+    Test-ProRefusal "a missing checkout" "Pro checkout not found"
+    $common.ProCheckout = Join-Path $pro "tools"
+    Test-ProRefusal "a folder inside a checkout" "is not the root of a git checkout"
+
     # --- The guards: each must refuse for its own reason.
     $message = Get-ErrorMessage { & $script -NoTimestamp -AppExe $appExe -InstallerExe $installer -BuildInstaller $build }
     Check ($message -match "are for the self-signed test only") "-NoTimestamp without -PfxPath is refused by its guard ($message)"
@@ -110,6 +201,7 @@ try {
     $message = Get-ErrorMessage { & $script -PfxPath $pfx -PfxPassword $password -NoTimestamp -SkipVerify -AppExe (Join-Path $work "nope.exe") -InstallerExe $installer -BuildInstaller $build }
     Check ($message -match "nope\.exe not found") "a missing app exe stops the script ($message)"
 } finally {
+    # Git writes its object files read-only; -Force removes them too.
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
 

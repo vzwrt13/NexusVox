@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Sign the bundled NexusVox.exe, build the Inno Setup installer around it, then sign the installer.
+    Sign the bundled NexusVox.exe, build the Inno Setup installer around it, then sign the installer; optionally
+    build the Pro add-on into the app first (-ProCheckout).
 
 .DESCRIPTION
     The release is signed on the maintainer's PC, never in CI: the Certum cloud certificate (SimplySign) needs a
@@ -40,6 +41,14 @@
 .PARAMETER BuildInstaller
     Script block that builds the installer. Default: runs packaging/build_installer.py. The self-test replaces it.
 
+.PARAMETER ProCheckout
+    Path to a local nexusvox-pro checkout. When given, its tools\build_extensions.py (run with -Python, which needs
+    nuitka and MSVC) fills the `extensions` folder next to the app exe before anything is signed, so the installer
+    carries Pro, locked until a licence key is entered. The checkout must have no uncommitted changes and its HEAD
+    must be a tag or origin/main; the build uses an export of that commit, so ignored files never ship and nothing is
+    written into the checkout. An `extensions` folder from an earlier run is replaced, and removed again when the
+    build fails. Without it the script leaves that folder alone (a core-only release needs a fresh build.py run).
+
 .PARAMETER Tag
     Release tag (for example v1.0.4). When given, the signed installer is uploaded to that release under both asset
     names with one `gh release upload --clobber`: `NexusVox-Setup.exe` (website download, manual installs) and
@@ -64,6 +73,9 @@
 
 .EXAMPLE
     powershell -File packaging\sign_release.ps1 -Thumbprint 0123456789ABCDEF0123456789ABCDEF01234567
+
+.EXAMPLE
+    powershell -File packaging\sign_release.ps1 -ProCheckout F:\Claude-Projects\nexusvox-pro -Tag v1.0.5
 #>
 [CmdletBinding()]
 param(
@@ -74,6 +86,7 @@ param(
     [string]$AppExe,
     [string]$InstallerExe,
     [scriptblock]$BuildInstaller,
+    [string]$ProCheckout,
     [string]$Tag,
     [string]$PfxPath,
     [string]$PfxPassword,
@@ -140,12 +153,43 @@ function Sign-File([string]$Path) {
     if (-not $SkipVerify) { Invoke-SignTool @("verify", "/pa", "/v", $Path) }
 }
 
+function Build-ProExtensions($Commit) {
+    $extensions = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $AppExe).ProviderPath) "extensions"
+    # The Pro build refuses a folder that already holds one; a rerun starts from nothing.
+    if (Test-Path -LiteralPath $extensions) { Remove-Item -LiteralPath $extensions -Recurse -Force }
+    $export = Join-Path ([IO.Path]::GetTempPath()) ("nexusvox-pro-build-" + [guid]::NewGuid().ToString("N"))
+    $archive = "$export.zip"
+    $built = $false
+    try {
+        # An export of the commit, not the working folder: an ignored build\ folder there would end up in the package.
+        $null = Invoke-ProGit $Commit.Path @("archive", "--format=zip", "--output=$archive", $Commit.Sha)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $export)
+        Write-Host "Building the Pro add-on into $extensions"
+        # Without --python it compiles for the interpreter running it; never --allow-single-key for a release.
+        & $Python (Join-Path $export "tools\build_extensions.py") --extensions $extensions | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            throw "The Pro build or its ship check failed (build_extensions.py exit code $LASTEXITCODE, error above). Nothing was signed."
+        }
+        $built = $true
+    } finally {
+        # A half-built add-on can hold the plain licence source: a later run without -ProCheckout must not ship it.
+        if (-not $built -and (Test-Path -LiteralPath $extensions)) { Remove-Item -LiteralPath $extensions -Recurse -Force }
+        Remove-Item -LiteralPath $export, $archive -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # --- Checks before anything is signed or built.
 if (($NoTimestamp -or $SkipVerify) -and -not $PfxPath) {
     throw "-NoTimestamp and -SkipVerify are for the self-signed test only: a release is always timestamped and verified."
 }
 if ($PfxPath -and -not (Test-Path -LiteralPath $PfxPath)) { throw "Test certificate not found: $PfxPath" }
 if (-not (Test-Path -LiteralPath $AppExe)) { throw "$AppExe not found. Run 'python packaging/build.py' first." }
+$proCommit = $null
+if ($ProCheckout) {
+    $proCommit = Get-ProCommit $ProCheckout
+    Write-Host "Pro commit: $($proCommit.Sha) ($($proCommit.Ref)) $($proCommit.Subject)"
+}
 $script:signtoolPath = Find-SignToolPath $SignTool
 Write-Host "signtool: $script:signtoolPath"
 if (-not $PfxPath) {
@@ -154,6 +198,9 @@ if (-not $PfxPath) {
     if (-not $cert) { throw "Certificate $script:certThumbprint not found in Cert:\CurrentUser\My. Is SimplySign Desktop logged in?" }
     Write-Host "Certificate: $($cert.Subject) (valid until $($cert.NotAfter.ToString('yyyy-MM-dd')))"
 }
+
+# --- Pro goes into the app folder first: the installer is built from that folder.
+if ($proCommit) { Build-ProExtensions $proCommit }
 
 # --- 1. The bundled exe, 2. the installer built from it (Inno signs the uninstaller and the setup), 3. the installer
 # again: signing is repeated on purpose so the result never depends on what the build command did.
@@ -184,3 +231,4 @@ Write-Host ""
 Write-Host "Done. Signed installer: $InstallerExe"
 Write-Host "Update copy: $updateExe"
 Write-Host "SHA256: $hash"
+if ($proCommit) { Write-Host "Pro commit in this build: $($proCommit.Sha) ($($proCommit.Ref))" }

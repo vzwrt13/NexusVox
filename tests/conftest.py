@@ -10,15 +10,15 @@ import wave
 import fake_sounddevice
 import pytest
 
-from nexusvox.config import Config, DatabaseConfig, ExperimentalConfig
-from nexusvox.dashboard import _PORT, _create_app
-from nexusvox.dashboard.api import DashboardAPI
-from nexusvox.dashboard.guard import COOKIE_NAME
-from nexusvox.storage.db import Database
-from nexusvox.transcription.model_download import is_allowed as _real_is_allowed
-
-# Before any test module is collected: `nexusvox.audio.capture` binds `sounddevice` at import.
+# Before any nexusvox import: `nexusvox.audio.capture` and `nexusvox.dictation.feedback` bind `sounddevice` at import.
 sys.modules["sounddevice"] = fake_sounddevice
+
+from nexusvox.config import Config, DatabaseConfig, ExperimentalConfig  # noqa: E402
+from nexusvox.dashboard import _PORT, _create_app  # noqa: E402
+from nexusvox.dashboard.api import DashboardAPI  # noqa: E402
+from nexusvox.dashboard.guard import COOKIE_NAME  # noqa: E402
+from nexusvox.storage.db import Database  # noqa: E402
+from nexusvox.transcription.model_download import is_allowed as _real_is_allowed  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

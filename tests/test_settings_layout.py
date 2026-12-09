@@ -110,7 +110,7 @@ def test_sidebar_is_pinned_to_the_viewport_and_its_nav_scrolls():
     assert "margin-top: auto" in footer
 
 
-SECTIONS = ["Dictation", "Vocabulary", "Text &amp; Polish", "Models", "Meetings", "Privacy", "Advanced"]
+SECTIONS = ["Dictation", "Vocabulary", "Commands", "Text &amp; Polish", "Models", "Meetings", "Privacy", "Advanced"]
 
 
 def test_nav_has_one_link_per_page_in_page_order():
@@ -127,7 +127,7 @@ def test_nav_has_one_link_per_page_in_page_order():
     assert re.search(r'<div class="settings-card active" id="settings-card-dictation">', section)
     assert section.count("settings-card active") == 1
     assert [slug for slug, _, _ in links] == [
-        "dictation", "vocabulary", "text-polish", "models", "meetings", "privacy", "advanced",
+        "dictation", "vocabulary", "commands", "text-polish", "models", "meetings", "privacy", "advanced",
     ]  # fmt: skip
     pages = section.split('id="settings-pages"', 1)[1]
     positions = []

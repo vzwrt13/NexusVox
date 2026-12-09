@@ -137,16 +137,26 @@ class SnippetRow(Base):
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 
-class PolishPresetRow(Base):
-    """A named polish instruction; saying ``name`` uses ``instruction``. At most one row is the default,
-    used when the polish key is tapped without an instruction."""
+class CommandRow(Base):
+    """A voice command that rewrites the selected text: saying one of the phrases in ``name`` ("make shorter /
+    mach kürzer") uses ``instruction``. At most one row is the default, used when the polish key is tapped
+    without a word."""
 
-    __tablename__ = "polish_presets"
+    __tablename__ = "commands"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    name: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     instruction: Mapped[str] = mapped_column(Text, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class DbFlagRow(Base):
+    """A one-time step that has run on this database (``commands_migrated``, ``commands_seeded``), so it never
+    repeats: a starter command the user deleted stays deleted."""
+
+    __tablename__ = "db_flags"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
 
 
 class DictionarySuggestionRow(Base):

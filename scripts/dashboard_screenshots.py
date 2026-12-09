@@ -238,7 +238,7 @@ DICTIONARY = (
     ("jason", "JSON"),
     ("read me", "README"),
 )
-POLISH_PRESETS = (
+COMMANDS = (
     ("friendly", "Rewrite this in a friendly, relaxed tone without changing the meaning.", True),
     ("formal", "Rewrite this in a formal, polite register.", False),
     ("shorter", "Make this shorter. Keep every fact, drop everything else.", False),
@@ -377,10 +377,10 @@ def seed_database(db) -> None:
         session.commit()
     for wrong, right in DICTIONARY:
         db.add_dictionary_entry(wrong, right)
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
-    for name, instruction, is_default in POLISH_PRESETS:
-        db.save_polish_preset(None, PolishPreset(name=name, instruction=instruction, is_default=is_default))
+    for name, instruction, is_default in COMMANDS:
+        db.save_command(None, Command(name=name, instruction=instruction, is_default=is_default))
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────────────────────────

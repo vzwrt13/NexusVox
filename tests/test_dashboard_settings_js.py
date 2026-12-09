@@ -239,14 +239,14 @@ def test_a_newer_model_status_message_cancels_the_older_hide_timer():
 
 def test_the_remaining_posts_use_the_shared_helper():
     assert "/api/models/switch" in MODELS and 'postSetting("/api/models/switch"' in MODELS
-    vocab = _source("dashboard-settings-vocabulary.js")
-    assert 'postSetting("/api/polish-presets"' in vocab
-    assert 'fetch("/api/polish-presets", {' not in vocab
+    commands = _source("dashboard-settings-commands.js")
+    assert 'postSetting("/api/commands"' in commands
+    assert 'fetch("/api/commands", {' not in commands
 
 
-def test_a_successful_retry_or_preset_save_clears_the_old_error():
+def test_a_successful_retry_or_command_save_clears_the_old_error():
     retry = _fn(_source("dashboard-review.js"), "retryReviewTranscription", True)
     assert retry.count("showNotice(") == 2
-    assert 'showNotice(document.getElementById("preset-form"), "down", res.ok ? "" : res.error)' in _source(
-        "dashboard-settings-vocabulary.js"
-    )
+    commands = _source("dashboard-settings-commands.js")
+    assert 'showNotice(form, "down", res.ok ? "" : res.error || "The command was refused.")' in commands
+    assert 'showNotice(row, "down", res.ok ? "" : res.error || "The command was refused.")' in commands

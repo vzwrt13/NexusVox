@@ -1064,6 +1064,27 @@ canvas { width: 100% !important; max-height: 260px; }
 .snippet-form { align-items: flex-start; }
 .snippet-expansion { flex: 2 1 260px; resize: vertical; font-family: inherit; }
 .snippet-text { flex: 1 1 120px; min-width: 0; white-space: pre-wrap; color: var(--text-dim); max-height: 4.5em; overflow: hidden; }
+/* Settings > Commands */
+.commands-steps { margin: 4px 0 8px; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.commands-starters { display: flex; flex-wrap: wrap; gap: 6px; }
+.commands-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.commands-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; padding: 6px 0; }
+.commands-row > .cmd-name, .commands-new > #command-name { flex: 1 1 180px; min-width: 0; }
+.commands-row > textarea { flex: 2 1 240px; min-width: 0; resize: vertical; font-family: inherit; }
+.commands-row .commands-default { display: flex; align-items: center; gap: 4px; margin: 8px 0 0; white-space: nowrap; }
+.commands-row .dict-delete { margin-top: 6px; background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 14px; }
+.commands-row .dict-delete:hover { color: var(--red); }
+.commands-columns { display: flex; gap: 8px; font-size: 12px; color: var(--text-faint); margin-top: 10px; }
+.commands-columns span:first-child { flex: 1 1 180px; }
+.commands-columns span:last-child { flex: 2 1 240px; }
+.commands-list { display: flex; flex-direction: column; }
 .dict-row {
   display: flex;
   flex-wrap: wrap;
@@ -1486,6 +1507,8 @@ canvas { width: 100% !important; max-height: 260px; }
 #settings-card-dictation > .nexus-section-title::before { background-image: url("icons/duotone-dictation.svg"); }
 .settings-link[data-card="settings-card-vocabulary"]::before { background-image: url("icons/duotone-vocabulary.svg"); }
 #settings-card-vocabulary > .nexus-section-title::before { background-image: url("icons/duotone-vocabulary.svg"); }
+.settings-link[data-card="settings-card-commands"]::before { background-image: url("icons/duotone-commands.svg"); }
+#settings-card-commands > .nexus-section-title::before { background-image: url("icons/duotone-commands.svg"); }
 .settings-link[data-card="settings-card-text-polish"]::before { background-image: url("icons/duotone-text-polish.svg"); }
 #settings-card-text-polish > .nexus-section-title::before { background-image: url("icons/duotone-text-polish.svg"); }
 .settings-link[data-card="settings-card-models"]::before { background-image: url("icons/duotone-models.svg"); }

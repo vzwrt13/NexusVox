@@ -88,7 +88,7 @@ def test_polish_credits_the_model_the_request_went_to(tmp_path, monkeypatch):
     patch_app(monkeypatch, "loaded_extensions", lambda: None)
     app = _app(tmp_path)
     app._config.llm = LlmConfig(url="http://llm:1234", model="gemma")
-    app._db.get_polish_presets.return_value = []
+    app._db.get_commands.return_value = []
     app._cue = MagicMock()
     app._edit_watcher = MagicMock()
 

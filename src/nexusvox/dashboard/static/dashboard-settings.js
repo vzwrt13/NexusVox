@@ -610,7 +610,7 @@ async function loadSettings() {
   loadLearnStatus();
   polishTerminalsToggle.checked = s.polish_in_terminals;
   loadTranslatorStatus();
-  await Promise.all([loadDeviceSettings(), loadModelSwitcher(), loadOsCommands(), loadVoiceCommands(), loadDictionary(), loadDictionarySuggestions(), loadPolishPresets()]);
+  await Promise.all([loadDeviceSettings(), loadModelSwitcher(), loadOsCommands(), loadVoiceCommands(), loadDictionary(), loadDictionarySuggestions(), loadCommands()]);
 }
 
 // ── Device (CPU/GPU) ─────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-"""Dashboard routes: the correction dictionary and polish presets."""
+"""Dashboard routes: the correction dictionary and the rewrite commands."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 def register(app: Flask, api: DashboardAPI) -> None:
-    """Dictionary entries, their suggestions and the polish presets."""
+    """Dictionary entries, their suggestions and the rewrite commands."""
 
     @app.route("/api/dictionary")
     def get_dictionary():
@@ -28,14 +28,14 @@ def register(app: Flask, api: DashboardAPI) -> None:
     def delete_dictionary_entry(entry_id):
         return jsonify(api.delete_dictionary_entry(entry_id))
 
-    @app.route("/api/polish-presets")
-    def get_polish_presets():
-        return jsonify(api.get_polish_presets())
+    @app.route("/api/commands")
+    def get_commands():
+        return jsonify(api.get_commands())
 
-    @app.route("/api/polish-presets", methods=["POST"])
-    def save_polish_preset():
+    @app.route("/api/commands", methods=["POST"])
+    def save_command():
         data = _json_object()
-        resp = api.save_polish_preset(
+        resp = api.save_command(
             _typed(data, "name", str, "", "text"),
             _typed(data, "instruction", str, "", "text"),
             _typed(data, "is_default", bool, False, "true or false"),
@@ -43,9 +43,9 @@ def register(app: Flask, api: DashboardAPI) -> None:
         )
         return jsonify(resp), (200 if resp.get("ok") else 400)
 
-    @app.route("/api/polish-presets/<int:preset_id>", methods=["DELETE"])
-    def delete_polish_preset(preset_id):
-        return jsonify(api.delete_polish_preset(preset_id))
+    @app.route("/api/commands/<int:command_id>", methods=["DELETE"])
+    def delete_command(command_id):
+        return jsonify(api.delete_command(command_id))
 
     @app.route("/api/dictionary/suggestions")
     def get_dictionary_suggestions():

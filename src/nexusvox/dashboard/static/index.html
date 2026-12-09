@@ -108,6 +108,7 @@
           </div>
           <a class="settings-link active" href="#settings/dictation" data-page="dictation" data-card="settings-card-dictation" aria-current="page">Dictation</a>
           <a class="settings-link" href="#settings/vocabulary" data-page="vocabulary" data-card="settings-card-vocabulary">Vocabulary</a>
+          <a class="settings-link" href="#settings/commands" data-page="commands" data-card="settings-card-commands">Commands</a>
           <a class="settings-link" href="#settings/text-polish" data-page="text-polish" data-card="settings-card-text-polish">Text &amp; Polish</a>
           <a class="settings-link" href="#settings/models" data-page="models" data-card="settings-card-models">Models</a>
           <a class="settings-link" href="#settings/meetings" data-page="meetings" data-card="meeting-settings-card">Meetings</a>
@@ -193,7 +194,7 @@
 
       <div class="settings-card" id="settings-card-vocabulary">
         <h4 class="nexus-section-title">Vocabulary</h4>
-        <p class="settings-hint" style="margin-top: 6px;">Words and phrases NexusVox should know: corrections, text shortcuts and rewrite instructions.</p>
+        <p class="settings-hint" style="margin-top: 6px;">Words NexusVox should know: corrections for what the speech model keeps getting wrong.</p>
 
         <div class="settings-sub">
           <div class="setting-info">
@@ -230,24 +231,50 @@
         </div>
         <div class="settings-sub">
           <div class="setting-info">
-            <h3>Polish Presets</h3>
-            <p>Instructions you use often, under a short name. Select text, hold the hotkey, tap your polish key and say the name - "prompt engineer", "formal email" - and the stored instruction is used; words after the name are added to it ("formal email, and keep it short"). The default preset applies when you tap the polish key without saying anything. Names in any language; close spellings match.</p>
+            <h3>Commands</h3>
+            <p>The saved rewrite instructions moved to their own page: <a href="#settings/commands">Settings &rsaquo; Commands</a>.</p>
           </div>
-          <form id="preset-form" class="dict-form snippet-form">
-            <input type="hidden" id="preset-id">
-            <input type="text" id="preset-name" class="dict-input" placeholder="Name, e.g. prompt engineer" required>
-            <textarea id="preset-instruction" class="dict-input snippet-expansion" rows="3" placeholder="Instruction, e.g. Rewrite this as a clear, specific prompt for an AI assistant: state the goal, the context and the expected output." required></textarea>
-            <label class="settings-hint"><input type="checkbox" id="preset-default"> Default when nothing is said</label>
-            <button type="submit" class="btn btn-tint dict-add-btn" id="preset-save">Add</button>
-            <button type="button" class="btn btn-ghost dict-add-btn" id="preset-cancel" hidden>Cancel</button>
+        </div>
+      </div>
+
+      <div class="settings-card" id="settings-card-commands">
+        <h4 class="nexus-section-title">Commands</h4>
+        <p class="settings-hint" style="margin-top: 6px;">Voice commands that rewrite the text you have selected: say what to do with it and the text is replaced.</p>
+
+        <div class="settings-sub">
+          <div class="setting-info">
+            <h3>How It Works</h3>
+          </div>
+          <ol class="commands-steps">
+            <li>Select the text you want to change, in any app.</li>
+            <li>Hold <span id="commands-hotkey-keycaps" class="keycaps"></span> and tap <span id="commands-polish-keycaps" class="keycaps"></span>.</li>
+            <li>Say a command, for example <em>make shorter</em>. Words after it are added: <em>make shorter, and keep the numbers</em>.</li>
+          </ol>
+          <p id="commands-keys-hint" class="settings-hint"></p>
+          <p class="settings-hint">Change the keys: the <a href="#settings/dictation">dictation hotkey</a> and the <a href="#settings/text-polish">polish key</a>.</p>
+        </div>
+
+        <div class="settings-sub">
+          <div class="setting-info">
+            <h3>Ready To Use</h3>
+            <p>These commands come with NexusVox, each in English and German. They were added to your list once and are ordinary commands: change or delete them below.</p>
+          </div>
+          <div id="commands-starters" class="commands-starters"></div>
+        </div>
+
+        <div class="settings-sub">
+          <div class="setting-info">
+            <h3>Your Commands</h3>
+            <p>Say the phrase in the first box and the instruction in the second is applied to the selected text. Give a command more than one phrase with <code>/</code> between them (<code>make shorter / mach kürzer</code>); close spellings match. The default command applies when you tap the polish key without saying anything. Changes are saved as you type.</p>
+          </div>
+          <form id="command-form" class="commands-row commands-new">
+            <input type="text" id="command-name" class="dict-input" placeholder="When I say, e.g. make shorter / mach kürzer" aria-label="When I say" maxlength="200" required>
+            <textarea id="command-instruction" class="dict-input" rows="2" placeholder="Do this with the text, e.g. Shorten this text. Keep the meaning and the key facts." aria-label="Do this with the text" required></textarea>
+            <label class="settings-hint commands-default"><input type="checkbox" id="command-default"> Default</label>
+            <button type="submit" class="btn btn-tint dict-add-btn">Add</button>
           </form>
-          <div class="vocab-box" id="preset-box">
-            <button type="button" class="vocab-toggle" id="preset-toggle" aria-expanded="true" aria-controls="preset-body">Presets</button>
-            <div class="vocab-body" id="preset-body">
-              <input type="search" id="preset-filter" class="dict-input vocab-filter" placeholder="Filter the presets" aria-label="Filter the presets" autocomplete="off">
-              <div id="preset-list" class="dict-list vocab-scroll"></div>
-            </div>
-          </div>
+          <div class="commands-columns" aria-hidden="true"><span>When I say</span><span>Do this with the text</span></div>
+          <div id="commands-list" class="commands-list"></div>
         </div>
       </div>
 
@@ -1364,6 +1391,7 @@
   <script src="dashboard-feedback.js"></script>
   <script src="dashboard-settings-models.js"></script>
   <script src="dashboard-settings-vocabulary.js"></script>
+  <script src="dashboard-settings-commands.js"></script>
   <script src="dashboard-analytics.js"></script>
   <script src="dashboard-edit.js"></script>
   <script src="dashboard-review.js"></script>

@@ -23,6 +23,7 @@ ORDER = [
     "dashboard-feedback.js",
     "dashboard-settings-models.js",
     "dashboard-settings-vocabulary.js",
+    "dashboard-settings-commands.js",
     "dashboard-analytics.js",
     "dashboard-edit.js",
     "dashboard-review.js",

@@ -7,11 +7,11 @@ import functools
 import time
 
 from ..dictation.clipboard import ClipboardError
+from ..dictation.commands import resolve_instruction, unexpected_script
 from ..dictation.feedback import beep_error
 from ..dictation.injector import foreground_window, inject_text
 from ..dictation.overlay import ERROR
 from ..dictation.polish import DEFAULT_INSTRUCTION, polish, read_selection, split_whitespace
-from ..dictation.polish_presets import resolve_instruction, unexpected_script
 from ..extensions import ActiveApp, ExtensionRegistry, loaded_extensions
 from ..llm import LlmError, config_for, reload_unless_loaded
 from ..system.logsetup import Text
@@ -61,8 +61,8 @@ class SelectionPolish:
         """
         loop = asyncio.get_running_loop()
         spoken = instruction
-        presets = await loop.run_in_executor(None, self._db.get_polish_presets)
-        script = unexpected_script(spoken, presets)
+        commands = await loop.run_in_executor(None, self._db.get_commands)
+        script = unexpected_script(spoken, commands)
         if script:
             # Before the selection is read and before any extension sees it: a misheard instruction is used by
             # nothing. Not the text itself in the log: a dictated instruction stays out of it.
@@ -105,11 +105,11 @@ class SelectionPolish:
                     model_ms=None,
                 )
                 return
-        instruction, preset = resolve_instruction(spoken, presets)
-        if preset:
-            logger.info("Polish: preset %r", preset)
+        instruction, matched = resolve_instruction(spoken, commands)
+        if matched:
+            logger.info("Polish: command %r", matched)
         if registry is not None and registry.has_expand_instruction_hook():
-            # An empty instruction (a tap, no default preset) is what the model would get as the default text.
+            # An empty instruction (a tap, no default command) is what the model would get as the default text.
             expanded = await loop.run_in_executor(
                 None,
                 functools.partial(
@@ -121,7 +121,7 @@ class SelectionPolish:
             )
             if expanded != (instruction.strip() or DEFAULT_INSTRUCTION):
                 instruction = expanded
-        detail = preset or spoken or "default"
+        detail = matched or spoken or "default"
         # The model this request goes to, read now: settings apply live, so a switch while it runs must not
         # credit the old model's time to the new one.
         llm = config_for(self._config.llm, "polish")

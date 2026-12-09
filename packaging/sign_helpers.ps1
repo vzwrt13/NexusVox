@@ -66,8 +66,9 @@ function Invoke-ProGit {
 function Get-ProCommit {
     <#
     .SYNOPSIS
-        The commit of the Pro checkout that may go into a release: no uncommitted changes, and HEAD on a tag or on
-        origin/main (the local remote-tracking ref; nothing is fetched). Throws with one line otherwise.
+        The commit of the Pro checkout that may go into a release: no uncommitted changes, and HEAD on an annotated
+        release tag (v<major>.<minor>.<patch>...; a scratch or lightweight tag does not count) or on origin/main (the
+        local remote-tracking ref; nothing is fetched). Throws with one line otherwise.
     #>
     param([string]$Checkout)
     if (-not (Test-Path -LiteralPath $Checkout -PathType Container)) { throw "Pro checkout not found: $Checkout" }
@@ -79,11 +80,13 @@ function Get-ProCommit {
         throw "The Pro checkout $path has uncommitted changes ($($changes.Count), first: $($changes[0].Trim())). Commit or discard them."
     }
     $sha = Invoke-ProGit $path @("rev-parse", "HEAD")
-    $refs = @(Invoke-ProGit $path @("tag", "--points-at", "HEAD"))
+    # Annotated release tags only: `git tag try-fix` on an unmerged commit must not make it releasable.
+    $tags = @(Invoke-ProGit $path @("for-each-ref", "--points-at", "HEAD", "--format=%(objecttype) %(refname:short)", "refs/tags"))
+    $refs = @($tags | Where-Object { $_ -cmatch '^tag v\d+\.\d+\.\d+\S*$' } | ForEach-Object { $_.Substring(4) })
     $main = Invoke-ProGit $path @("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main")
     if ($main -eq $sha) { $refs += "origin/main" }
     if ($refs.Count -eq 0) {
-        throw "The Pro checkout $path is at $sha, which is neither tagged nor origin/main. Check out a release tag or an up-to-date main."
+        throw "The Pro checkout $path is at $sha, which is neither an annotated release tag (v1.2.3) nor origin/main. Check out a release tag or an up-to-date main."
     }
     if (-not (Test-Path -LiteralPath (Join-Path $path "tools\build_extensions.py"))) {
         throw "The Pro checkout $path has no tools\build_extensions.py at $sha. Update it."

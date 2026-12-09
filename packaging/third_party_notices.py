@@ -9,6 +9,8 @@ source-tree record; this file is what the *installer* ships. It is generated fro
 - every package that NexusVox requires, directly or not, plus PyInstaller (its bootloader is in the app), each with the
   licence files its wheel carries; a package whose wheel carries none needs a text in `packaging/licences/<name>.txt`,
   or the build fails;
+- the packages in the bundle's `extensions` folder (the Pro add-on's dependencies; the add-on itself is NexusVox's
+  own code), with the same rule, and their DLLs among the native libraries;
 - the Python runtime's licence;
 - the native libraries found in the built app folder (FFmpeg inside PyAV, PortAudio, ...), named with the licence
   they are known under, and for FFmpeg where its source is and which libraries are linked into it. A GPL library
@@ -41,6 +43,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT = ROOT / "dist" / "installer" / "THIRD_PARTY_NOTICES.txt"
 BUNDLE_DIR = ROOT / "dist" / "NexusVox"
 OVERRIDES_DIR = Path(__file__).resolve().parent / "licences"
+
+# Packages in `extensions` that are NexusVox's own code (the Pro add-on): licensed by the NexusVox licence terms, not a
+# third-party entry. Their dependencies are third-party and are listed.
+OWN_EXTENSIONS = ("nexusvox-pro",)
 
 # PyInstaller's bootloader (GPL-2.0 with an exception for the programs it builds) is inside every frozen app.
 EXTRA_DISTRIBUTIONS = ("pyinstaller",)
@@ -350,15 +356,33 @@ def identify_binary(file_name: str) -> tuple[str, str]:
     return ("not identified", "see the Python package it came from")
 
 
-def bundled_binaries(bundle: Path) -> list[Path]:
-    """The DLLs next to the app's runtime and in the `*.libs` folders of wheels: what no pip metadata describes."""
-    internal = bundle / "_internal"
-    if not internal.is_dir():
+def extension_distributions(bundle: Path) -> list[metadata.Distribution]:
+    """The packages installed into the bundle's `extensions` folder (`pip install --target`: the Pro add-on and its
+    dependencies), read from their .dist-info folders. NexusVox's own add-on is left out (OWN_EXTENSIONS)."""
+    folder = bundle / "extensions"
+    if not folder.is_dir():
         return []
-    found = [p for p in internal.glob("*.dll")]
-    for libs in internal.rglob("*.libs"):
-        found += [p for p in libs.glob("*.dll")]
-    return sorted(found, key=lambda p: p.name.lower())
+    found = [
+        metadata.PathDistribution(info)
+        for info in sorted(folder.glob("*.dist-info"))
+        if info.is_dir() and (info / "METADATA").is_file()
+    ]
+    return [d for d in found if canonicalize_name(d.metadata["Name"]) not in OWN_EXTENSIONS]
+
+
+def bundled_binaries(bundle: Path) -> list[Path]:
+    """The DLLs next to the app's runtime and in the `*.libs` folders of wheels (and every DLL under the bundle's
+    `extensions` folder): what no pip metadata describes."""
+    found = []
+    internal = bundle / "_internal"
+    if internal.is_dir():
+        found = [p for p in internal.glob("*.dll")]
+        for libs in internal.rglob("*.libs"):
+            found += [p for p in libs.glob("*.dll")]
+    extensions = bundle / "extensions"
+    if extensions.is_dir():
+        found += list(extensions.rglob("*.dll"))
+    return sorted(found, key=lambda p: (p.name.lower(), str(p)))
 
 
 def _binaries_section(bundle: Path) -> str:
@@ -437,8 +461,15 @@ def build_notices(bundle: Path = BUNDLE_DIR) -> str:
             distributions.append(metadata.distribution(extra))
         except metadata.PackageNotFoundError:
             raise MissingLicenceError(f"{extra} is not installed; the bundle contains its bootloader") from None
+    distributions += extension_distributions(bundle)
     missing = []
-    for dist in sorted(distributions, key=lambda d: d.metadata["Name"].lower()):
+    listed: set[tuple[str, str]] = set()
+    for dist in sorted(distributions, key=lambda d: (d.metadata["Name"].lower(), d.version)):
+        # The same package and version in the app and in `extensions` (numpy) needs one entry.
+        key = (canonicalize_name(dist.metadata["Name"]), dist.version)
+        if key in listed:
+            continue
+        listed.add(key)
         entry = package_entry(dist)
         if entry is None:
             missing.append(f"{dist.metadata['Name']} {dist.version}")

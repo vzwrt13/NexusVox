@@ -196,3 +196,40 @@ def test_the_release_signing_script_signs_the_exe_then_the_installer():
 def test_the_installer_accepts_windows_10_2004_and_newer():
     iss = (PACKAGING / "nexusvox.iss").read_text(encoding="utf-8")
     assert "MinVersion=10.0.19041" in iss
+
+
+def _bundle_with_extensions(tmp_path: Path) -> Path:
+    """A bundle whose `extensions` folder holds what `pip install --target` leaves: the add-on and a dependency."""
+    bundle = tmp_path / "NexusVox"
+    extensions = bundle / "extensions"
+    extensions.mkdir(parents=True)
+    make_dist(extensions, "nexusvox-pro", {"nexusvox_pro/__init__.py": ""})
+    make_dist(extensions, "sherpa-onnx", {"sherpa_onnx-1.0.dist-info/licenses/LICENSE": "Apache sherpa text"})
+    (extensions / "sherpa_onnx" / "lib").mkdir(parents=True)
+    (extensions / "sherpa_onnx" / "lib" / "onnxruntime.dll").write_bytes(b"MZ")
+    return bundle
+
+
+def test_the_packages_in_extensions_are_read_but_not_the_add_on_itself(tmp_path):
+    names = [d.metadata["Name"] for d in notices.extension_distributions(_bundle_with_extensions(tmp_path))]
+    assert names == ["sherpa-onnx"]
+    assert notices.extension_distributions(tmp_path / "no-bundle") == []
+
+
+def test_the_dlls_of_the_extensions_are_listed_among_the_native_libraries(tmp_path):
+    bundle = _bundle_with_extensions(tmp_path)
+    assert [p.name for p in notices.bundled_binaries(bundle)] == ["onnxruntime.dll"]
+
+
+def test_a_gpl_dll_in_extensions_is_refused_like_one_in_the_app(tmp_path):
+    bundle = _bundle_with_extensions(tmp_path)
+    (bundle / "extensions" / "libx264-164.dll").write_bytes(b"MZ")
+    with pytest.raises(notices.GplLibraryError, match="libx264-164.dll is a GPL library"):
+        notices.build_notices(bundle)
+
+
+def test_the_installer_replaces_the_extensions_folder_only_when_it_carries_one():
+    iss = (PACKAGING / "nexusvox.iss").read_text(encoding="utf-8")
+    start = iss.index("[InstallDelete]")
+    assert "#if DirExists(" in iss[start - 200 : start]
+    assert 'Name: "{app}\\extensions"' in iss[start : iss.index("#endif", start)]

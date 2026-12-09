@@ -107,6 +107,18 @@ try {
 
     Check (-not (Test-Path (Join-Path $work "app\extensions"))) "without -ProCheckout no extensions folder is made"
 
+    # --- A leftover extensions folder (an earlier Pro run) is never shipped unnoticed by a run without -ProCheckout.
+    $leftover = Join-Path $work "app\extensions"
+    New-Item -ItemType Directory -Force -Path (Join-Path $leftover "nexusvox_pro-0.1.0.dist-info") | Out-Null
+    Copy-Item $stub $appExe -Force
+    $unsignedLeft = (Get-FileHash $appExe).Hash
+    $message = Get-ErrorMessage { & $script -PfxPath $pfx -PfxPassword $password -NoTimestamp -SkipVerify -AppExe $appExe -InstallerExe $installer -BuildInstaller $build }
+    Check ($message -match "no -ProCheckout was given") "a leftover extensions folder is refused without -ProCheckout ($message)"
+    Check ((Get-FileHash $appExe).Hash -eq $unsignedLeft) "a refused leftover run signs nothing"
+    $output = (& $script -PfxPath $pfx -PfxPassword $password -NoTimestamp -SkipVerify -AppExe $appExe -InstallerExe $installer -BuildInstaller $build -AllowExistingExtensions 6>&1 | Out-String)
+    Check ($output -match "nexusvox_pro-0\.1\.0") "-AllowExistingExtensions ships the folder and names its packages"
+    Remove-Item -Recurse -Force $leftover
+
     # --- -ProCheckout: a throw-away repository whose build tool records what it saw.
     $pro = Join-Path $work "pro"
     $hooks = Join-Path $work "no-hooks"
@@ -179,7 +191,12 @@ sys.exit(int(os.environ.get("NEXUSVOX_TEST_PRO_EXIT", "0")))
     Add-Content -Path (Join-Path $pro ".gitignore") -Value "dist/"
     Test-ProRefusal "a checkout with a modified file" "has uncommitted changes"
     Invoke-TestGit commit --quiet -am "second"
-    Test-ProRefusal "an unreleased commit" "neither tagged nor origin/main"
+    Test-ProRefusal "an unreleased commit" "neither an annotated release tag"
+    # Only an annotated release tag counts: a lightweight tag and a scratch tag are no release.
+    Invoke-TestGit tag v0.0.0
+    Test-ProRefusal "a lightweight release tag" "neither an annotated release tag"
+    Invoke-TestGit tag -a try-fix -m "scratch"
+    Test-ProRefusal "an annotated tag that is no release tag" "neither an annotated release tag"
     Invoke-TestGit tag -a v0.0.1 -m "release"
     Test-ProRun "a tagged commit"
 

@@ -78,6 +78,15 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\installer\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 
+#if DirExists(SourcePath + "..\dist\NexusVox\extensions")
+[InstallDelete]
+; This installer carries the add-ons (Pro). An upgrade copies the new files over the old ones, so a second
+; nexusvox_pro-<version>.dist-info (the add-on would register twice), a licensing module for another Python ABI and the
+; dist-info of a dropped dependency would stay. The folder is replaced as a whole. Not done for a core-only installer,
+; which leaves add-ons the user put there alone.
+Type: filesandordirs; Name: "{app}\extensions"
+#endif
+
 [UninstallDelete]
 ; Files Setup did not install. The add-ons in extensions run inside the app (microphone, keyboard hook), so they go
 ; with it; a reinstall must not silently load an old one.
@@ -102,7 +111,8 @@ Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait post
   folders that importlib.metadata would still find, removed packages) must not stay behind, but deleting the old
   _internal before the copy would leave an app that cannot start if the upgrade is cancelled or fails half way. So
   the old folder is moved aside first, deleted once the new files are in, and moved back if Setup does not get that
-  far. The extensions folder next to it is never touched. }
+  far. The extensions folder next to it is replaced as a whole when this installer carries one ([InstallDelete] above) and
+  never touched otherwise. }
 
 var
   InternalMovedAside: Boolean;

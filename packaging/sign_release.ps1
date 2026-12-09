@@ -47,7 +47,13 @@
     carries Pro, locked until a licence key is entered. The checkout must have no uncommitted changes and its HEAD
     must be a tag or origin/main; the build uses an export of that commit, so ignored files never ship and nothing is
     written into the checkout. An `extensions` folder from an earlier run is replaced, and removed again when the
-    build fails. Without it the script leaves that folder alone (a core-only release needs a fresh build.py run).
+    build fails. Without it a leftover `extensions` folder next to the exe is refused (it would ship Pro from an
+    earlier run, unnoticed): run `python packaging\build.py --clean` for a core-only release, or pass
+    -AllowExistingExtensions.
+
+.PARAMETER AllowExistingExtensions
+    Without -ProCheckout: pack the `extensions` folder that is already next to the app exe. The script prints which
+    packages it holds, so the release notes can name them. Not needed with -ProCheckout, which replaces the folder.
 
 .PARAMETER Tag
     Release tag (for example v1.0.4). When given, the signed installer is uploaded to that release under both asset
@@ -87,6 +93,7 @@ param(
     [string]$InstallerExe,
     [scriptblock]$BuildInstaller,
     [string]$ProCheckout,
+    [switch]$AllowExistingExtensions,
     [string]$Tag,
     [string]$PfxPath,
     [string]$PfxPassword,
@@ -153,6 +160,12 @@ function Sign-File([string]$Path) {
     if (-not $SkipVerify) { Invoke-SignTool @("verify", "/pa", "/v", $Path) }
 }
 
+function Write-ShippedPackages([string]$Extensions) {
+    # The dependencies are whatever pip resolved today (Pro's pyproject gives ranges): print them for the release notes.
+    $packages = @(Get-ChildItem -LiteralPath $Extensions -Directory -Filter "*.dist-info" | ForEach-Object { $_.Name -replace "\.dist-info$", "" })
+    Write-Host "Packages in ${Extensions}: $($packages -join ', ')"
+}
+
 function Build-ProExtensions($Commit) {
     $extensions = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $AppExe).ProviderPath) "extensions"
     # The Pro build refuses a folder that already holds one; a rerun starts from nothing.
@@ -172,6 +185,7 @@ function Build-ProExtensions($Commit) {
             throw "The Pro build or its ship check failed (build_extensions.py exit code $LASTEXITCODE, error above). Nothing was signed."
         }
         $built = $true
+        Write-ShippedPackages $extensions
     } finally {
         # A half-built add-on can hold the plain licence source: a later run without -ProCheckout must not ship it.
         if (-not $built -and (Test-Path -LiteralPath $extensions)) { Remove-Item -LiteralPath $extensions -Recurse -Force }
@@ -189,6 +203,16 @@ $proCommit = $null
 if ($ProCheckout) {
     $proCommit = Get-ProCommit $ProCheckout
     Write-Host "Pro commit: $($proCommit.Sha) ($($proCommit.Ref)) $($proCommit.Subject)"
+}
+if (-not $ProCheckout) {
+    $leftover = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $AppExe).ProviderPath) "extensions"
+    if (Test-Path -LiteralPath $leftover) {
+        if (-not $AllowExistingExtensions) {
+            throw "$leftover exists and no -ProCheckout was given: the installer would ship that Pro build from an earlier run. Run 'python packaging\build.py --clean' for a core-only release, give -ProCheckout, or give -AllowExistingExtensions to ship it as it is."
+        }
+        Write-Host "Shipping the existing extensions folder as it is."
+        Write-ShippedPackages $leftover
+    }
 }
 $script:signtoolPath = Find-SignToolPath $SignTool
 Write-Host "signtool: $script:signtoolPath"

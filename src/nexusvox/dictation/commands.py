@@ -11,6 +11,8 @@ Phrases are the user's own, in their own language, so the bilingual rule is met 
 
 from __future__ import annotations
 
+import difflib
+import re
 import unicodedata
 from collections import Counter
 
@@ -56,20 +58,55 @@ def unexpected_script(spoken: str, commands: list[Command]) -> str | None:
     return max(foreign, key=lambda script: foreign[script])
 
 
+# `best_option` scores a whole phrase at once, so one different word in a long phrase still passes ("translate to
+# French" scores close to "translate to English"). A multi-word phrase is therefore also checked word by word.
+MIN_WORD_SCORE = 0.85
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+_TRANSLITERATION = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
+def _fold(word: str) -> str:
+    """A word as compared: lower case, umlauts as ae/oe/ue/ss (a speech model writes either), no apostrophes."""
+    return unicodedata.normalize("NFC", word).lower().translate(_TRANSLITERATION).replace("'", "").replace("’", "")
+
+
+def _says_phrase(heard: str, phrase: str) -> bool:
+    """Whether *heard* is *phrase*: for one word `best_option` has already judged it, for several every word must
+    be there and close to its own counterpart, so a different word (a language, a tone) never passes."""
+    wanted = _WORD.findall(phrase)
+    if len(wanted) < 2:
+        return True
+    said = _WORD.findall(heard)
+    return len(said) == len(wanted) and all(
+        difflib.SequenceMatcher(a=_fold(a), b=_fold(b), autojunk=False).ratio() >= MIN_WORD_SCORE
+        for a, b in zip(said, wanted, strict=True)
+    )
+
+
 def resolve_instruction(spoken: str, commands: list[Command]) -> tuple[str, str | None]:
     """The instruction for the model and the name of the command it came from, if any.
 
     Nothing said: the default command, or "" (polish then uses `polish.DEFAULT_INSTRUCTION`).
     A command phrase at the start is matched like a snippet option (`snippets.best_option`: case,
-    spaces and hyphens ignored, close spellings accepted) and the words after it are added to
-    its instruction. Anything else is the instruction as spoken.
+    spaces and hyphens ignored, close spellings accepted; a phrase of several words only when each of its words
+    is heard, `_says_phrase`) and the words after it are added to its instruction.
+    Anything else is the instruction as spoken.
     """
     spoken = spoken.strip()
     if not spoken:
         default = next((c for c in commands if c.is_default), None)
         return (default.instruction, default.name) if default else ("", None)
     by_phrase = {phrase: c for c in commands for phrase in c.phrases}
-    match = best_option(spoken, tuple(SnippetOption(phrase, phrase) for phrase in by_phrase))
+    options = [SnippetOption(phrase, phrase) for phrase in by_phrase]
+    match = None
+    while options:
+        found = best_option(spoken, tuple(options))
+        if found is None:
+            break
+        if _says_phrase(spoken[: found[1]], found[0]):
+            match = found
+            break
+        options = [o for o in options if o.text != found[0]]  # another phrase may still fit
     if match is None:
         return spoken, None
     command = by_phrase[match[0]]

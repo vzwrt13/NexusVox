@@ -115,3 +115,9 @@ def test_rows_save_through_the_shared_helper_on_change_and_delete_with_the_row_i
     assert 'addEventListener("change"' in SCRIPT  # autosave
     assert "`/api/commands/${row.dataset.id}`" in SCRIPT and 'method: "DELETE"' in SCRIPT
     assert "confirm(" not in SCRIPT and "alert(" not in SCRIPT
+
+
+def test_changing_the_polish_key_updates_the_settings_the_commands_page_reads():
+    settings = (_STATIC / "dashboard-settings.js").read_text(encoding="utf-8")
+    handler = settings[settings.index("polishKeySelect.addEventListener") : settings.index("meetingOwnLabelInput.add")]
+    assert "rememberSettings(s)" in handler

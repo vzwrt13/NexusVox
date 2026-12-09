@@ -26,6 +26,7 @@ from .models import (
     utc_now,
 )
 from .vocabulary import (
+    MAX_COMMAND_NAME_LENGTH,
     MAX_COMMAND_NAME_WORDS,
     STARTER_COMMANDS,
     Command,
@@ -391,27 +392,39 @@ class Database:
     def _migrate_presets_to_commands(self) -> None:
         """Copy the rows of the old ``polish_presets`` table into ``commands``, once.
 
-        A preset whose name a command already has (any case) stays behind. The old table is left as it is."""
+        A preset name is read as phrases, like a command's ("email/formal" is two). A phrase that a command already
+        has (any case) is dropped from the preset, so every phrase still selects one command only; a preset left
+        with no phrase stays behind. The old table is left as it is."""
         with self._session_factory() as session:
             if self._flag_set(session, "commands_migrated"):
                 return
             try:
-                old = session.execute(text("SELECT name, instruction, is_default FROM polish_presets")).all()
+                old = session.execute(
+                    text("SELECT name, instruction, is_default FROM polish_presets ORDER BY id")
+                ).all()
             except OperationalError:  # a database that never had presets
                 old = []
-            taken = {r.name.casefold() for r in session.query(CommandRow).all()}
-            default_set = any(r.is_default for r in session.query(CommandRow).all())
+            existing = session.query(CommandRow).all()
+            taken = {p.casefold() for r in existing for p in phrase_list(r.name)}
+            default_set = any(r.is_default for r in existing)
+            added = 0
             for name, instruction, is_default in old:
-                if name.casefold() in taken:
+                phrases = []
+                for phrase in phrase_list(name):
+                    if phrase.casefold() not in taken:
+                        taken.add(phrase.casefold())
+                        phrases.append(phrase)
+                if not phrases or not instruction.strip():
+                    logger.warning("Preset %r not migrated: its phrases belong to other commands", name)
                     continue
-                taken.add(name.casefold())
                 make_default = bool(is_default) and not default_set
                 default_set = default_set or make_default
-                session.add(CommandRow(name=name, instruction=instruction, is_default=make_default))
+                session.add(CommandRow(name=" / ".join(phrases), instruction=instruction, is_default=make_default))
+                added += 1
             session.add(DbFlagRow(key="commands_migrated"))
             session.commit()
             if old:
-                logger.info("Migrated %d polish presets into commands", len(old))
+                logger.info("Migrated %d of %d polish presets into commands", added, len(old))
 
     def _seed_starter_commands(self) -> None:
         """Add `STARTER_COMMANDS` to a database that has not had them, once. They are ordinary rows afterwards.
@@ -445,33 +458,46 @@ class Database:
         with self._session_factory() as session:
             return [Command(r.name, r.instruction, r.is_default) for r in session.query(CommandRow).all()]
 
+    def command_refusal(self, command_id: int | None, command: Command) -> str | None:
+        """Why `save_command` would refuse *command*, in words for the dashboard; None when it would save it."""
+        phrases = phrase_list(command.name)
+        if not phrases or not command.instruction.strip():
+            return "A phrase and an instruction are required."
+        if len(" / ".join(phrases)) > MAX_COMMAND_NAME_LENGTH:
+            return f"The phrase is too long: {MAX_COMMAND_NAME_LENGTH} characters at most."
+        if any(len(p.split()) > MAX_COMMAND_NAME_WORDS for p in phrases):
+            return f"A phrase can have {MAX_COMMAND_NAME_WORDS} words at most."
+        keys = [p.casefold() for p in phrases]
+        if len(set(keys)) != len(keys):
+            return "The same phrase is listed twice in this command."
+        with self._session_factory() as session:
+            if command_id is not None and session.get(CommandRow, command_id) is None:
+                return "This command no longer exists."
+            # Compared in Python: SQLite's lower() folds ASCII only, so "ÜBER" and "über" would both be saved.
+            for other in session.query(CommandRow).all():
+                if other.id != command_id:
+                    for phrase in phrases:
+                        if phrase.casefold() in {p.casefold() for p in phrase_list(other.name)}:
+                            return f'The phrase "{phrase}" is already used by another command.'
+        return None
+
     def save_command(self, command_id: int | None, command: Command) -> dict | None:
         """Add a command (``command_id`` None) or change one. Making it the default clears the old default.
 
-        Returns the command, or None when the name or instruction is blank, a phrase has more words than a spoken
-        phrase can match (`MAX_COMMAND_NAME_WORDS`), a phrase belongs to another command (any case), or
-        ``command_id`` does not exist.
+        Returns the command, or None when `command_refusal` has a reason: a blank or too long name, a phrase with
+        more words than a spoken phrase can match (`MAX_COMMAND_NAME_WORDS`), a phrase twice or one that belongs to
+        another command (any case), a blank instruction, or a ``command_id`` that does not exist.
         """
-        phrases = phrase_list(command.name)
-        name, instruction = " / ".join(phrases), command.instruction.strip()
-        if not name or not instruction or len(name) > 200:
+        if self.command_refusal(command_id, command) is not None:
             return None
-        if any(len(p.split()) > MAX_COMMAND_NAME_WORDS for p in phrases):
-            return None
-        keys = [p.casefold() for p in phrases]
-        if len(set(keys)) != len(keys):
-            return None
+        name = " / ".join(phrase_list(command.name))
         with self._session_factory() as session:
-            # Compared in Python: SQLite's lower() folds ASCII only, so "ÜBER" and "über" would both be saved.
             row = CommandRow() if command_id is None else session.get(CommandRow, command_id)
             if row is None:
                 return None
-            for other in session.query(CommandRow).all():
-                if other.id != row.id and any(p.casefold() in keys for p in phrase_list(other.name)):
-                    return None
             if command.is_default:
                 session.query(CommandRow).update({CommandRow.is_default: False})
-            row.name, row.instruction, row.is_default = name, instruction, command.is_default
+            row.name, row.instruction, row.is_default = name, command.instruction.strip(), command.is_default
             if command_id is None:
                 session.add(row)
             session.commit()

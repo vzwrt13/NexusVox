@@ -11,6 +11,8 @@ from ..snippets import MAX_NAME_WORDS
 
 # A spoken phrase is matched on its first words only (`snippets.best_option`); a longer one never matches in full.
 MAX_COMMAND_NAME_WORDS = MAX_NAME_WORDS
+# The whole "When I say" field, all phrases together (the `commands.name` column holds 200).
+MAX_COMMAND_NAME_LENGTH = 200
 
 # A command's "When I say" field holds one or more phrases, told apart by this mark ("make shorter / mach kürzer").
 PHRASE_SEPARATOR = "/"

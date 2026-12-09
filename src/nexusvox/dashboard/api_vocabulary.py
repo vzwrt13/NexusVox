@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..storage.vocabulary import MAX_COMMAND_NAME_WORDS, STARTER_COMMANDS, Command
+from ..storage.vocabulary import STARTER_COMMANDS, Command
 from .api_base import DashboardState
 
 
@@ -55,13 +55,10 @@ class VocabularyMixin(DashboardState):
         """Add a command, or change the one with ``command_id``. Read on every polish, so this is live."""
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
-        saved = self._db.save_command(command_id, Command(name, instruction, is_default))
+        command = Command(name, instruction, is_default)
+        saved = self._db.save_command(command_id, command)
         if saved is None:
-            return {
-                "ok": False,
-                "error": f"A phrase (up to {MAX_COMMAND_NAME_WORDS} words, not used by another command) "
-                "and an instruction are required",
-            }
+            return {"ok": False, "error": self._db.command_refusal(command_id, command) or "The command was refused."}
         return {"ok": True, "command": saved}
 
     def delete_command(self, command_id: int) -> dict:

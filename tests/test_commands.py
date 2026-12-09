@@ -126,6 +126,42 @@ def test_the_nine_starters_are_the_ones_the_ticket_names():
     assert not any("polish" in c.instruction.lower() for c in STARTER_COMMANDS)  # a prompt never says "polish"
 
 
+def test_a_different_word_in_a_starter_phrase_is_no_match():
+    """`best_option` scores the whole phrase, so "translate to French" is close to "translate to English"."""
+    starters = list(STARTER_COMMANDS)
+    for spoken in (
+        "translate to French",
+        "translate to Italian",
+        "übersetze ins Französische",
+        "übersetze ins Italienische",
+        "make it sharper",
+        "make stronger",
+        "make lower case",
+        "make it formal",
+    ):
+        assert resolve_instruction(spoken, starters) == (spoken, None), spoken
+
+
+def test_close_spellings_and_umlaut_spellings_of_a_whole_phrase_still_match():
+    starters = list(STARTER_COMMANDS)
+    for spoken, phrase in (
+        ("summarize it", "summarise it"),
+        ("fix grammer", "fix grammar"),
+        ("bullet point", "bullet points"),
+        ("mach kuerzer", "mach kürzer"),
+        ("Translate to English, please", "translate to English"),
+        ("übersetze ins englische", "übersetze ins Englische"),
+    ):
+        name = resolve_instruction(spoken, starters)[1]
+        assert name is not None and phrase in name, spoken
+
+
+def test_a_phrase_that_misses_still_lets_another_phrase_match():
+    shorter, longer = Command("make shorter", "S."), Command("make longer / mach länger", "L.")
+    assert resolve_instruction("mach länger", [shorter, longer])[1] == "make longer / mach länger"
+    assert resolve_instruction("make loud", [shorter, longer]) == ("make loud", None)
+
+
 # -- storage ----------------------------------------------------------------------
 
 
@@ -157,6 +193,18 @@ def test_commands_need_a_unique_phrase_and_an_instruction(db):
     edited = db.save_command(saved["id"], Command("Prompt Engineer", "New text."))
     assert edited == {"id": saved["id"], "name": "Prompt Engineer", "instruction": "New text.", "is_default": False}
     assert db.delete_command(saved["id"]) and not db.delete_command(saved["id"])
+
+
+def test_a_refused_command_says_why(db):
+    db.save_command(None, PROMPT)
+    why = lambda name, instruction="x", command_id=None: db.command_refusal(command_id, Command(name, instruction))  # noqa: E731
+    assert "required" in why("") and "required" in why("short", "  ")
+    assert "too long" in why("a" * 201)
+    assert "5 words" in why("rewrite as a formal business email")
+    assert "twice" in why("shorter / Shorter")
+    assert 'phrase "Prompt Engineer" is already used by another command' in why("fresh / Prompt Engineer")
+    assert "no longer exists" in why("other", command_id=999)
+    assert why("fresh phrase") is None
 
 
 def test_a_commands_aliases_are_tidied_and_each_may_be_a_phrase_of_its_own_only(db):
@@ -249,3 +297,30 @@ def test_a_migrated_preset_beats_a_starter_with_the_same_phrase(tmp_path):
 def test_a_migrated_default_preset_is_what_a_bare_tap_uses(tmp_path):
     db, _ = _database_with_presets(tmp_path, [("kürzer", "Mach den Text kürzer.", 1)])
     assert resolve_instruction("", db.get_commands()) == ("Mach den Text kürzer.", "kürzer")
+
+
+def test_a_migrated_preset_name_with_a_slash_is_read_as_phrases_and_never_steals_a_phrase(tmp_path):
+    db, _ = _database_with_presets(
+        tmp_path,
+        [
+            ("formal", "My formal.", 0),
+            ("email/formal", "My email.", 0),
+            ("a / A", "Twice.", 0),
+            ("Formal", "Duplicate of the first.", 0),
+        ],
+    )
+    commands = {c.name: c.instruction for c in db.get_commands()}
+    assert commands["formal"] == "My formal."
+    assert commands["email"] == "My email."  # only the phrase nobody else has
+    assert commands["a"] == "Twice."
+    assert "email/formal" not in commands and "Formal" not in commands
+    assert resolve_instruction("formal", db.get_commands())[0] == "My formal."
+    assert resolve_instruction("email", db.get_commands())[0] == "My email."
+
+
+def test_the_migration_log_counts_the_presets_it_added(tmp_path, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO, logger="nexusvox.db"):
+        _database_with_presets(tmp_path, [("one", "1.", 0), ("ONE", "dup.", 0)])
+    assert "Migrated 1 of 2 polish presets into commands" in caplog.text

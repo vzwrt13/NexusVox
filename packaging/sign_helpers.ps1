@@ -55,3 +55,46 @@ function Test-CodeSigningCertificate {
     }
     return $false
 }
+
+function Invoke-ProGit {
+    param([string]$Checkout, [string[]]$Arguments)
+    $output = & git -C $Checkout @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments[0]) failed in the Pro checkout $Checkout (exit code $LASTEXITCODE)" }
+    return $output
+}
+
+function Get-ProCommit {
+    <#
+    .SYNOPSIS
+        The commit of the Pro checkout that may go into a release: no uncommitted changes, and HEAD on an annotated
+        release tag (v<major>.<minor>.<patch>...; a scratch or lightweight tag does not count) or on origin/main (the
+        local remote-tracking ref; nothing is fetched). Throws with one line otherwise.
+    #>
+    param([string]$Checkout)
+    if (-not (Test-Path -LiteralPath $Checkout -PathType Container)) { throw "Pro checkout not found: $Checkout" }
+    $path = (Resolve-Path -LiteralPath $Checkout).ProviderPath
+    # A folder inside some other repository must not pass for the checkout.
+    if (Invoke-ProGit $path @("rev-parse", "--show-prefix")) { throw "$path is not the root of a git checkout" }
+    $changes = @(Invoke-ProGit $path @("status", "--porcelain", "--untracked-files=normal"))
+    if ($changes.Count -gt 0) {
+        throw "The Pro checkout $path has uncommitted changes ($($changes.Count), first: $($changes[0].Trim())). Commit or discard them."
+    }
+    $sha = Invoke-ProGit $path @("rev-parse", "HEAD")
+    # Annotated release tags only: `git tag try-fix` on an unmerged commit must not make it releasable.
+    $tags = @(Invoke-ProGit $path @("for-each-ref", "--points-at", "HEAD", "--format=%(objecttype) %(refname:short)", "refs/tags"))
+    $refs = @($tags | Where-Object { $_ -cmatch '^tag v\d+\.\d+\.\d+\S*$' } | ForEach-Object { $_.Substring(4) })
+    $main = Invoke-ProGit $path @("for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main")
+    if ($main -eq $sha) { $refs += "origin/main" }
+    if ($refs.Count -eq 0) {
+        throw "The Pro checkout $path is at $sha, which is neither an annotated release tag (v1.2.3) nor origin/main. Check out a release tag or an up-to-date main."
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $path "tools\build_extensions.py"))) {
+        throw "The Pro checkout $path has no tools\build_extensions.py at $sha. Update it."
+    }
+    return [pscustomobject]@{
+        Path = $path
+        Sha = $sha
+        Ref = $refs -join ", "
+        Subject = Invoke-ProGit $path @("log", "-1", "--format=%s")
+    }
+}

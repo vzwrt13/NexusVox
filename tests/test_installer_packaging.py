@@ -73,8 +73,18 @@ def test_an_override_stands_in_for_a_wheel_without_a_licence(tmp_path):
 
 
 def test_checked_in_overrides_exist_for_the_packages_that_need_them():
-    for name in ("ctranslate2", "tokenizers", "flatbuffers"):
+    for name in ("ctranslate2", "tokenizers", "flatbuffers", "sherpa-onnx-core"):
         assert (PACKAGING / "licences" / f"{name}.txt").read_text(encoding="utf-8").strip()
+
+
+def test_sherpa_onnx_core_gets_its_apache_text_from_the_checked_in_override(tmp_path):
+    # The Pro add-on's sherpa-onnx pulls in sherpa-onnx-core, whose wheel carries no licence file.
+    dist = make_dist(tmp_path, "sherpa-onnx-core", {"sherpa_onnx/lib/sherpa-onnx-c-api.dll": ""})
+    [(name, text)] = notices.licence_texts(dist)
+    assert name == "sherpa-onnx-core.txt"
+    assert "Apache License" in text and "Version 2.0, January 2004" in text
+    assert "Xiaomi" in text
+    assert notices.package_entry(dist) is not None
 
 
 def test_a_required_package_that_is_not_installed_fails_instead_of_vanishing(tmp_path):

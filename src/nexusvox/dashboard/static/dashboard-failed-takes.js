@@ -57,8 +57,23 @@ function failedTakeDoneRow(done) {
       setStatus(status, "down", "Could not copy the text");
     }
   });
-  row.append(status, text, copy);
+  const close = failedTakeButton("\u2715", () => closeFailedTakeDone(done.id));
+  close.classList.add("failed-take-close");
+  close.setAttribute("aria-label", "Close");
+  close.title = "Close";
+  const actions = document.createElement("div");
+  actions.className = "failed-take-actions";
+  actions.append(copy, close);
+  row.append(status, text, actions);
   return row;
+}
+
+// Closing removes the text from the card only; the dictation stays in the history.
+function closeFailedTakeDone(id) {
+  const at = failedTakesDone.findIndex((done) => done.id === id);
+  if (at >= 0) failedTakesDone.splice(at, 1);
+  failedTakesShown = "";
+  return loadFailedTakes();
 }
 
 function renderFailedTakes(takes) {

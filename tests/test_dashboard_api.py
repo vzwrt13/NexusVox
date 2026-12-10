@@ -970,6 +970,11 @@ def test_the_commands_list_starts_with_the_starters_and_names_them(flask_client)
     assert {c["name"] for c in body["commands"]} == set(body["starters"])
     assert not any(c["is_default"] for c in body["commands"])
 
+    gone = next(c for c in body["commands"] if c["name"].startswith("make longer"))
+    flask_client.delete(f"/api/commands/{gone['id']}")
+    after = flask_client.get("/api/commands").get_json()["starters"]
+    assert after == [c.name for c in STARTER_COMMANDS if not c.name.startswith("make longer")]
+
 
 def test_cleanup_level_setting(flask_client, monkeypatch):
     import nexusvox.dashboard.api_settings as api_module

@@ -390,6 +390,7 @@ body::before {
   font-size: 11px;
 }
 .settings-hint.model-caution { margin-top: 12px; }
+.settings-hint.status-line.down { color: var(--red); }
 
 /* Feedback tab */
 .feedback-form { display: flex; flex-direction: column; gap: 14px; margin-top: 16px; }

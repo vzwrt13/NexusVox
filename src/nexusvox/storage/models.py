@@ -148,11 +148,14 @@ class CommandRow(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
     instruction: Mapped[str] = mapped_column(Text, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The `name` of the built-in command (`STARTER_COMMANDS`) this row came from or stands for, kept when the user
+    # renames the row. None for a command the user made. No row carrying a starter's name = the user deleted it.
+    starter: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class DbFlagRow(Base):
-    """A one-time step that has run on this database (``commands_migrated``, ``commands_seeded``), so it never
-    repeats: a starter command the user deleted stays deleted."""
+    """A one-time step that has run on this database (``commands_migrated``, ``commands_seeded``,
+    ``starters_linked``), so it never repeats: a starter command the user deleted stays deleted."""
 
     __tablename__ = "db_flags"
 

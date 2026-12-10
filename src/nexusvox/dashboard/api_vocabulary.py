@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..storage.vocabulary import STARTER_COMMANDS, Command
+from ..storage.vocabulary import Command
 from .api_base import DashboardState
 
 
@@ -48,7 +48,7 @@ class VocabularyMixin(DashboardState):
     def get_commands(self) -> dict:
         return {
             "commands": self._db.list_commands() if self._db else [],
-            "starters": [c.name for c in STARTER_COMMANDS],
+            "starters": self._db.list_starters() if self._db else [],
         }
 
     def save_command(self, name: str, instruction: str, is_default: bool, command_id: int | None) -> dict:

@@ -250,14 +250,14 @@
             <li>Hold <span id="commands-hotkey-keycaps" class="keycaps"></span> and tap <span id="commands-polish-keycaps" class="keycaps"></span>.</li>
             <li>Say a command, for example <em>make shorter</em>. Words after it are added: <em>make shorter, and keep the numbers</em>.</li>
           </ol>
-          <p id="commands-keys-hint" class="settings-hint"></p>
+          <p id="commands-keys-hint" class="settings-hint status-line down" hidden></p>
           <p class="settings-hint">Change the keys: the <a href="#settings/dictation">dictation hotkey</a> and the <a href="#settings/text-polish">polish key</a>.</p>
         </div>
 
-        <div class="settings-sub">
+        <div class="settings-sub" id="commands-builtin" hidden>
           <div class="setting-info">
-            <h3>Ready To Use</h3>
-            <p>These commands come with NexusVox, each in English and German. They were added to your list once and are ordinary commands: change or delete them below.</p>
+            <h3>Built-in Commands</h3>
+            <p>These commands come with NexusVox, each in English and German, and are in your list below. Change or delete them there: a deleted one leaves this list and does not come back.</p>
           </div>
           <div id="commands-starters" class="commands-starters"></div>
         </div>
@@ -265,7 +265,7 @@
         <div class="settings-sub">
           <div class="setting-info">
             <h3>Your Commands</h3>
-            <p>Say the phrase in the first box and the instruction in the second is applied to the selected text. Give a command more than one phrase with <code>/</code> between them (<code>make shorter / mach kürzer</code>); close spellings match. The default command applies when you tap the polish key without saying anything. Changes are saved as you type.</p>
+            <p>Say the phrase in the first box and the instruction in the second is applied to the selected text. Give a command more than one phrase with <code>/</code> between them (<code>make shorter / mach kürzer</code>); close spellings match. The default command applies when you tap the polish key without saying anything. Each change is saved when you leave the field.</p>
           </div>
           <form id="command-form" class="commands-row commands-new">
             <input type="text" id="command-name" class="dict-input" placeholder="When I say, e.g. make shorter / mach kürzer" aria-label="When I say" maxlength="200" required>

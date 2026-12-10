@@ -43,7 +43,7 @@ Server to phone, JSON text frames:
 | --- | --- |
 | `{"type": "ready", "sample_rate": 16000}` | Right after the handshake |
 | `{"type": "busy"}` | A `start` was refused: a recording is running, queued, or the hotkey is held |
-| `{"type": "done", "text": "..."}` | The recording's cycle is over. `text` is what to insert, `""` when nothing was recognised or the cycle was cancelled, skipped or failed |
+| `{"type": "done", "text": "..."}` | The recording's cycle is over. `text` is what to insert, `""` when nothing was recognised or the cycle was cancelled, skipped or failed. When the transcription failed or timed out there is also `"error"`, a short English message to show; NexusVox keeps that recording, and the dashboard's Home tab on the PC can transcribe it again |
 
 Phone to server:
 

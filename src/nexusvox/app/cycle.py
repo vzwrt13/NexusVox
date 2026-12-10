@@ -25,6 +25,7 @@ from ..extensions import HOOK_TIMEOUT_S, dictation_hook_timeout_s, loaded_extens
 from ..system.logsetup import Text
 from ..transcription.model_download import ModelNotDownloaded
 from .common import QUICK_TAP_S, logger
+from .failed_takes import TranscriptionTimedOut
 from .feedback import _play
 from .records import _Recording
 
@@ -45,6 +46,12 @@ LOCAL_ONLY_HINT = (
 )
 # A key press older than this before the recording started is not the start of this take.
 MAX_TAKE_LEAD_S = 10.0
+
+
+def _limit_text(seconds: float) -> str:
+    """The recording limit as the user reads it: "10-minute", "90-second"."""
+    minutes, rest = divmod(seconds, 60)
+    return f"{minutes:g}-minute" if minutes and not rest else f"{seconds:g}-second"
 
 
 def _is_unreachable(exc: BaseException | None, *, connecting: bool = False) -> bool:
@@ -156,6 +163,11 @@ class TranscriptionCycle:
         take: tuple[int | None, float] | None = None  # (meeting token, start) while a take is open
         audio: AudioCapture | RemoteAudioSource | None = None  # set once recording started
         stream_task: asyncio.Task | None = None
+        captured = bytearray()  # the audio as it is streamed: a stream that fails still leaves the recording
+        # The finished recording while its text is not there yet: what a failure, or Quit, must not lose.
+        untranscribed: bytearray | None = None
+        connect_error: Exception | None = None  # a phone's: its recording is read to the end all the same
+        mark: str | None = None
         cue_timer: asyncio.TimerHandle | None = None  # the delayed start cue of a hold recording
         cue_shown = False
 
@@ -191,21 +203,20 @@ class TranscriptionCycle:
             connected = True  # a failed connect is disconnected too
             try:
                 await transcriber.connect()
-            except ModelNotDownloaded:
-                if remote:
-                    raise
-                # Nothing is downloaded unasked: the press gets the error cue and the way to the Download button.
-                self._hint_model_download()
-                await hang_up()
-                await self._offline_stop(await self._drop_stale_stop(pressed_at))
-                return
             except Exception as exc:
                 if remote:
-                    raise
-                self._log_server_failure(exc, transcriber, "Could not reach the transcription server", connecting=True)
-                await hang_up()
-                await self._offline_stop(await self._drop_stale_stop(pressed_at))
-                return
+                    connect_error = exc  # the phone is already sending: take its recording, so it can be kept
+                else:
+                    if isinstance(exc, ModelNotDownloaded):
+                        # Nothing is downloaded unasked: the press gets the error cue and the way to the download.
+                        self._hint_model_download()
+                    else:
+                        self._log_server_failure(
+                            exc, transcriber, "Could not reach the transcription server", connecting=True
+                        )
+                    await hang_up()
+                    await self._offline_stop(await self._drop_stale_stop(pressed_at))
+                    return
 
             if not remote:
                 pressed_at = await self._drop_stale_stop(pressed_at)
@@ -260,7 +271,7 @@ class TranscriptionCycle:
                 take = (await loop.run_in_executor(None, self._begin_take, pressed), pressed)
 
             # Stream audio chunks until recording stops
-            stream_task = asyncio.create_task(self._stream_audio(audio))
+            stream_task = asyncio.create_task(self._stream_audio(audio, captured, connect_error))
 
             # Wait for hotkey release
             # The phone ends its own recording; a cap here would send `done` while it still streams.
@@ -272,6 +283,9 @@ class TranscriptionCycle:
             except TimeoutError:
                 # Nothing ends a forgotten recording: stop it as if the user had, and say so.
                 logger.warning("Recording stopped after the %s s maximum, processing what was said", cap_s)
+                self._notify(
+                    f"The recording was stopped at the {_limit_text(cap_s)} limit. What you said so far is processed."
+                )
                 mark, cancelled, stop_at = (None, False, None) if remote else (self._hotkey.mark, False, None)
                 if not remote:
                     self._hotkey.cancel()
@@ -285,7 +299,11 @@ class TranscriptionCycle:
 
             # Stop audio (sends None sentinel, ending the stream task)
             audio.stop()
-            audio_buffer = await stream_task
+            stream_error: Exception | None = None
+            try:
+                audio_buffer = await stream_task
+            except Exception as exc:
+                stream_error, audio_buffer = exc, captured
 
             if cancelled:
                 logger.info("Recording discarded (Escape or a foreign key), nothing to transcribe")
@@ -322,6 +340,10 @@ class TranscriptionCycle:
                 await self._paste_last_text()
                 return
 
+            untranscribed = audio_buffer
+            if stream_error is not None:
+                raise stream_error
+
             if not audio_buffer:
                 # No audio frames (a WAV of only its header): there is nothing to send, whatever the model.
                 logger.info("Recording has no audio frames, nothing to transcribe")
@@ -335,6 +357,8 @@ class TranscriptionCycle:
             # Finalize transcription
             try:
                 result = await transcriber.finish()
+                if not result.done:
+                    raise TranscriptionTimedOut("The transcription timed out")
             except Exception as exc:
                 if remote or mark != POLISH or stop_at is None or stop_at - pressed_at >= QUICK_TAP_S:
                     self._log_server_failure(exc, transcriber, "Transcription cycle failed")
@@ -344,9 +368,11 @@ class TranscriptionCycle:
                 self._log_server_failure(
                     exc, transcriber, "Transcription failed; polishing with the default instruction"
                 )
+                untranscribed = None  # a tap: nothing was said
                 await hang_up()
                 await self._polish_selection("", None)
                 return
+            untranscribed = None
             transcribe_ms = int((time.monotonic() - stop_time) * 1000)
             logger.info("Transcript received after %dms", transcribe_ms)
 
@@ -472,12 +498,19 @@ class TranscriptionCycle:
             self._stats_pool.submit(self._store_stat, self._db.record_dictionary_hits, processed.dictionary_hits)
             await loop.run_in_executor(None, self._store_audio, audio_buffer, record.id)
 
+        except asyncio.CancelledError:
+            # Quit while the text is still being worked on: the recording must not go with it.
+            if untranscribed and mark != COMMAND:
+                self._keep_failed_take(untranscribed)
+            raise
         except Exception as exc:
             if exc is not reported:
                 logger.error("Transcription cycle failed", exc_info=exc)
             await self._abort_recording(audio, stream_task, recording_stopped)
             self._tray.set_active(False)
-            if not remote:
+            if untranscribed:
+                await self._report_failed_take(untranscribed, exc, remote=remote, keep=mark != COMMAND)
+            elif not remote:
                 self._cue(None, ERROR)
             if not recording_stopped and not remote:
                 # The recording this intent belonged to is gone. Without this, toggle
@@ -513,16 +546,22 @@ class TranscriptionCycle:
         process = self._active_app().process.lower() if text else ""
         return inject_text(text, delay_ms, press_enter), process or None
 
-    async def _stream_audio(self, audio: AudioCapture | RemoteAudioSource) -> bytearray:
+    async def _stream_audio(
+        self,
+        audio: AudioCapture | RemoteAudioSource,
+        buffer: bytearray | None = None,
+        failure: Exception | None = None,
+    ) -> bytearray:
         """Stream audio chunks from the mic or the phone to the transcription server, returning the full buffer.
 
         When sending fails, the rest of the recording is still read up to its end marker (and kept), then the
         error is raised. Stopping at the failure would leave the unread chunks and the marker in the audio queue,
         and the next recording would start by reading them: every dictation after it would be the previous one.
+        *buffer* is where the recording is kept; *failure* is one from before the stream, so nothing is sent.
         """
-        buffer = bytearray()
+        if buffer is None:
+            buffer = bytearray()
         count = 0
-        failure: Exception | None = None
         async for chunk in audio.chunks():
             buffer.extend(chunk)
             if failure is not None:

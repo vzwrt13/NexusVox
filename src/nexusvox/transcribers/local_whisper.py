@@ -22,6 +22,9 @@ from ..transcription.transcriber import BaseTranscriber, TranscriptionResult, pc
 
 logger = logging.getLogger(__name__)
 
+# Waiting for the (first) load of the model is bounded by this, not by the timeout of a take.
+MODEL_LOAD_TIMEOUT_S = 300.0
+
 
 def _download_root() -> str | None:
     """The models folder of the installed app; None from source, which keeps the Hugging Face cache."""
@@ -34,6 +37,7 @@ class LocalWhisperTranscriber(BaseTranscriber):
 
     needs_docker = False
     device = "cpu"
+    timeout_per_audio_s = 3.0  # far slower than Parakeet, and slow PCs run it slower than real time
 
     _model_cache: dict[tuple[str, str, str], object] = {}
     _cache_lock = threading.Lock()
@@ -104,33 +108,49 @@ class LocalWhisperTranscriber(BaseTranscriber):
             raise RuntimeError("Not connected")
         self._audio_buffer.extend(pcm16_bytes)
 
-    async def finish(self, timeout: float = 30.0) -> TranscriptionResult:
+    async def finish(self, timeout: float | None = None) -> TranscriptionResult:
         if not self._connected:
             raise RuntimeError("Not connected")
+        if timeout is None:
+            timeout = self.take_timeout(len(self._audio_buffer))
 
         wav_bytes = pcm16_to_wav_bytes(bytes(self._audio_buffer), sample_rate=self._sample_rate)
         logger.info("Running in-process Whisper on %d bytes of WAV", len(wav_bytes))
 
         result = TranscriptionResult()
         loop = asyncio.get_event_loop()
+        cancelled = threading.Event()
 
         def _transcribe() -> str:
+            if cancelled.is_set():
+                return ""
             model = self._get_model(self._hf_name, self._device, self._compute_type)
             segments, _info = model.transcribe(
                 io.BytesIO(wav_bytes),
                 beam_size=1,
             )
-            return " ".join(seg.text.strip() for seg in segments).strip()
+            texts = []
+            for segment in segments:  # decoded one by one, so a job nobody waits for stops between two
+                if cancelled.is_set():
+                    break
+                texts.append(segment.text.strip())
+            return " ".join(texts).strip()
 
         try:
+            # Loading the model is not transcription: it gets no part of the timeout.
+            await asyncio.wait_for(
+                loop.run_in_executor(None, self._get_model, self._hf_name, self._device, self._compute_type),
+                timeout=max(timeout, MODEL_LOAD_TIMEOUT_S),
+            )
             text = await asyncio.wait_for(loop.run_in_executor(None, _transcribe), timeout=timeout)
             result.finalize(text=text)
             logger.info("Transcription done: %s", Text(result.text))
         except TimeoutError:
             logger.warning("In-process transcription timed out after %.0fs", timeout)
-
-        self._connected = False
-        self._audio_buffer = bytearray()
+        finally:
+            cancelled.set()
+            self._connected = False
+            self._audio_buffer = bytearray()
         return result
 
     async def disconnect(self) -> None:

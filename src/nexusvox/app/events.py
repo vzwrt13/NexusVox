@@ -129,6 +129,7 @@ class InputEvents:
         self._remote_recording = True
         self._remote_cancelled = False
         self._remote_text = ""
+        self._remote_error = ""
         self._record_stop_event.clear()
         self._record_start_event.set()
         return True

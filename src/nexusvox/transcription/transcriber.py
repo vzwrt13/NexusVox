@@ -30,6 +30,13 @@ logger = logging.getLogger("nexusvox.transcriber")
 # Why Parakeet has no speaker detection in-process on CPU: it is part of the Parakeet container.
 SPEAKERS_NEED_GPU = "Speaker detection needs the GPU container"
 
+# How long a take may take to transcribe when the caller sets no limit: this much, plus the engine's
+# `timeout_per_audio_s` for each second of audio.
+TAKE_TIMEOUT_BASE_S = 30.0
+# The part of an HTTP timeout that waits for the connection: it does not grow with the take.
+CONNECT_TIMEOUT_S = 30.0
+PCM16_BYTES_PER_S = 2 * 16_000
+
 
 @dataclass(frozen=True)
 class Word:
@@ -161,6 +168,8 @@ class BaseTranscriber(ABC):
     # "cpu" (in-process on the CPU), "gpu" (in-process on the GPU), "local" (a server on this PC, the Docker
     # server included: that does not prove a GPU) or "remote" (a server at an address that is not this PC).
     device: str = "local"
+    # What `take_timeout` allows per second of audio. 1.0 (real time) is for a server on unknown hardware.
+    timeout_per_audio_s: float = 1.0
     # True when the app should call `warm_up()` in the background at start and after a switch to this engine.
     warms_up_at_start: bool = False
     # True when `finish()` itself cuts long audio at pauses before the model gets it (the in-process Parakeet).
@@ -191,7 +200,15 @@ class BaseTranscriber(ABC):
     async def send_audio_chunk(self, pcm16_bytes: bytes) -> None: ...
 
     @abstractmethod
-    async def finish(self, timeout: float = 30.0) -> TranscriptionResult: ...
+    async def finish(self, timeout: float | None = None) -> TranscriptionResult:
+        """Transcribe what was sent. Without a *timeout* the limit is `take_timeout` of the take.
+
+        A timeout returns a result that is not `done`; a take in which nothing was said is `done` and empty.
+        """
+
+    def take_timeout(self, pcm_bytes: int) -> float:
+        """Seconds to wait for a take of *pcm_bytes* (16 kHz PCM16): it grows with the take."""
+        return TAKE_TIMEOUT_BASE_S + self.timeout_per_audio_s * pcm_bytes / PCM16_BYTES_PER_S
 
     @abstractmethod
     async def disconnect(self) -> None: ...
@@ -233,6 +250,7 @@ class VoxtralRealtimeTranscriber(BaseTranscriber):
     def __init__(self, config: InferenceConfig) -> None:
         self._server_url = loopback_url(config.server_url)
         self._ws: websockets.ClientConnection | None = None
+        self._sent_bytes = 0  # audio of the running take
         self.model = "realtime"  # a custom server sets its own model_name
         if not _is_local_url(config.server_url):
             self.device = "remote"
@@ -243,6 +261,7 @@ class VoxtralRealtimeTranscriber(BaseTranscriber):
         if self._ws is not None:
             await self.disconnect()
 
+        self._sent_bytes = 0
         self._ws = await websockets.connect(self._server_url)
         try:
             await self._start_session()
@@ -286,6 +305,7 @@ class VoxtralRealtimeTranscriber(BaseTranscriber):
         if self._ws is None:
             raise RuntimeError("Not connected")
 
+        self._sent_bytes += len(pcm16_bytes)
         audio_b64 = base64.b64encode(pcm16_bytes).decode("ascii")
         await self._ws.send(
             json.dumps(
@@ -296,13 +316,15 @@ class VoxtralRealtimeTranscriber(BaseTranscriber):
             )
         )
 
-    async def finish(self, timeout: float = 30.0) -> TranscriptionResult:
+    async def finish(self, timeout: float | None = None) -> TranscriptionResult:
         """Commit audio buffer and receive the full transcription.
 
-        Closes the connection afterward so a fresh one is used per cycle.
+        Closes the connection afterward so a fresh one is used per cycle. The timeout is for each message.
         """
         if self._ws is None:
             raise RuntimeError("Not connected")
+        if timeout is None:
+            timeout = self.take_timeout(self._sent_bytes)
 
         try:
             # Signal end of audio
@@ -442,10 +464,12 @@ class OpenAIHttpTranscriber(BaseTranscriber):
             raise RuntimeError("Not connected")
         self._audio_buffer.extend(pcm16_bytes)
 
-    async def finish(self, timeout: float = 30.0) -> TranscriptionResult:
+    async def finish(self, timeout: float | None = None) -> TranscriptionResult:
         """Convert buffered PCM16 to WAV, POST to server, return transcription."""
         if not self._connected:
             raise RuntimeError("Not connected")
+        if timeout is None:
+            timeout = self.take_timeout(len(self._audio_buffer))
 
         import httpx
 
@@ -459,7 +483,8 @@ class OpenAIHttpTranscriber(BaseTranscriber):
 
         result = TranscriptionResult()
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            limits = httpx.Timeout(timeout, connect=min(timeout, CONNECT_TIMEOUT_S))
+            async with httpx.AsyncClient(timeout=limits) as client:
                 response = await client.post(
                     self._server_url,
                     files={"file": ("audio.wav", wav_bytes, "audio/wav")},
@@ -473,6 +498,8 @@ class OpenAIHttpTranscriber(BaseTranscriber):
             if self.word_timestamps:
                 result.words = parse_words(data.get("words"))
             logger.info("Transcription done: %s", Text(result.text))
+        except httpx.ConnectTimeout:
+            logger.warning("Transcription timed out: no connection after %.0fs", limits.connect)
         except httpx.TimeoutException:
             logger.warning("Transcription timed out after %.0fs", timeout)
         except httpx.HTTPStatusError as exc:

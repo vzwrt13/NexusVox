@@ -25,6 +25,7 @@ venv/
 /audio/
 /src/nexusvox/audio/*.wav
 /src/nexusvox/audio/meetings/
+/src/nexusvox/audio/failed/
 
 # Benchmark results
 benchmarks/

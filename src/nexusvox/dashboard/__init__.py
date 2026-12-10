@@ -26,6 +26,7 @@ from . import (
     routes_analytics,
     routes_commands,
     routes_extensions,
+    routes_failed_takes,
     routes_files,
     routes_meetings,
     routes_models,
@@ -60,6 +61,7 @@ _ROUTE_MODULES = (
     routes_commands,
     routes_analytics,
     routes_review,
+    routes_failed_takes,
     routes_vocabulary,
     routes_files,
     routes_extensions,
@@ -204,6 +206,7 @@ def ensure_dashboard_api(db: Database, config: Config, app: NexusVoxApp | None =
                 get_transcriber=get_transcriber,
                 on_feedback_mode=on_feedback_mode,
                 on_quit=on_quit,
+                failed_dictations=app,
                 benchmarks_dir=benchmarks_dir,
                 extensions=load_extensions(),
             )

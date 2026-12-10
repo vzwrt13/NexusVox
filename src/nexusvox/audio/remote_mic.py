@@ -125,15 +125,19 @@ class RemoteMicServer:
             self._server.close()
             await self._server.wait_closed()
 
-    def finished(self, text: str = "") -> None:
+    def finished(self, text: str = "", error: str = "") -> None:
         """Called by the app when the cycle of a remote recording is over, with the text for
-        the phone to insert ("" when nothing was recognised, cancelled or failed)."""
+        the phone to insert ("" when nothing was recognised, cancelled or failed) and, when
+        the transcription failed, a message that says so."""
         owner, self._owner = self._owner, None
         self._streaming = False
         if owner is not None:
             # Keep a reference: the loop holds tasks weakly, and an unreferenced send
             # can be garbage-collected before `done` reaches the phone.
-            task = asyncio.ensure_future(self._send(owner, {"type": "done", "text": text}))
+            message = {"type": "done", "text": text}
+            if error:
+                message["error"] = error
+            task = asyncio.ensure_future(self._send(owner, message))
             self._pending.add(task)
             task.add_done_callback(self._pending.discard)
 

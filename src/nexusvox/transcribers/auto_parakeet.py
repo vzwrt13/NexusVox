@@ -30,6 +30,8 @@ from ..config import MODEL_REGISTRY, InferenceConfig
 from ..transcription import model_download
 from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.transcriber import (
+    PCM16_BYTES_PER_S,
+    TAKE_TIMEOUT_BASE_S,
     BaseTranscriber,
     OpenAIHttpTranscriber,
     SpeakerTurn,
@@ -45,6 +47,9 @@ PROBE_TTL_S = 3.0
 # The warm-up clip: half a second of silence, enough to make the server load and compile its kernels.
 _WARM_UP_SILENCE_S = 0.5
 _WARM_UP_TIMEOUT_S = 90.0
+# What the GPU server gets per second of audio while a CPU copy stands by: a hung server must not hold up the
+# replay for as long as a server without a backup is waited for.
+_GPU_TIMEOUT_PER_AUDIO_S = 0.25
 
 GPU = "gpu"
 CPU = "cpu"
@@ -404,14 +409,17 @@ class AutoParakeetTranscriber(BaseTranscriber):
             self._pcm.extend(pcm16_bytes)
         await self._cycle_transcriber.send_audio_chunk(pcm16_bytes)
 
-    async def finish(self, timeout: float = 30.0) -> TranscriptionResult:
+    async def finish(self, timeout: float | None = None) -> TranscriptionResult:
         if self._cycle != GPU:
             return await self._cpu_transcriber().finish(timeout=timeout)
         pcm = bytes(self._pcm)
+        gpu_timeout = timeout
+        if timeout is None and not self._cpu_missing():
+            gpu_timeout = TAKE_TIMEOUT_BASE_S + _GPU_TIMEOUT_PER_AUDIO_S * len(pcm) / PCM16_BYTES_PER_S
         failure: Exception | None = None
         result = TranscriptionResult()
         try:
-            result = await self._gpu.finish(timeout=timeout)
+            result = await self._gpu.finish(timeout=gpu_timeout)
             if result.done:
                 return result
             # The client swallows a timeout and returns nothing: a hung server counts as unreachable.

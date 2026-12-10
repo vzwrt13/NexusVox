@@ -79,6 +79,9 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | GET | `/api/file-transcriptions/<id>/export/<target_id>` | Download a stored upload through an export target (built-in `txt`, `srt`, `vtt`, or an extension's) (404 unknown id or target, 500 with `error` when the export raises) |
 | GET | `/api/review` | Page of unreviewed recordings, newest id first (`?before_id=` cursor; returns `items` + `remaining`) |
 | POST | `/api/review/<tid>/retry` | Transcribe the stored audio again with the current model (`ok`, `text`, `model`; nothing saved) |
+| GET | `/api/failed-takes` | Kept recordings without text, newest first: `[{id, created_at_ms, duration_ms, stored, retrying}]`; `stored` false: in memory, gone when the app ends |
+| POST | `/api/failed-takes/<id>/retry` | Transcribe one again with the current model and save its text as a dictation (blocking; `ok`, `text` or `error`) |
+| DELETE | `/api/failed-takes/<id>` | Discard one |
 | POST | `/api/settings/polish-key` | Set the polish-selected-text key `{key}` (`""` = off; 400 on a clash) |
 | POST | `/api/settings/cleanup-level` | Set auto cleanup `{level}`: `off`, `light`, `medium` (400 otherwise); a level other than off warms up every model in use (`llm.active_models`), the fast one included |
 | POST | `/api/settings/polish-terminals` | Toggle polish in terminals `{enabled}` (`[polish].in_terminals`) |

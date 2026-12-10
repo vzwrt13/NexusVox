@@ -170,7 +170,7 @@ def test_quit_during_a_phone_recording_still_answers_the_phone(monkeypatch):
     thread = _quit_once(app, ready)
     app.run()
     thread.join(5)
-    app._remote_mic.finished.assert_called_once_with("")
+    app._remote_mic.finished.assert_called_once_with("", "")
     _assert_shut_down(app, api)
 
 

@@ -197,6 +197,7 @@ function openHomeTab() {
   homeFirstOpen = false;
   loadHomeStatus(known);
   loadHomeHotkey(known, atPageStart);
+  loadFailedTakes();
   loadHomeRecent();
   loadHomeWeek();
   loadHomePip(known);

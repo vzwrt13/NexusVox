@@ -29,11 +29,13 @@ from ..llm import stop_renewal as llm_stop_renewal
 from ..llm import unload_all as llm_unload_all
 from ..llm import warm_up as llm_warm_up
 from ..storage.db import Database
+from ..storage.failed_takes import FailedTakes
 from ..system.tray import SystemTray
 from .commands import CommandHandling
 from .common import logger
 from .cycle import TranscriptionCycle
 from .events import InputEvents
+from .failed_takes import FailedDictations
 from .feedback import FeedbackCues, _feedback_mode
 from .models import ModelSwitching, apply_startup_fallback
 from .polish import SelectionPolish
@@ -47,6 +49,7 @@ class NexusVoxApp(
     SelectionPolish,
     ModelSwitching,
     RecordKeeping,
+    FailedDictations,
     FeedbackCues,
 ):
     """Orchestrates the push-to-talk transcription pipeline."""
@@ -86,6 +89,7 @@ class NexusVoxApp(
         self._audio.rms_wanted = self._shows_overlay
         self._transcriber = self._build_transcriber()
         self._db = Database(config.database)
+        self._failed_takes = FailedTakes(config.database)  # recordings whose transcription failed
         # Statistics writes (dictionary hits, learn-from-edits outcomes) run here, one at a time and in order,
         # so a slow or locked database never delays the paste or the hotkey.
         self._stats_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stats")
@@ -293,7 +297,7 @@ class NexusVoxApp(
                     # hotkey cycle would take it as a release and skip itself.
                     self._record_stop_event.clear()
                     if self._remote_mic is not None:
-                        self._remote_mic.finished(self._remote_text)
+                        self._remote_mic.finished(self._remote_text, self._remote_error)
 
     async def _run_cycle(self, remote: bool) -> None:
         """One transcription cycle, holding `_transcriber_lock`; while a model switch holds it, nothing records."""

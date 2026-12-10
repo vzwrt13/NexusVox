@@ -30,6 +30,7 @@ ORDER = [
     "dashboard-upload.js",
     "dashboard-meetings.js",
     "dashboard-recordings.js",
+    "dashboard-failed-takes.js",
     "dashboard-home.js",
     "dashboard-setup.js",
     "dashboard-dev.js",

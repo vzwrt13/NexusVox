@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
 
+    from ..app.failed_takes import FailedDictations
     from ..audio.meter import LevelMeter
     from ..config import Config
     from ..extensions import ExtensionRegistry
@@ -41,6 +42,7 @@ class DashboardState:
     _get_learn_status: Callable[[], dict] | None
     _get_transcriber: Callable[[], BaseTranscriber] | None
     _on_feedback_mode: Callable[[str], None] | None
+    _failed_dictations: FailedDictations | None
     _benchmarks_dir: Path
     _file_jobs: FileJobs
     _level_meter: LevelMeter

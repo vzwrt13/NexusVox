@@ -15,16 +15,25 @@ from ..config import DatabaseConfig
 from .models import (
     ACCEPTED_EVENT,
     Base,
+    CommandRow,
+    DbFlagRow,
     DictionaryEntryRow,
     DictionarySuggestionRow,
     DictionaryUsageRow,
     FileTranscription,
     LearnEventRow,
-    PolishPresetRow,
     Transcription,
     utc_now,
 )
-from .vocabulary import MAX_PRESET_NAME_WORDS, DictionaryEntry, PolishPreset, usage_key
+from .vocabulary import (
+    MAX_COMMAND_NAME_LENGTH,
+    MAX_COMMAND_NAME_WORDS,
+    STARTER_COMMANDS,
+    Command,
+    DictionaryEntry,
+    phrase_list,
+    usage_key,
+)
 
 if TYPE_CHECKING:
     from ..transcription.transcriber import Word
@@ -52,6 +61,8 @@ class Database:
         Base.metadata.create_all(self._engine)
         self._migrate()
         self._session_factory = sessionmaker(bind=self._engine)
+        self._migrate_presets_to_commands()
+        self._seed_starter_commands()
 
     def _migrate(self) -> None:
         """Add columns that may be missing from older databases."""
@@ -373,53 +384,128 @@ class Database:
             session.commit()
             return True
 
-    # ---- Polish presets -----------------------------------------------------
+    # ---- Commands -----------------------------------------------------------
+
+    def _flag_set(self, session, key: str) -> bool:
+        return session.get(DbFlagRow, key) is not None
+
+    def _migrate_presets_to_commands(self) -> None:
+        """Copy the rows of the old ``polish_presets`` table into ``commands``, once.
+
+        A preset name is read as phrases, like a command's ("email/formal" is two). A phrase that a command already
+        has (any case) is dropped from the preset, so every phrase still selects one command only; a preset left
+        with no phrase stays behind. The old table is left as it is."""
+        with self._session_factory() as session:
+            if self._flag_set(session, "commands_migrated"):
+                return
+            try:
+                old = session.execute(
+                    text("SELECT name, instruction, is_default FROM polish_presets ORDER BY id")
+                ).all()
+            except OperationalError:  # a database that never had presets
+                old = []
+            existing = session.query(CommandRow).all()
+            taken = {p.casefold() for r in existing for p in phrase_list(r.name)}
+            default_set = any(r.is_default for r in existing)
+            added = 0
+            for name, instruction, is_default in old:
+                phrases = []
+                for phrase in phrase_list(name):
+                    if phrase.casefold() not in taken:
+                        taken.add(phrase.casefold())
+                        phrases.append(phrase)
+                if not phrases or not instruction.strip():
+                    logger.warning("Preset %r not migrated: its phrases belong to other commands", name)
+                    continue
+                make_default = bool(is_default) and not default_set
+                default_set = default_set or make_default
+                session.add(CommandRow(name=" / ".join(phrases), instruction=instruction, is_default=make_default))
+                added += 1
+            session.add(DbFlagRow(key="commands_migrated"))
+            session.commit()
+            if old:
+                logger.info("Migrated %d of %d polish presets into commands", added, len(old))
+
+    def _seed_starter_commands(self) -> None:
+        """Add `STARTER_COMMANDS` to a database that has not had them, once. They are ordinary rows afterwards.
+
+        A starter that shares a phrase with an existing command is skipped, so a migrated preset wins."""
+        with self._session_factory() as session:
+            if self._flag_set(session, "commands_seeded"):
+                return
+            taken = {p.casefold() for r in session.query(CommandRow).all() for p in phrase_list(r.name)}
+            for starter in STARTER_COMMANDS:
+                if any(p.casefold() in taken for p in starter.phrases):
+                    continue
+                session.add(CommandRow(name=starter.name, instruction=starter.instruction, is_default=False))
+            session.add(DbFlagRow(key="commands_seeded"))
+            session.commit()
 
     @staticmethod
-    def _preset_dict(row: PolishPresetRow) -> dict:
+    def _command_dict(row: CommandRow) -> dict:
         return {"id": row.id, "name": row.name, "instruction": row.instruction, "is_default": row.is_default}
 
-    def list_polish_presets(self) -> list[dict]:
-        """All presets, sorted by name, as plain dicts."""
+    def list_commands(self) -> list[dict]:
+        """All commands, sorted by name, as plain dicts."""
         with self._session_factory() as session:
-            rows = session.query(PolishPresetRow).all()
+            rows = session.query(CommandRow).all()
             # Sorted in Python: SQLite's lower() folds ASCII only, and a decomposed key puts "über" with the u's.
             rows.sort(key=lambda r: unicodedata.normalize("NFKD", r.name.casefold()))
-            return [self._preset_dict(r) for r in rows]
+            return [self._command_dict(r) for r in rows]
 
-    def get_polish_presets(self) -> list[PolishPreset]:
-        """Presets ready for ``polish_presets.resolve_instruction``."""
+    def get_commands(self) -> list[Command]:
+        """Commands ready for ``commands.resolve_instruction``."""
         with self._session_factory() as session:
-            return [PolishPreset(r.name, r.instruction, r.is_default) for r in session.query(PolishPresetRow).all()]
+            return [Command(r.name, r.instruction, r.is_default) for r in session.query(CommandRow).all()]
 
-    def save_polish_preset(self, preset_id: int | None, preset: PolishPreset) -> dict | None:
-        """Add a preset (``preset_id`` None) or change one. Making it the default clears the old default.
-
-        Returns the preset, or None when the name or instruction is blank, the name has more words
-        than a spoken name can match (`MAX_PRESET_NAME_WORDS`), the name belongs to another preset
-        (any case), or ``preset_id`` does not exist.
-        """
-        name, instruction = " ".join(preset.name.split()), preset.instruction.strip()
-        if not name or not instruction or len(name.split()) > MAX_PRESET_NAME_WORDS:
-            return None
+    def command_refusal(self, command_id: int | None, command: Command) -> str | None:
+        """Why `save_command` would refuse *command*, in words for the dashboard; None when it would save it."""
+        phrases = phrase_list(command.name)
+        if not phrases or not command.instruction.strip():
+            return "A phrase and an instruction are required."
+        if len(" / ".join(phrases)) > MAX_COMMAND_NAME_LENGTH:
+            return f"The phrase is too long: {MAX_COMMAND_NAME_LENGTH} characters at most."
+        if any(len(p.split()) > MAX_COMMAND_NAME_WORDS for p in phrases):
+            return f"A phrase can have {MAX_COMMAND_NAME_WORDS} words at most."
+        keys = [p.casefold() for p in phrases]
+        if len(set(keys)) != len(keys):
+            return "The same phrase is listed twice in this command."
         with self._session_factory() as session:
+            if command_id is not None and session.get(CommandRow, command_id) is None:
+                return "This command no longer exists."
             # Compared in Python: SQLite's lower() folds ASCII only, so "ÜBER" and "über" would both be saved.
-            key = name.casefold()
-            clash = next((r for r in session.query(PolishPresetRow).all() if r.name.casefold() == key), None)
-            row = PolishPresetRow() if preset_id is None else session.get(PolishPresetRow, preset_id)
-            if row is None or (clash is not None and clash.id != row.id):
+            for other in session.query(CommandRow).all():
+                if other.id != command_id:
+                    for phrase in phrases:
+                        if phrase.casefold() in {p.casefold() for p in phrase_list(other.name)}:
+                            return f'The phrase "{phrase}" is already used by another command.'
+        return None
+
+    def save_command(self, command_id: int | None, command: Command) -> dict | None:
+        """Add a command (``command_id`` None) or change one. Making it the default clears the old default.
+
+        Returns the command, or None when `command_refusal` has a reason: a blank or too long name, a phrase with
+        more words than a spoken phrase can match (`MAX_COMMAND_NAME_WORDS`), a phrase twice or one that belongs to
+        another command (any case), a blank instruction, or a ``command_id`` that does not exist.
+        """
+        if self.command_refusal(command_id, command) is not None:
+            return None
+        name = " / ".join(phrase_list(command.name))
+        with self._session_factory() as session:
+            row = CommandRow() if command_id is None else session.get(CommandRow, command_id)
+            if row is None:
                 return None
-            if preset.is_default:
-                session.query(PolishPresetRow).update({PolishPresetRow.is_default: False})
-            row.name, row.instruction, row.is_default = name, instruction, preset.is_default
-            if preset_id is None:
+            if command.is_default:
+                session.query(CommandRow).update({CommandRow.is_default: False})
+            row.name, row.instruction, row.is_default = name, command.instruction.strip(), command.is_default
+            if command_id is None:
                 session.add(row)
             session.commit()
-            return self._preset_dict(row)
+            return self._command_dict(row)
 
-    def delete_polish_preset(self, preset_id: int) -> bool:
+    def delete_command(self, command_id: int) -> bool:
         with self._session_factory() as session:
-            row = session.get(PolishPresetRow, preset_id)
+            row = session.get(CommandRow, command_id)
             if row is None:
                 return False
             session.delete(row)

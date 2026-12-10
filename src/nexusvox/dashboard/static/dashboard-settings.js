@@ -491,6 +491,7 @@ polishKeySelect.addEventListener("change", async () => {
   const resp = await postSetting("/api/settings/polish-key", { key: polishKeySelect.value });
   const s = await resp.json();
   showNotice(polishKeySelect, "down", s.error);
+  rememberSettings(s); // the Commands page draws this key
   polishKeySelect.value = s.polish_key;
   refreshLlmHints();
 });
@@ -610,7 +611,7 @@ async function loadSettings() {
   loadLearnStatus();
   polishTerminalsToggle.checked = s.polish_in_terminals;
   loadTranslatorStatus();
-  await Promise.all([loadDeviceSettings(), loadModelSwitcher(), loadOsCommands(), loadVoiceCommands(), loadDictionary(), loadDictionarySuggestions(), loadPolishPresets()]);
+  await Promise.all([loadDeviceSettings(), loadModelSwitcher(), loadOsCommands(), loadVoiceCommands(), loadDictionary(), loadDictionarySuggestions(), loadCommands()]);
 }
 
 // ── Device (CPU/GPU) ─────────────────────────────────────────────────

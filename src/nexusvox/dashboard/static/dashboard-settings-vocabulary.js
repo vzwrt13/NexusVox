@@ -1,7 +1,7 @@
-/* NexusVox Dashboard — Settings tab, Vocabulary group: dictionary, polish presets, suggestions */
+/* NexusVox Dashboard — Settings tab, Vocabulary group: correction dictionary and its suggestions */
 
 // ── Vocabulary lists: count, filter, collapse ────────────────────────
-const VOCAB_TITLES = { dict: "Dictionary", preset: "Presets" };
+const VOCAB_TITLES = { dict: "Dictionary" };
 
 // Lower case, composed form, ß as ss: "Straße" is found by "strasse" and "STRASSE", a decomposed ü by an ü.
 function vocabFold(s) {
@@ -116,77 +116,7 @@ async function deleteDictionaryEntry(id) {
   loadDictionary();
 }
 
-// ── Polish presets ───────────────────────────────────────────────────
-let presetCache = [];
-
-async function loadPolishPresets(revealName = null) {
-  const { presets } = await fetch("/api/polish-presets").then((r) => r.json());
-  presetCache = presets;
-  renderPolishPresets();
-  // Presets are sorted by name: a new or renamed one can sit below the visible part.
-  const saved = revealName && presets.find((p) => vocabFold(p.name) === vocabFold(revealName));
-  if (saved) vocabScrollTo("preset", saved.id);
-}
-
-function renderPolishPresets() {
-  vocabRender("preset", presetCache, ["name", "instruction"], "No presets yet.", (p) => `
-    <div class="dict-row" data-id="${p.id}">
-      <span class="dict-wrong">${escapeHtml(p.name)}${p.is_default ? " (default)" : ""}</span>
-      <span class="snippet-text">${escapeHtml(p.instruction)}</span>
-      <button class="btn btn-ghost btn-sm" onclick="editPolishPreset(${p.id})">Edit</button>
-      <button class="dict-delete" title="Remove" onclick="deletePolishPreset(${p.id})">&#10005;</button>
-    </div>`);
-}
-
-function resetPresetForm() {
-  document.getElementById("preset-id").value = "";
-  document.getElementById("preset-name").value = "";
-  document.getElementById("preset-instruction").value = "";
-  document.getElementById("preset-default").checked = false;
-  document.getElementById("preset-save").textContent = "Add";
-  document.getElementById("preset-cancel").hidden = true;
-}
-
-function editPolishPreset(id) {
-  const p = presetCache.find((x) => x.id === id);
-  if (!p) return;
-  document.getElementById("preset-id").value = p.id;
-  document.getElementById("preset-name").value = p.name;
-  document.getElementById("preset-instruction").value = p.instruction;
-  document.getElementById("preset-default").checked = p.is_default;
-  document.getElementById("preset-save").textContent = "Save";
-  document.getElementById("preset-cancel").hidden = false;
-  document.getElementById("preset-instruction").focus();
-}
-
-async function deletePolishPreset(id) {
-  await fetch(`/api/polish-presets/${id}`, { method: "DELETE" });
-  if (document.getElementById("preset-id").value === String(id)) resetPresetForm();
-  loadPolishPresets();
-}
-
 wireVocabBox("dict", renderDictionary);
-wireVocabBox("preset", renderPolishPresets);
-
-document.getElementById("preset-cancel").addEventListener("click", resetPresetForm);
-
-document.getElementById("preset-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const id = document.getElementById("preset-id").value;
-  const savedName = document.getElementById("preset-name").value.trim();
-  const res = await postSetting("/api/polish-presets", {
-    id: id ? Number(id) : null,
-    name: document.getElementById("preset-name").value,
-    instruction: document.getElementById("preset-instruction").value,
-    is_default: document.getElementById("preset-default").checked,
-  }).then((r) => r.json());
-  showNotice(document.getElementById("preset-form"), "down", res.ok ? "" : res.error);
-  if (res.ok) {
-    resetPresetForm();
-    vocabReveal("preset");
-    loadPolishPresets(savedName);
-  }
-});
 
 async function loadDictionarySuggestions() {
   const { suggestions } = await fetch("/api/dictionary/suggestions").then((r) => r.json());

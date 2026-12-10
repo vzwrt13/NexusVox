@@ -148,23 +148,23 @@ def test_odd_benchmark_files_are_skipped_not_a_500(tmp_path):
 
 
 @pytest.mark.parametrize("is_default", ["false", 1, None])
-def test_a_preset_default_flag_that_is_no_boolean_is_a_400(flask_client, is_default):
+def test_a_command_default_flag_that_is_no_boolean_is_a_400(flask_client, is_default):
     body = {"name": "Formal", "instruction": "Be formal", "is_default": is_default}
 
-    resp = post(flask_client, "/api/polish-presets", body)
+    resp = post(flask_client, "/api/commands", body)
 
     assert resp.status_code == 400
-    assert flask_client.get("/api/polish-presets").get_json() == {"presets": []}
+    assert "Formal" not in {c["name"] for c in flask_client.get("/api/commands").get_json()["commands"]}
 
 
 @pytest.mark.parametrize(
     "body", [{"name": None, "instruction": "x"}, {"name": "A", "instruction": ["x"]}, {"id": True}, {"id": "abc"}]
 )
-def test_a_preset_with_wrong_field_types_is_a_400(flask_client, body):
-    resp = post(flask_client, "/api/polish-presets", {"name": "Formal", "instruction": "Be formal", **body})
+def test_a_command_with_wrong_field_types_is_a_400(flask_client, body):
+    resp = post(flask_client, "/api/commands", {"name": "Formal", "instruction": "Be formal", **body})
 
     assert resp.status_code == 400
-    assert flask_client.get("/api/polish-presets").get_json() == {"presets": []}
+    assert "Formal" not in {c["name"] for c in flask_client.get("/api/commands").get_json()["commands"]}
 
 
 @pytest.mark.parametrize("structural", ["period", 5, [1], None])

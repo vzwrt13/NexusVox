@@ -1,13 +1,13 @@
-"""Dashboard API: the correction dictionary and polish presets."""
+"""Dashboard API: the correction dictionary and the rewrite commands."""
 
 from __future__ import annotations
 
-from ..storage.vocabulary import PolishPreset
+from ..storage.vocabulary import STARTER_COMMANDS, Command
 from .api_base import DashboardState
 
 
 class VocabularyMixin(DashboardState):
-    """Dictionary entries, polish presets and the suggestions learned from edits."""
+    """Dictionary entries, commands and the suggestions learned from edits."""
 
     # ---- Correction dictionary ---------------------------------------------
 
@@ -43,21 +43,25 @@ class VocabularyMixin(DashboardState):
             return {"ok": False, "error": "DB not available"}
         return {"ok": self._db.delete_dictionary_suggestion(suggestion_id)}
 
-    # ---- Polish presets ----------------------------------------------------
+    # ---- Commands ----------------------------------------------------------
 
-    def get_polish_presets(self) -> dict:
-        return {"presets": self._db.list_polish_presets() if self._db else []}
+    def get_commands(self) -> dict:
+        return {
+            "commands": self._db.list_commands() if self._db else [],
+            "starters": [c.name for c in STARTER_COMMANDS],
+        }
 
-    def save_polish_preset(self, name: str, instruction: str, is_default: bool, preset_id: int | None) -> dict:
-        """Add a preset, or change the one with ``preset_id``. Read on every polish, so this is live."""
+    def save_command(self, name: str, instruction: str, is_default: bool, command_id: int | None) -> dict:
+        """Add a command, or change the one with ``command_id``. Read on every polish, so this is live."""
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
-        saved = self._db.save_polish_preset(preset_id, PolishPreset(name, instruction, is_default))
+        command = Command(name, instruction, is_default)
+        saved = self._db.save_command(command_id, command)
         if saved is None:
-            return {"ok": False, "error": "A unique name of up to 5 words and an instruction are required"}
-        return {"ok": True, "preset": saved}
+            return {"ok": False, "error": self._db.command_refusal(command_id, command) or "The command was refused."}
+        return {"ok": True, "command": saved}
 
-    def delete_polish_preset(self, preset_id: int) -> dict:
+    def delete_command(self, command_id: int) -> dict:
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
-        return {"ok": self._db.delete_polish_preset(preset_id)}
+        return {"ok": self._db.delete_command(command_id)}

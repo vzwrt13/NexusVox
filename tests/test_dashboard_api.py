@@ -941,21 +941,34 @@ def test_learn_from_edits_status_from_the_watcher(db, session_factory):
     assert status["last"]["message"] == "skipped: terminals are not watched"
 
 
-def test_polish_presets_add_edit_default_and_delete(flask_client):
+def test_commands_add_edit_default_and_delete(flask_client):
     def post(**body):
-        return flask_client.post("/api/polish-presets", data=json.dumps(body), content_type="application/json")
+        return flask_client.post("/api/commands", data=json.dumps(body), content_type="application/json")
 
-    assert flask_client.get("/api/polish-presets").get_json() == {"presets": []}
-    first = post(name="prompt engineer", instruction="Rewrite it as a prompt.", is_default=True).get_json()["preset"]
-    second = post(name="kürzer", instruction="Mach es kürzer.", is_default=True).get_json()["preset"]
-    presets = flask_client.get("/api/polish-presets").get_json()["presets"]
-    assert [(p["name"], p["is_default"]) for p in presets] == [("kürzer", True), ("prompt engineer", False)]
+    def own(commands):
+        return [c for c in commands if c["name"] in {"prompt engineer", "kürzer"}]
+
+    first = post(name="prompt engineer", instruction="Rewrite it as a prompt.", is_default=True).get_json()["command"]
+    second = post(name="kürzer", instruction="Mach es kürzer.", is_default=True).get_json()["command"]
+    commands = flask_client.get("/api/commands").get_json()["commands"]
+    assert [(c["name"], c["is_default"]) for c in own(commands)] == [("kürzer", True), ("prompt engineer", False)]
 
     clash = post(name="Kürzer", instruction="other")
-    assert clash.status_code == 400 and "unique" in clash.get_json()["error"]
+    assert clash.status_code == 400 and "another command" in clash.get_json()["error"]
     edited = post(id=first["id"], name="prompt engineer", instruction="New.", is_default=False).get_json()
-    assert edited["preset"]["instruction"] == "New."
-    assert flask_client.delete(f"/api/polish-presets/{second['id']}").get_json() == {"ok": True}
+    assert edited["command"]["instruction"] == "New."
+    assert flask_client.delete(f"/api/commands/{second['id']}").get_json() == {"ok": True}
+
+
+def test_the_commands_list_starts_with_the_starters_and_names_them(flask_client):
+    from nexusvox.storage.vocabulary import STARTER_COMMANDS
+
+    body = flask_client.get("/api/commands").get_json()
+
+    assert len(STARTER_COMMANDS) == 9
+    assert body["starters"] == [c.name for c in STARTER_COMMANDS]
+    assert {c["name"] for c in body["commands"]} == set(body["starters"])
+    assert not any(c["is_default"] for c in body["commands"])
 
 
 def test_cleanup_level_setting(flask_client, monkeypatch):

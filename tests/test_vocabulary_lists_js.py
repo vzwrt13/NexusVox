@@ -25,7 +25,7 @@ function node(id) {
 }
 const document = {getElementById: node};
 const escapeHtml = (s) => String(s);
-let dictCache = [], presetCache = [];
+let dictCache = [];
 const row = (e) => `<r>${e.wrong}</r>`;
 const FIELDS = ['wrong', 'right'];
 function entries(n) {
@@ -39,7 +39,6 @@ def run_js(body: str):
     start = source.index("// ── Vocabulary lists")
     helpers = source[start : source.index("// ── end of Vocabulary lists")]
     helpers += source[source.index("function renderDictionary") : source.index("async function addDictionaryEntry")]
-    helpers += source[source.index("function renderPolishPresets") : source.index("function resetPresetForm")]
     out = subprocess.run(
         ["node", "-e", f"{FAKE}\n{helpers}\n{body}"],
         capture_output=True,
@@ -76,20 +75,19 @@ def test_filter_matches_spoken_and_written_side_and_shows_the_shown_count():
 
 def test_empty_list_shows_the_empty_text():
     out = run_js(
-        "vocabRender('preset', [], ['name'], 'No presets yet.', row);"
-        "console.log(JSON.stringify(node('preset-list').innerHTML));"
+        "vocabRender('dict', [], ['wrong'], 'No entries yet.', row);"
+        "console.log(JSON.stringify(node('dict-list').innerHTML));"
     )
-    assert "No presets yet." in out
+    assert "No entries yet." in out
 
 
 def test_collapse_state_is_remembered_per_list():
     out = run_js(
-        "vocabSetCollapsed('dict', true);"
-        "vocabRender('dict', entries(3), FIELDS, 'none', row); vocabRender('preset', entries(3), FIELDS, 'none', row);"
-        "console.log(JSON.stringify([node('dict-body').hidden, node('preset-body').hidden,"
-        " node('dict-toggle').attrs['aria-expanded'], vocabIsCollapsed('dict'), vocabIsCollapsed('preset')]));"
+        "vocabSetCollapsed('dict', true); vocabRender('dict', entries(3), FIELDS, 'none', row);"
+        "console.log(JSON.stringify([node('dict-body').hidden, node('dict-toggle').attrs['aria-expanded'],"
+        " vocabIsCollapsed('dict'), vocabIsCollapsed('other')]));"
     )
-    assert out == [True, False, "false", True, False]
+    assert out == [True, "false", True, False]
 
 
 def test_german_filter_folds_sharp_s_case_and_decomposed_umlauts():
@@ -135,9 +133,9 @@ def test_collapsing_clears_the_filter_and_typing_scrolls_to_the_top():
 
 def test_toggle_shows_its_title_before_the_list_has_loaded():
     out = run_js(
-        "wireVocabBox('preset', renderPolishPresets); console.log(JSON.stringify(node('preset-toggle').textContent));"
+        "wireVocabBox('dict', renderDictionary); console.log(JSON.stringify(node('dict-toggle').textContent));"
     )
-    assert out.endswith("Presets")
+    assert out.endswith("Dictionary")
 
 
 def test_reveal_clears_filter_expands_and_resets_the_scroll():
@@ -160,17 +158,7 @@ def test_scroll_to_moves_the_saved_row_into_view():
     assert out == 360
 
 
-def test_preset_rows_show_name_default_marker_and_instruction():
-    out = run_js(
-        "presetCache = [{id: 3, name: 'formal', instruction: 'Be <formal>', is_default: true}];"
-        "renderPolishPresets(); console.log(JSON.stringify(node('preset-list').innerHTML));"
-    )
-    assert 'data-id="3"' in out and "formal (default)" in out and "Be <formal>" in out
-
-
 def test_markup_has_a_box_per_list_and_scripts_wire_them():
-    for key in ("dict", "preset"):
-        for suffix in ("toggle", "body", "filter", "list"):
-            assert f'id="{key}-{suffix}"' in HTML
+    for suffix in ("toggle", "body", "filter", "list"):
+        assert f'id="dict-{suffix}"' in HTML
     assert re.search(r'wireVocabBox\("dict"', dashboard_source())
-    assert re.search(r'wireVocabBox\("preset"', dashboard_source())

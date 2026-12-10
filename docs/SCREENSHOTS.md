@@ -68,7 +68,7 @@ as well. No browser-automation package is needed.
 1. Moves into a temporary folder and builds a fresh config (saved nowhere but inside that folder).
 2. Creates a database there and fills it with about 500 made-up dictations over 75 days, three meetings (with
    word timing and an audio path, so the player and the timed lines show), four uploads (two of them with speaker
-   detection), five dictionary entries and three polish presets.
+   detection), five dictionary entries and three commands (next to the nine starters).
 3. Serves the real dashboard on a free port on 127.0.0.1 and photographs each tab with a headless browser into a
    staging folder.
 4. Copies the images to `--out` once all of them succeeded (a failed run never leaves a mix of old and

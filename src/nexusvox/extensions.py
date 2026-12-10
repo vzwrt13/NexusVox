@@ -59,7 +59,16 @@ _SUFFIX_PATTERN = re.compile(r"\.[A-Za-z0-9][A-Za-z0-9._-]*")
 _MIMETYPE_PATTERN = re.compile(r"[\w.+-]+/[\w.+-]+(; ?charset=[\w-]+)?")
 # The core's own Settings pages, by the name their address carries (`#settings/<name>`): a `SettingsPage` may add a
 # section to one of them (`section_of`). A test keeps this in step with index.html.
-CORE_SETTINGS_PAGES = ("dictation", "vocabulary", "text-polish", "models", "meetings", "privacy", "advanced")
+CORE_SETTINGS_PAGES = (
+    "dictation",
+    "vocabulary",
+    "commands",
+    "text-polish",
+    "models",
+    "meetings",
+    "privacy",
+    "advanced",
+)
 
 
 @dataclass(frozen=True)
@@ -310,8 +319,8 @@ class Extension:
     def expand_instruction(self, instruction: str, app: ActiveApp) -> str | None:
         """Rewrite the polish instruction just before it goes to the language model.
 
-        *instruction* is what the model would be told: the spoken words, or the preset's instruction once a preset
-        name is resolved (`polish_presets.resolve_instruction`). Return the instruction to send instead, or None
+        *instruction* is what the model would be told: the spoken words, or the command's instruction once a command
+        phrase is resolved (`commands.resolve_instruction`). Return the instruction to send instead, or None
         to leave it (an empty answer is ignored). Runs only when no `on_selection_command` extension handled the
         command. Several extensions run in entry-point order, each seeing the previous result; one that raises,
         answers with something that is not a string or is too slow is logged and skipped, and the polish runs with

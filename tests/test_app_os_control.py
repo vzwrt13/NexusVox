@@ -135,7 +135,7 @@ def _polish_app(monkeypatch, selection: str, rewritten: str | Exception, windows
     app._last_typed_rewritten = False
     app._save_command = MagicMock()
     app._edit_watcher = MagicMock()
-    app._db = MagicMock(get_polish_presets=MagicMock(return_value=list(presets)))
+    app._db = MagicMock(get_commands=MagicMock(return_value=list(presets)))
     calls = {"pasted": [], "beeps": []}
 
     def fake_polish(sel, instruction, cfg):
@@ -167,9 +167,9 @@ def test_polish_pastes_the_rewritten_selection(monkeypatch):
 
 
 def test_polish_uses_a_spoken_preset_and_saves_its_name(monkeypatch):
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
-    preset = PolishPreset("formelle Mail", "Schreib das als formelle E-Mail.")
+    preset = Command("formelle Mail", "Schreib das als formelle E-Mail.")
     app, calls = _polish_app(monkeypatch, "hi leute", "Sehr geehrte Damen und Herren", presets=[preset])
     asyncio.run(app._polish_selection("Formelle Mail", MagicMock()))
     assert calls["instruction"] == "Schreib das als formelle E-Mail."
@@ -177,9 +177,9 @@ def test_polish_uses_a_spoken_preset_and_saves_its_name(monkeypatch):
 
 
 def test_polish_ignores_an_instruction_in_an_unexpected_script(monkeypatch, caplog):
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
-    app, calls = _polish_app(monkeypatch, "hi leute", "unused", presets=[PolishPreset("Brief", "Make it brief.")])
+    app, calls = _polish_app(monkeypatch, "hi leute", "unused", presets=[Command("Brief", "Make it brief.")])
     with caplog.at_level("INFO", logger="nexusvox"):
         asyncio.run(app._polish_selection("Бриф.", MagicMock()))
     assert calls == {"pasted": [], "beeps": ["error"]}  # the model is never asked, the selection stays
@@ -205,18 +205,18 @@ def test_an_instruction_in_an_unexpected_script_is_rejected_before_the_selection
 
 
 def test_polish_with_a_misheard_preset_name_picks_the_preset(monkeypatch):
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
-    app, calls = _polish_app(monkeypatch, "hi leute", "ok", presets=[PolishPreset("Brief", "Make it brief.")])
+    app, calls = _polish_app(monkeypatch, "hi leute", "ok", presets=[Command("Brief", "Make it brief.")])
     asyncio.run(app._polish_selection("Brif", MagicMock()))
     assert calls["instruction"] == "Make it brief."
     assert app._save_command.call_args.args[1] == "[polish] Brief"
 
 
 def test_polish_without_an_instruction_uses_the_default_preset(monkeypatch):
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
-    preset = PolishPreset("kürzer", "Mach den Text kürzer.", is_default=True)
+    preset = Command("kürzer", "Mach den Text kürzer.", is_default=True)
     app, calls = _polish_app(monkeypatch, "hi leute", "hi", presets=[preset])
     asyncio.run(app._polish_selection("", None))
     assert calls["instruction"] == "Mach den Text kürzer."
@@ -998,7 +998,7 @@ def _expander_app(monkeypatch, ext_cls, spoken_presets=(), selection_ext=None):
 
 
 def test_the_instruction_hook_sees_the_preset_instruction(monkeypatch):
-    from nexusvox.storage.vocabulary import PolishPreset
+    from nexusvox.storage.vocabulary import Command
 
     seen: list = []
 
@@ -1009,7 +1009,7 @@ def test_the_instruction_hook_sees_the_preset_instruction(monkeypatch):
         def expand_instruction(self, instruction, app):
             seen.append(instruction)
 
-    preset = PolishPreset("formal", "Make it formal.")
+    preset = Command("formal", "Make it formal.")
     app, calls = _expander_app(monkeypatch, Spy, spoken_presets=[preset])
     asyncio.run(app._polish_selection("formal", MagicMock()))
     assert seen == ["Make it formal."]

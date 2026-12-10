@@ -177,7 +177,7 @@ def settings_pages(self) -> list[SettingsPage]:
 | `blueprint` | Optional Flask `Blueprint`, mounted at `/api/ext/<id>/`; a page may as well call the blueprint of your tab |
 | `badge` | Optional small label next to the title, e.g. `"Pro"` |
 | `icon` | Optional icon in the Settings navigation and next to the heading: inline SVG markup in the format of the core's own icons, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">…</svg>` (they use `#6c5ce7` for the shape and `#00d2a0` for the detail). At most 8,192 characters (`MAX_ICON_CHARS`), well-formed XML with an `<svg>` root that declares `xmlns="http://www.w3.org/2000/svg"`; surrounding whitespace, an XML prolog and comments are fine. Anything else leaves the dot and logs a warning; the page stays. It is drawn as an image, so scripts, event handlers and external files in it do nothing and `currentColor` does not follow the page. Empty: a small dot. A section (`section_of`) shows none |
-| `section_of` | Empty: a page of its own, listed before *Privacy*. `dictation`, `vocabulary`, `text-polish`, `models`, `meetings`, `privacy` or `advanced` (`nexusvox.extensions.CORE_SETTINGS_PAGES`): no page of its own, the content is a section headed by `title` at the end of that core page. Anything else drops the entry |
+| `section_of` | Empty: a page of its own, listed before *Privacy*. `dictation`, `vocabulary`, `commands`, `text-polish`, `models`, `meetings`, `privacy` or `advanced` (`nexusvox.extensions.CORE_SETTINGS_PAGES`): no page of its own, the content is a section headed by `title` at the end of that core page. Anything else drops the entry |
 
 The script registers what the page shows:
 
@@ -563,8 +563,8 @@ class Snippets(Extension):
 def expand_instruction(self, instruction: str, app: ActiveApp) -> str | None: ...
 ```
 
-Runs on the polish key after the core has resolved the spoken words (a preset name becomes the preset's
-instruction; nothing said, with no default preset, becomes the built-in default instruction) and before the language model is called. Return the instruction to
+Runs on the polish key after the core has resolved the spoken words (a command phrase becomes the command's
+instruction; nothing said, with no default command, becomes the built-in default instruction) and before the language model is called. Return the instruction to
 send instead, or `None` to leave it. An extension can use it to expand a spoken trigger into a longer text.
 
 - **When.** Only when no extension's `on_selection_command` (Hook 6) handled the command. The hook sees the
@@ -574,7 +574,7 @@ send instead, or `None` to leave it. An extension can use it to expand a spoken 
   logged and skipped; the polish still runs with the instruction as it was. An extension that does not override the
   hook is not called.
 - **Unchanged without it.** With no extension the instruction and the polish result are exactly as before. The
-  saved recording keeps the spoken words or preset name; only the model request sees the rewrite.
+  saved recording keeps the spoken words or command name; only the model request sees the rewrite.
 - **Speech.** Matching spoken phrases must work in English and German; that is the extension's job.
 - Added without an `API_VERSION` change.
 

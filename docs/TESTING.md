@@ -104,7 +104,7 @@ tests/
 ├── test_snippets.py               # Snippet matcher kept for extensions: triggers, options best match
 ├── test_cleanup.py                # Auto cleanup prompts, plausibility guard, every fallback (no server needed)
 ├── test_clipboard.py              # Clipboard writes excluded from the Windows clipboard history (Windows only)
-├── test_polish_presets.py         # Spoken preset names, default preset, preset storage
+├── test_commands.py               # Command phrases and aliases, default command, starters, preset migration, storage
 ├── test_polish.py                 # Language model client (Ollama/OpenAI protocols, failures) and polish prompts
 ├── test_package_layout.py         # Logger names, layers, package inits, the paths Pro imports
 ├── test_pipeline.py               # Text pipeline: typed vs saved text, press enter, translation, learnable
@@ -147,7 +147,7 @@ tests/
 | `test_snippets.py` | `snippets.py` | Trigger matching (English and German), longest trigger first, placeholders surviving voice commands, option best match (the matcher extensions import) |
 | `test_cleanup.py` | `dictation/cleanup.py` | Off and short dictations skip the model, the short timeout, tag stripping, model failures, replies that answer, carry out, translate or lose a line break |
 | `test_clipboard.py` | `dictation/clipboard.py` | Text round-trips through the real clipboard with the history-exclusion formats set; empty text (skipped off Windows) |
-| `test_polish_presets.py` | `dictation/polish_presets.py`, `storage/db.py` | Default preset, name matching (case, hyphens, German names), words after the name, storage with one default and unique names |
+| `test_commands.py` | `dictation/commands.py`, `storage/db.py` | Default command, phrase matching (case, hyphens, German aliases), words after the phrase, the nine starters, the one-time migration of the old presets and the one-time seeding, storage with one default and unique phrases |
 | `test_polish.py` | `llm.py`, `dictation/polish.py` | Request shape for both protocols, every failure as `LlmError`, default instruction, code-fence stripping (no server needed) |
 | `test_package_layout.py` | the whole package | Fixed logger names, `storage/` and `system/` import nothing built on them, every package `__init__.py` is a docstring only, the paths Pro imports stay real modules |
 | `test_pipeline.py` | `dictation/pipeline.py` | Order of dictionary, press enter, voice commands and translation; typed vs saved text; when an edit can be learned |

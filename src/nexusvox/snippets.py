@@ -18,7 +18,7 @@ puts the stored text back in right before injection.
 
 The core itself no longer stores or expands snippets (they are a Pro feature); this module stays as the
 matcher that extensions import (`Snippet`, `mark_snippets`, `expand_snippets`, `placeholders_intact`) and
-that `polish_presets` uses to match a spoken preset name (`best_option`).
+that `dictation.commands` uses to match a spoken command phrase (`best_option`).
 """
 
 from __future__ import annotations

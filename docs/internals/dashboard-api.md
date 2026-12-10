@@ -96,9 +96,9 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | GET | `/api/dictionary` | List correction-dictionary entries |
 | POST | `/api/dictionary` | Add or update an entry (`wrong`, `right`) |
 | DELETE | `/api/dictionary/<id>` | Remove an entry |
-| GET | `/api/polish-presets` | List polish presets (sorted by name) |
-| POST | `/api/polish-presets` | Add, or update with `id` (`name`, `instruction`, `is_default`; 400 on a clash, a blank field or a wrong type) |
-| DELETE | `/api/polish-presets/<id>` | Remove a polish preset |
+| GET | `/api/commands` | List commands (sorted by name) and the names of the `starters` |
+| POST | `/api/commands` | Add, or update with `id` (`name`, `instruction`, `is_default`; 400 on a clash, a blank field or a wrong type) |
+| DELETE | `/api/commands/<id>` | Remove a command |
 | GET | `/api/dictionary/suggestions` | Pending suggestions learned from edits |
 | POST | `/api/dictionary/suggestions/<id>/accept` | Turn a suggestion into an entry |
 | DELETE | `/api/dictionary/suggestions/<id>` | Dismiss a suggestion |

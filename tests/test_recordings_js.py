@@ -410,6 +410,95 @@ def test_a_recording_looked_up_for_a_step_that_was_left_meanwhile_changes_nothin
     assert result == [False, "summary", None, [], 0]
 
 
+# The stand-in DOM does not parse markup, so the transcript's lines are built by hand as buildTranscript lays them out.
+MARK_SETUP = """
+const LINES = [
+  { who: "Speaker 1", start: 0, end: 5, text: "We move the Beta to Friday.  Then   we ship it." },
+  { who: "Speaker 2", start: 6, end: 9, text: "Works for me. <b>Bold</b> plan." },
+];
+const scrolled = [];
+function drawMarked(mark) {
+  recMark = { id: "7", start: mark.start, end: mark.end, text: mark.text, sentences: mark.sentences || [] };
+  const detail = document.createElement("article");
+  detail.dataset.id = "7";
+  detail._lines = LINES;
+  const transcript = document.createElement("div");
+  transcript.className = "rec-transcript";
+  LINES.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "rec-line";
+    row.dataset.line = String(i);
+    row.scrollIntoView = () => scrolled.push(i);
+    const p = document.createElement("p");
+    p.className = "rec-text";
+    p.textContent = line.text;
+    row.append(p);
+    transcript.append(row);
+  });
+  detail.append(transcript);
+  applyTranscriptMark(detail);
+  return detail;
+}
+const marks = (d) => d.querySelectorAll(".rec-text mark").map((m) => m.textContent);
+const markedLines = (d) => d.querySelectorAll(".rec-line").filter((l) => l.classList.contains("rec-mark")).length;
+"""
+
+
+def test_sentences_are_highlighted_where_they_are_and_nothing_else_is_marked():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["WORKS   for me.", "we move the beta to friday."] });
+        const first = d.querySelectorAll(".rec-text")[0];
+        out([marks(d), markedLines(d), first._text, scrolled]);"""
+    )
+    # Case and repeated spaces do not matter; the highlighted text is the transcript's own, not the given one.
+    # The first given sentence is the one the pane scrolls to (line 1); the rest of line 0 stays plain text.
+    assert result == [["We move the Beta to Friday.", "Works for me."], 0, "  Then   we ship it.", [1]]
+
+
+def test_several_sentences_in_one_line_are_all_highlighted_in_the_text_order():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["then we ship it.", "we move the beta"] });
+        const p = d.querySelectorAll(".rec-text")[0];
+        out([marks(d), p._text, scrolled]);"""
+    )
+    assert result == [["We move the Beta", "Then   we ship it."], " to Friday.  ", [0]]
+
+
+def test_without_a_found_sentence_the_time_span_or_text_marks_the_turn_as_before():
+    result = run_recordings(
+        MARK_SETUP
+        + """const byTime = drawMarked({ start: 6, end: 8, sentences: ["nothing like this"] });
+        const timed = [markedLines(byTime), marks(byTime)];
+        const byText = drawMarked({ text: "ship it", sentences: ["", "   "] });
+        out([timed, [markedLines(byText), marks(byText)]]);"""
+    )
+    assert result == [[1, []], [1, ["ship it"]]]
+
+
+def test_transcript_text_and_sentences_are_never_inserted_as_markup():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["<b>bold</b> plan."] });
+        const p = d.querySelectorAll(".rec-text")[1];
+        out([marks(d), p.children.map((c) => c.tagName.toLowerCase()), p._html, p._text]);"""
+    )
+    assert result == [["<b>Bold</b> plan."], ["mark"], "", "Works for me. "]
+
+
+def test_show_transcript_keeps_only_the_sentences_that_are_text():
+    result = run_recordings(
+        DETAIL
+        + """replies.set(LIST_URL, ROWS);
+        const opened = []; activateTab = (...args) => opened.push(args[0]);
+        const d = makeDetail(ROWS[0]);
+        d._editing = true;
+        showRecording(7, { mark: { sentences: ["one", 2, null, "three"] } }).then(() => out(recMark.sentences));"""
+    )
+    assert result == ["one", "three"]
+
+
 def test_show_transcript_of_an_unknown_recording_leaves_the_page_alone():
     result = run_recordings(
         DETAIL

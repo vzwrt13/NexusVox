@@ -18,7 +18,7 @@ const CORE_RECORDING_TABS = ["summary", "transcript", "speakers"];
 let recItems = []; // the rows of the last load, as GET /api/file-transcriptions lists them
 let recSelectedId = null; // id (string) of the recording in the detail pane
 let recChosenTab = "transcript"; // the tab the user chose; kept across redraws and other recordings
-let recMark = null; // {id, start, end, text}: the passage an extension asked to mark in the transcript
+let recMark = null; // {id, start, end, text, sentences}: the passage an extension asked to mark in the transcript
 const recShowOriginal = new Set(); // ids of cleaned recordings switched to the transcript as transcribed
 const recTurns = new Map(); // "id:text" -> Promise of the speaker turns [{speaker, start, end}]
 const recordingTabs = []; // extension tabs: {id, title, render, available}
@@ -1103,8 +1103,68 @@ function transcriptPanel(detail, item) {
   return wrap;
 }
 
-// Marks the passage an extension asked for: the lines whose turn overlaps {start, end}, or the first line that
-// holds {text}, with that text highlighted. The pane scrolls it into view once.
+// Text as it is compared for a mark: lower case, every run of whitespace one space, no space at either end.
+// `map[i]` is the index in the original text of character i of the result, so a match can be cut out of the original.
+function foldForMark(text) {
+  let folded = "";
+  const map = [];
+  let gap = false;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/.test(text[i])) {
+      gap = folded.length > 0;
+      continue;
+    }
+    if (gap) {
+      folded += " ";
+      map.push(i - 1);
+      gap = false;
+    }
+    for (const c of text[i].toLowerCase()) {
+      folded += c;
+      map.push(i);
+    }
+  }
+  return { folded, map };
+}
+
+// Where each of the sentences first occurs: [{line, start, end}] (start/end index the original line text), in the
+// order the sentences were given. A sentence found in no line is skipped.
+function findMarkedSentences(lines, sentences) {
+  const folded = lines.map((line) => foldForMark(line.text));
+  const found = [];
+  for (const sentence of sentences) {
+    const needle = foldForMark(sentence).folded;
+    if (!needle) continue;
+    for (let i = 0; i < folded.length; i++) {
+      const at = folded[i].folded.indexOf(needle);
+      if (at < 0) continue;
+      found.push({ line: i, start: folded[i].map[at], end: folded[i].map[at + needle.length - 1] + 1 });
+      break;
+    }
+  }
+  return found;
+}
+
+// Highlights the given ranges of one line's text. Text goes in as text nodes, never as markup.
+function highlightRanges(node, text, ranges) {
+  const sorted = ranges.slice().sort((a, b) => a.start - b.start);
+  const parts = [];
+  let at = 0;
+  for (const r of sorted) {
+    const start = Math.max(r.start, at);
+    if (r.end <= start) continue;
+    const mark = document.createElement("mark");
+    mark.textContent = text.slice(start, r.end);
+    parts.push(text.slice(at, start), mark);
+    at = r.end;
+  }
+  parts.push(text.slice(at));
+  node.querySelector(".rec-text").replaceChildren(...parts);
+}
+
+// Marks the passage an extension asked for: the given {sentences}, each highlighted where it first occurs; else the
+// lines whose turn overlaps {start, end}, or the first line that holds {text}, with that text highlighted. The pane
+// scrolls it into view once.
 function applyTranscriptMark(detail) {
   if (!recMark || String(recMark.id) !== detail.dataset.id) return;
   const lines = detail._lines || [];
@@ -1112,7 +1172,14 @@ function applyTranscriptMark(detail) {
   const nodes = transcript ? [...transcript.querySelectorAll(".rec-line")] : [];
   if (nodes.length !== lines.length) return;
   let first = null;
-  if (typeof recMark.start === "number") {
+  const sentences = findMarkedSentences(lines, recMark.sentences || []);
+  if (sentences.length) {
+    const byLine = new Map();
+    for (const hit of sentences) byLine.set(hit.line, [...(byLine.get(hit.line) || []), hit]);
+    for (const [i, ranges] of byLine) highlightRanges(nodes[i], lines[i].text, ranges);
+    first = nodes[sentences[0].line];
+  }
+  if (!first && typeof recMark.start === "number") {
     const end = typeof recMark.end === "number" ? recMark.end : recMark.start;
     lines.forEach((line, i) => {
       if (line.start === null) return;
@@ -1382,7 +1449,10 @@ async function showRecording(id, options = {}) {
   const mark = options && options.mark;
   // Coming back to the recording that is already chosen keeps its tab and passage, as the user left them.
   if (!(options && options.restore && recSelectedId === String(item.id))) {
-    recMark = mark ? { id: String(item.id), start: mark.start, end: mark.end, text: mark.text } : null;
+    recMark = mark ? {
+      id: String(item.id), start: mark.start, end: mark.end, text: mark.text,
+      sentences: Array.isArray(mark.sentences) ? mark.sentences.filter((t) => typeof t === "string") : [],
+    } : null;
     recChosenTab = "transcript";
   }
   recSelectedId = String(item.id);

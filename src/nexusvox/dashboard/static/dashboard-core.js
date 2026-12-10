@@ -357,7 +357,8 @@ async function loadExtensions() {
       btn.dataset.tab = "ext-" + p.id;
       btn.textContent = p.title;
       if (p.badge) btn.append(extensionBadge(p.badge));
-      nav.appendChild(btn);
+      if (p.icon) setExtensionIcon(btn, p.icon); // without one the tab keeps its dot
+      nav.appendChild(btn); // /api/extensions lists the tabs that ask to be last after the others
       bindTab(btn);
       const section = document.createElement("section");
       section.id = "tab-ext-" + p.id;

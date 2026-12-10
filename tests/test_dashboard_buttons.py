@@ -118,10 +118,59 @@ def test_every_text_field_has_the_dark_field_class(name):
 
 
 def test_fields_have_a_dark_ground_and_a_violet_focus():
-    for selector in (".dict-input", ".select-input", ".date-input", ".flagged-textarea", ".upload-rename-input"):
+    for selector in (".select-input", ".date-input"):
         block = re.search(r"(?m)^" + re.escape(selector) + r"\s*\{([^}]*)\}", _CSS).group(1)
         assert re.search(r"background(-color)?:\s*var\(--bg\)", block), selector
         assert re.search(re.escape(selector) + r":focus\s*\{[^}]*border-color:\s*var\(--accent\)", _CSS), selector
+
+
+def _text_field_rule(suffix: str) -> str:
+    """The body of the shared text field rule whose `:where(...)` selector ends in `suffix`, e.g. `::placeholder`."""
+    match = re.search(r"(?m)^:where\(.*\)" + re.escape(suffix) + r"\s*\{([^}]*)\}", _CSS)
+    assert match, suffix
+    return match.group(1)
+
+
+def test_every_text_field_shares_one_zero_specificity_style():
+    # Classless inputs of an extension get it too, and an extension field with its own class is not overridden.
+    base = re.search(r"(?m)^(:where\(.*\))\s*\{([^}]*)\}", _CSS)
+    selector = base.group(1)
+    for part in (
+        "input:not([type])",
+        '[type="text"]',
+        '[type="search"]',
+        '[type="password"]',
+        "textarea",
+        ".dict-input",
+    ):
+        assert part in selector, part
+    for excluded in ("checkbox", "radio", "range", "file", "date"):
+        assert f'"{excluded}"' not in selector, excluded
+    declarations = base.group(2)
+    for wanted in (
+        "background: var(--bg)",
+        "border: 1px solid var(--border-strong)",
+        "border-radius: var(--radius-ctl)",
+    ):
+        assert wanted in declarations, wanted
+    assert "font-size: 13px" in declarations and "padding: 7px 12px" in declarations
+    assert "color: var(--text-faint)" in _text_field_rule("::placeholder")
+    for state, declaration in (
+        (":hover:not(:disabled))", "border-color: var(--border-hover)"),
+        (":focus)", "border-color: var(--accent)"),
+        (":disabled)", "opacity: 0.5"),
+    ):
+        rule = re.search(r"(?m)^:where\(:is\(.*\)" + re.escape(state) + r"\s*\{([^}]*)\}", _CSS)
+        assert rule and declaration in rule.group(1), state
+    # The global focus ring skips the fields, which draw their own violet border and glow.
+    assert re.search(r"(?m)^:focus-visible:not\(:where\(", _CSS)
+
+
+def test_the_text_field_classes_only_add_layout():
+    # A class that styled the field again (ground, border, colour) would split the one style back up.
+    for selector in (r"\.dict-input", r"\.flagged-textarea", r"\.rec-search input", r"\.upload-rename-input"):
+        for block in re.findall(r"(?m)^" + selector + r"\s*\{([^}]*)\}", _CSS):
+            assert not re.search(r"\b(background|border|border-radius|color):", block), selector
 
 
 def test_hidden_buttons_and_status_rows_stay_hidden():

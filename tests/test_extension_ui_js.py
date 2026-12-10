@@ -274,6 +274,44 @@ def test_an_extension_tab_carries_its_badge_and_settings_pages_are_added():
     assert result == [[["ext-ask", "AskPro", 1], ["ext-plain", "Plain", 0]], ["modes"]]
 
 
+def test_an_extension_tab_with_an_icon_draws_it_as_an_image_and_one_without_keeps_the_dot():
+    core = _source("dashboard-core.js")
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>'
+    result = run(
+        FAKE_DOM
+        + """
+    const tabs = document.createElement("nav"); tabs.className = "tabs";
+    const main = document.createElement("main");
+    document.body.append(tabs, main);
+    page([["tab-recordings", "section"]]);
+    const extensionPanels = {};
+    let extensionExports = [], extensionUploadActions = [];
+    const bindTab = () => {};
+    const addSettingsPages = () => {};
+    """
+        + _fn(core, "extensionBadge")
+        + _fn(UI, "setExtensionIcon")
+        + _fn(core, "loadExtensions", True)
+        + f"""
+    replies.set("/api/extensions", {{
+      panels: [{{ id: "ask", title: "Ask", script: "/ext/ask/panel.js", badge: "Pro", icon: {json.dumps(svg)} }},
+               {{ id: "plain", title: "Plain", script: "/ext/plain/panel.js" }}],
+    }});
+    loadExtensions().then(() => out(tabs.children.map((b) => [
+      b.dataset.tab, b.classList.contains("has-icon"), b.style.getPropertyValue("--ext-icon"), b.children.length,
+      b.innerHTML,
+    ])));
+    """
+    )
+    (ask, plain) = result
+    assert ask[:2] == ["ext-ask", True] and ask[3] == 1  # the badge stays next to the title
+    image = ask[2]
+    assert image.startswith('url("data:image/svg+xml,') and image.endswith('")')
+    assert unquote(image[len('url("data:image/svg+xml,') : -len('")')]) == svg
+    assert "<svg" not in ask[4]  # the markup never enters the page
+    assert plain == ["ext-plain", False, "", 0, ""]
+
+
 def test_an_async_render_that_fails_says_so_and_the_search_looks_again_when_it_is_done():
     result = settings_page("""
     addSettingsPages(PAGES);

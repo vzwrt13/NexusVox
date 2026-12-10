@@ -104,6 +104,8 @@ def dashboard_panels(self) -> list[DashboardPanel]:
 | `id` | Lower-case letters, digits, `-` and `_`; unique across all extensions (a taken id is skipped) |
 | `title` | The tab's label |
 | `badge` | Optional small label next to the title, e.g. `"Pro"`; see [older releases](#older-releases) |
+| `icon` | Optional icon in the sidebar, in place of the dot: inline SVG markup with the same format, checks and rendering as `SettingsPage.icon` (see below): `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">…</svg>`, at most 8,192 characters (`MAX_ICON_CHARS`), drawn as an image. Anything that cannot be drawn leaves the dot and logs a warning; the tab stays. Added after `badge`, so a positional call keeps working |
+| `last` | `True` puts the tab at the end of the sidebar's main group, below the tabs of every other extension whatever the registration order (tabs that both ask keep their registration order). Default `False`: registration order. Added after `icon` |
 | `static_dir` | Absolute path of an existing folder, served at `/ext/<id>/` (use `Path(__file__).parent / "static"`; a relative or missing one drops the panel) |
 | `script` | File in `static_dir` the browser loads when the tab is first opened (default `panel.js`) |
 | `blueprint` | Optional Flask `Blueprint`, mounted at `/api/ext/<id>/`: the tab's backend |
@@ -121,6 +123,8 @@ NexusVoxExt.registerPanel("my-tab", (container) => {
 Every dashboard route, yours included, sits behind the core access check (Host, Origin and a session cookie). Same-origin `fetch("/api/ext/...")` from the panel script carries the cookie automatically, so an extension needs no change; requests from other programs or web pages get 403.
 
 The dashboard is local-only (127.0.0.1) and has no CDN: ship what the tab needs in `static_dir`.
+
+**Text fields.** Every single-line text field and textarea in your panel, Settings page or recording tab gets the dashboard's one field style (near-black ground, 1px border, rounded corners, 13px text, grey placeholder, violet border and glow on focus, dimmed when disabled), with no class needed: a plain `<input>`, `<input type="text">` (or `search`, `password`, `email`, `url`, `tel`, `number`) or `<textarea>`. `.dict-input` stays a valid class for it and also works on other elements. The style has specificity zero (`:where()`), so a field that sets its own class and rules is not overridden; add only layout (width, flex) and leave the look to it. Checkbox, radio, range, file and date inputs and `select` are not touched (a select uses the class `select-input`). The one rule above zero is the placeholder colour (0,0,1).
 Blueprint names must be unique across the app; a blueprint that cannot be mounted is logged and the tab
 stays without its backend.
 
@@ -211,7 +215,7 @@ NexusVoxExt.registerSettingsPage("my-modes", async (container) => {
 
 ### Older releases
 
-Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages (with their `icon`) and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`.
+Added without an `API_VERSION` change: an older NexusVox never calls `settings_pages` and has no `registerSettingsPage` or `lockedPreview`. It also has no `SettingsPage` class and no `badge` field, so importing the one or passing the other raises there and skips your whole extension. Settings pages (with their `icon`) and the badge need NexusVox 1.0.4 or later: require it in your package's dependencies, or guard the import and pass `badge` only when `nexusvox.extensions` has `SettingsPage`. `DashboardPanel.icon` and `DashboardPanel.last` came later still, also without an `API_VERSION` change: an older `DashboardPanel` has no such fields, so passing them raises there and skips your whole extension. Pass them only when `"icon" in DashboardPanel.__dataclass_fields__` (and `"last"`), or require a NexusVox that has them. The styling of plain text fields needs nothing from you: an older NexusVox shows them in the browser's default look.
 
 ## Hook 3: export targets
 

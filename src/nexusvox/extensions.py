@@ -164,6 +164,12 @@ class DashboardPanel:
     is loaded when the dashboard's Recordings tab opens, so it can add tabs to the recording detail pane with
     `NexusVoxExt.registerRecordingTab`; keep it light, it runs whether or not the panel's own tab is ever opened.
     `badge` (optional, e.g. "Pro") is a small label next to the tab's title.
+
+    `icon` (optional) is the tab's icon in the sidebar, as inline SVG markup like `SettingsPage.icon`: the same
+    checks (well-formed SVG, at most `MAX_ICON_CHARS`), the same rendering as an image. Without one, or with one
+    that cannot be drawn (a warning is logged; the tab stays), the tab keeps its dot. `last` asks for the tab to
+    stand at the end of the sidebar's main group, after the tabs of other extensions whatever the registration
+    order; tabs that both ask keep their registration order.
     """
 
     id: str  # lower-case letters, digits, `-` and `_`; unique across all extensions
@@ -173,6 +179,8 @@ class DashboardPanel:
     blueprint: Blueprint | None = None
     recording_script: str | None = None
     badge: str = ""
+    icon: str = ""  # optional inline SVG; empty shows the dot
+    last: bool = False  # True: at the end of the sidebar's main group
 
 
 @dataclass(frozen=True)
@@ -466,16 +474,25 @@ def _problem_with_panel(panel: DashboardPanel) -> str:
         not isinstance(panel.recording_script, str) or not panel.recording_script
     ):
         return "recording_script must be a file name in static_dir"
+    # A cosmetic problem never drops the tab.
+    if panel.icon != "" and (reason := _problem_with_icon(panel.icon)):
+        logger.warning("Dashboard panel %r keeps the default dot: its icon %s", panel.id, reason)
+    if not isinstance(panel.last, bool):
+        logger.warning("Dashboard panel %r keeps its place: last is not a bool", panel.id)
     return ""
 
 
 def _describe_panel(panel: DashboardPanel) -> dict:
-    """A panel as `GET /api/extensions` lists it; `recording_script` and `badge` only when the panel has one."""
+    """A panel as `GET /api/extensions` lists it; optional keys (a drawable `icon` among them) only when set."""
     described = {"id": panel.id, "title": panel.title, "script": f"/ext/{panel.id}/{panel.script}"}
     if panel.recording_script:
         described["recording_script"] = f"/ext/{panel.id}/{panel.recording_script}"
     if panel.badge:
         described["badge"] = panel.badge
+    if not _problem_with_icon(panel.icon):
+        described["icon"] = panel.icon.strip()  # whitespace before an XML prolog would break the image
+    if panel.last is True:
+        described["last"] = True
     return described
 
 
@@ -1153,7 +1170,8 @@ class ExtensionRegistry:
         return {
             "api_version": API_VERSION,
             "extensions": [{"name": e.name, "version": e.version} for e in self.extensions],
-            "panels": [_describe_panel(p) for p in self._panels.values()],
+            # A stable sort: the tabs that ask to be last follow the others, each group in registration order.
+            "panels": [_describe_panel(p) for p in sorted(self._panels.values(), key=lambda p: p.last is True)],
             "settings_pages": [_describe_settings_page(p) for p in self._settings_pages.values()],
             "exports": [_describe_export(t) for t in self._targets.values()],
             "upload_actions": [

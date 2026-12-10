@@ -75,7 +75,7 @@ a { color: var(--accent-light); text-decoration: none; }
 a:hover { color: #c9c4ff; }
 
 button, input, select, textarea { font-family: inherit; }
-:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+:focus-visible:not(:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input)) { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 
 /* Shared controls. Every action button is `.btn` plus one kind; every native field gets the dark field look
    (background, 1px border, violet focus) from the field rules further down. Kinds: .btn-primary (violet fill, at
@@ -97,7 +97,7 @@ button, input, select, textarea { font-family: inherit; }
   transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 .btn[hidden], .status-row[hidden] { display: none; } /* display on the class would otherwise beat `hidden` */
-.btn:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.btn:focus-visible:not(:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input)) { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .btn-sm { min-height: 28px; padding: 5px 11px; font-size: 12px; border-radius: 8px; }
 .btn-primary { background: var(--accent); color: var(--on-accent); }
@@ -598,20 +598,7 @@ canvas { width: 100% !important; max-height: 260px; }
   line-height: 1.5;
 }
 
-.flagged-textarea {
-  width: 100%;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  color: var(--text);
-  font-family: inherit;
-  font-size: 13px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  resize: vertical;
-  margin-bottom: 8px;
-}
-.flagged-textarea:hover { border-color: var(--border-hover); }
-.flagged-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.flagged-textarea { width: 100%; resize: vertical; margin-bottom: 8px; }
 
 /* .flagged-save-btn and .flagged-play-btn are only hooks for the review and edit scripts; the look is .btn */
 #upload-transcribe:disabled { opacity: 0.35; filter: grayscale(0.6); }
@@ -871,18 +858,7 @@ canvas { width: 100% !important; max-height: 260px; }
   opacity: 0.6;
 }
 .upload-rename:hover { opacity: 1; }
-.upload-rename-input {
-  width: 100%;
-  max-width: 420px;
-  font: inherit;
-  padding: 2px 6px;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-}
-.upload-rename-input:hover { border-color: var(--border-hover); }
-.upload-rename-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.upload-rename-input { width: 100%; max-width: 420px; font: inherit; padding: 2px 6px; }
 
 .upload-model {
   background: var(--surface3);
@@ -1029,9 +1005,18 @@ canvas { width: 100% !important; max-height: 260px; }
   margin: 14px 0 12px;
   flex-wrap: wrap;
 }
-.dict-input {
-  flex: 1 1 180px;
-  min-width: 0;
+/* Text fields: ONE style, the near-black field of Settings > Commands. It covers every single-line text field and
+   every textarea of the page, extension panels, Settings pages and recording tabs included, whether or not the
+   element has a class: `input` without a `type` or of type text, search, password, email, url, tel or number,
+   `textarea`, and `.dict-input` for any other element (NexusVox Pro uses that class). Checkbox, radio, range, file
+   and date inputs and `select` (`.select-input`) are not text fields and keep their own look.
+   Every selector sits in `:where()`, so the style has specificity zero: an extension field that sets its own
+   class still wins, and a class here (`.flagged-textarea`, `.rec-search input`) only adds layout. The placeholder
+   rule is the one exception (a pseudo-element cannot sit in `:where()`): it has specificity 0,0,1. The global
+   `:focus-visible` outline skips these fields (`:not(:where(...))`): the violet border and glow are their focus
+   ring. State: hover, focus, disabled (dimmed, `not-allowed`), placeholder (`--text-faint`). Look: `--bg` ground,
+   1px `--border-strong`, `--radius-ctl`, 13px text, 7px by 12px padding. tests/test_dashboard_buttons.py guards it. */
+:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input) {
   background: var(--bg);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-ctl);
@@ -1039,9 +1024,11 @@ canvas { width: 100% !important; max-height: 260px; }
   font-size: 13px;
   padding: 7px 12px;
 }
-.dict-input::placeholder, .flagged-textarea::placeholder { color: var(--text-faint); }
-.dict-input:hover { border-color: var(--border-hover); }
-.dict-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input)::placeholder { color: var(--text-faint); }
+:where(:is(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input):hover:not(:disabled)) { border-color: var(--border-hover); }
+:where(:is(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input):focus) { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+:where(:is(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input):disabled) { opacity: 0.5; cursor: not-allowed; }
+.dict-input { flex: 1 1 180px; min-width: 0; }
 .dict-arrow { color: var(--text-dim); }
 .dict-add-btn { margin-bottom: 0; }
 .dict-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1472,8 +1459,8 @@ canvas { width: 100% !important; max-height: 260px; }
 }
 
 /* Duotone icons for the built-in tabs, the Settings sub-links and the Settings section headings. Decorative:
-   they are CSS backgrounds, so screen readers never see them. Tabs from extensions have no icon and keep the dot. */
-.tab:is([data-tab="home"],[data-tab="settings"],[data-tab="analytics"],[data-tab="edit"],[data-tab="recordings"],[data-tab="review"],[data-tab="dev"],[data-tab="feedback"],.tab-help)::before {
+   they are CSS backgrounds, so screen readers never see them. A tab from an extension has one only when its panel sends an `icon` (set by `setExtensionIcon`); else it keeps the dot. */
+.tab:is([data-tab="home"],[data-tab="settings"],[data-tab="analytics"],[data-tab="edit"],[data-tab="recordings"],[data-tab="review"],[data-tab="dev"],[data-tab="feedback"],.tab-help,.has-icon)::before {
   width: 18px;
   height: 18px;
   border-radius: 0;
@@ -1490,6 +1477,7 @@ canvas { width: 100% !important; max-height: 260px; }
 .tab[data-tab="review"]::before { background-image: url("icons/duotone-review.svg"); }
 .tab[data-tab="dev"]::before { background-image: url("icons/duotone-dev.svg"); }
 .tab[data-tab="feedback"]::before { background-image: url("icons/duotone-feedback.svg"); }
+.tab.has-icon::before { background-image: var(--ext-icon); }
 .tab-help::before { background-image: url("icons/duotone-help.svg"); }
 .settings-link[data-card], #tab-settings .settings-card > .nexus-section-title { display: flex; align-items: center; gap: 8px; }
 #tab-settings .settings-card > .nexus-section-title { font-size: 15px; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
@@ -1559,7 +1547,7 @@ canvas { width: 100% !important; max-height: 260px; }
 .home-card-text { margin: 0; font-size: 13px; color: var(--text-dim); }
 .home-card-action { cursor: pointer; transition: border-color 0.15s, background 0.15s; }
 .home-card-action:hover, .home-card-action:focus-visible { border-color: rgba(162, 155, 254, 0.35); background: var(--surface2); }
-.home-card-action:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.home-card-action:focus-visible:not(:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input)) { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 .home-card-icon { width: 28px; height: 28px; background: center / contain no-repeat; }
 .home-icon-dictation { background-image: url("icons/duotone-dictation.svg"); }
 .home-icon-meeting { background-image: url("icons/duotone-meeting.svg"); }
@@ -1736,7 +1724,7 @@ canvas { width: 100% !important; max-height: 260px; }
   cursor: pointer;
 }
 .pip-tour-next:hover { background: var(--accent-light); border-color: var(--accent-light); color: var(--bg); }
-.pip-tour-next:focus-visible, .pip-tour-show:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
+.pip-tour-next:focus-visible, .pip-tour-show:focus-visible:not(:where(input:not([type]), input:is([type="text"], [type="search"], [type="password"], [type="email"], [type="url"], [type="tel"], [type="number"]), textarea, .dict-input)) { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 /* The same card without Pip (the "What's new" link while Show Pip is off): floating at the bottom right, no tail. */
 .pip-tour-plain { position: fixed; right: 24px; bottom: 24px; z-index: 900; width: 280px; max-width: calc(100vw - 48px); }
 .pip-tour-plain::before { display: none; }

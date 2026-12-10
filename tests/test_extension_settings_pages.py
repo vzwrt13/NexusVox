@@ -227,3 +227,83 @@ def test_the_core_page_names_match_the_settings_navigation():
     assert tuple(re.findall(r'class="settings-link[^"]*" href="#settings/[\w-]+" data-page="([\w-]+)"', html)) == (
         CORE_SETTINGS_PAGES
     )
+
+
+# ---- DashboardPanel.icon and DashboardPanel.last ----------------------------------------------------------------
+
+
+def test_a_panel_icon_is_listed_trimmed_and_an_empty_one_is_left_out(static, caplog):
+    reg = registry_with(
+        panels=[DashboardPanel("ask", "Ask", static, icon=f"\n{CIRCLE}\n"), DashboardPanel("bare", "B", static)]
+    )
+
+    ask, bare = reg.describe()["panels"]
+
+    assert ask["icon"] == CIRCLE
+    assert "icon" not in bare and "last" not in bare
+    assert not caplog.records
+
+
+@pytest.mark.parametrize(
+    "icon, reason",
+    [
+        (None, "is not a string"),
+        ("not svg", "is not well-formed XML"),
+        ("<svg>" + "x" * MAX_ICON_CHARS + "</svg>", "is longer than"),
+        ('<svg viewBox="0 0 24 24"/>', "is not an <svg> element"),
+    ],
+)
+def test_a_panel_icon_that_cannot_be_drawn_is_left_out_and_the_tab_stays(static, caplog, icon, reason):
+    reg = registry_with(panels=[DashboardPanel("ask", "Ask", static, icon=icon)])
+
+    (panel,) = reg.describe()["panels"]
+
+    assert panel["id"] == "ask" and "icon" not in panel
+    assert "keeps the default dot" in caplog.text and reason in caplog.text
+
+
+def test_a_panel_that_asks_to_be_last_follows_the_others_whatever_the_registration_order(static):
+    reg = ExtensionRegistry()
+    reg.add(
+        PagesExtension(
+            "first", panels=[DashboardPanel("pro", "Pro", static, last=True), DashboardPanel("a", "A", static)]
+        )
+    )
+    reg.add(
+        PagesExtension(
+            "second", panels=[DashboardPanel("b", "B", static), DashboardPanel("also-last", "Last", static, last=True)]
+        )
+    )
+
+    panels = reg.describe()["panels"]
+
+    assert [p["id"] for p in panels] == ["a", "b", "pro", "also-last"]
+    assert [p.get("last") for p in panels] == [None, None, True, True]
+
+
+def test_a_panel_last_that_is_not_a_bool_keeps_its_place_and_the_tab_stays(static, caplog):
+    reg = registry_with(panels=[DashboardPanel("odd", "Odd", static, last="yes"), DashboardPanel("a", "A", static)])
+
+    panels = reg.describe()["panels"]
+
+    assert [p["id"] for p in panels] == ["odd", "a"] and all("last" not in p for p in panels)
+    assert "last is not a bool" in caplog.text
+
+
+def test_an_extension_written_without_the_new_fields_keeps_working(static):
+    reg = registry_with(panels=[DashboardPanel("old", "Old", static, "panel.js", None, None, "Pro")])
+
+    assert reg.describe()["panels"] == [{"id": "old", "title": "Old", "script": "/ext/old/panel.js", "badge": "Pro"}]
+
+
+def test_the_extensions_route_lists_the_icon_and_the_order_of_the_panels(db, session_factory, static, no_config_save):
+    reg = registry_with(
+        panels=[DashboardPanel("pro", "Pro", static, icon=CIRCLE, last=True), DashboardPanel("a", "A", static)]
+    )
+    api = DashboardAPI(session_factory, Config(), db=db, extensions=reg)
+
+    with _create_app(api).test_client() as client:
+        panels = client.get("/api/extensions").get_json()["panels"]
+
+    assert [p["id"] for p in panels] == ["a", "pro"]
+    assert panels[1]["icon"] == CIRCLE and panels[1]["last"] is True

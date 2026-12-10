@@ -186,6 +186,16 @@ class HotkeyListener:
         """True between the activate and deactivate callbacks (recording is intended)."""
         return self._active
 
+    @property
+    def press_confirmed(self) -> bool:
+        """Whether the running recording can no longer turn out to be another shortcut that merely starts with the
+        chord (`_discard_on_foreign_key`)."""
+        if not self._active:
+            return False
+        if self.mode == "hold":
+            return time.monotonic() - self._active_since > FOREIGN_KEY_WINDOW_S
+        return not self._start_hold
+
     def _sync_binding(self) -> None:
         """Pick up a changed `[hotkey]` binding from the shared config."""
         binding = (tuple(self._config.modifiers), self._config.key)
@@ -291,12 +301,7 @@ class HotkeyListener:
         (`_start_hold`); once they are released, the recording runs on and typing never touches it.
         The checks run without the lock, like Escape's: this is called for every key typed anywhere.
         """
-        if not self._active:
-            return
-        if self.mode == "hold":
-            if time.monotonic() - self._active_since > FOREIGN_KEY_WINDOW_S:
-                return
-        elif not self._start_hold:
+        if not self._active or self.press_confirmed:
             return
         if self._cancel_recording():
             logger.info("Foreign key joined the chord, recording discarded")

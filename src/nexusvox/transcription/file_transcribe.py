@@ -206,8 +206,9 @@ async def transcribe_file(
 
     `cut` (meetings) changes what one model call gets, see `speech_cut`: "speech" transcribes only detected speech
     (the microphone), "pauses" cuts all of the audio at pauses into pieces of at most 20 s for the Parakeet server
-    and changes nothing for other engines. "short" (a dictation transcribed again) is "pauses", except that the
-    in-process Parakeet gets detected speech in pieces, so a dictation made meanwhile waits for one piece only.
+    and changes nothing for other engines. "short" (a dictation transcribed again) is "pauses" for the
+    in-process Parakeet too: a dictation made meanwhile waits for one piece only, and no speech detection can drop
+    quiet words, as it may when that engine cuts long audio itself.
     Word times stay on the file's timeline. Speaker detection always gets
     the whole file.
 
@@ -244,12 +245,9 @@ async def transcribe_file(
     if wants_words:
         transcriber.word_timestamps = True
     wants_speakers = diarize and wants_words and bool(entry.get("diarization")) and transcriber.supports_diarization
-    if cut == "short":
-        cut = "speech" if getattr(transcriber, "cuts_long_audio", False) else "pauses"
     # The in-process Parakeet cuts long audio itself; Whisper and a custom server take it as it is.
-    if cut == "pauses" and (
-        entry.get("inprocess_engine") != "parakeet-onnx" or getattr(transcriber, "cuts_long_audio", False)
-    ):
+    cuts_itself = cut == "pauses" and getattr(transcriber, "cuts_long_audio", False)
+    if cut in ("pauses", "short") and (entry.get("inprocess_engine") != "parakeet-onnx" or cuts_itself):
         cut = None
     cutter = None
     if cut:

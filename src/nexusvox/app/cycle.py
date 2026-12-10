@@ -120,6 +120,7 @@ class TranscriptionCycle:
         try:
             await asyncio.wait({text, abandoned}, return_when=asyncio.FIRST_COMPLETED)
             if not text.done():
+                transcriber.abandoned()
                 raise TranscriptionAbandoned("The transcription was abandoned")
             result = text.result()
             if not result.done:

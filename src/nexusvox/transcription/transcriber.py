@@ -210,6 +210,9 @@ class BaseTranscriber(ABC):
         A timeout returns a result that is not `done`; a take in which nothing was said is `done` and empty.
         """
 
+    def abandoned(self) -> None:  # noqa: B027
+        """The user gave up waiting for `finish()`, which is about to be cancelled."""
+
     def take_timeout(self, pcm_bytes: int) -> float:
         """Seconds to wait for a take of *pcm_bytes* (16 kHz PCM16): it grows with the take."""
         return TAKE_TIMEOUT_BASE_S + self.timeout_per_audio_s * pcm_bytes / PCM16_BYTES_PER_S

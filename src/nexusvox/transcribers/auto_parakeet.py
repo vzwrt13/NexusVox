@@ -446,6 +446,12 @@ class AutoParakeetTranscriber(BaseTranscriber):
                 raise failure from None
             return result
 
+    def abandoned(self) -> None:
+        """The server is as good as hung: the next takes go to the CPU until a warm-up request succeeded, because
+        the health probe alone would bring it right back."""
+        if self._cycle == GPU:
+            self._apply(False)
+
     async def disconnect(self) -> None:
         self._pcm = bytearray()
         await self._gpu.disconnect()

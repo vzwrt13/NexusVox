@@ -424,8 +424,9 @@ def _waiting(monkeypatch, tmp_path, act, *, remote=False, waited_s=None):
     return app, cues, scenario
 
 
-def _press(app):
+def _press(app, confirmed=True):
     app._hotkey.active = True
+    app._hotkey.press_confirmed = confirmed
     app._on_hotkey_activate()
 
 
@@ -455,6 +456,117 @@ def test_a_press_gives_up_on_a_phone_take_too_and_the_phone_learns_why(monkeypat
     assert len(app.get_failed_takes()) == 1
     assert "stopped" in app._remote_error
     assert not app._record_start_event.is_set()  # the press itself records nothing, as during any phone take
+
+
+@needs_app
+def test_another_shortcut_that_starts_with_the_chord_does_not_give_up(monkeypatch, tmp_path):
+    async def shortcut(app):
+        _press(app, confirmed=False)  # Ctrl+Win ...
+        await asyncio.sleep(0.15)
+        app._hotkey.active = False  # ... +Right: the hotkey drops the press
+        app._on_hotkey_cancel()
+
+    app, _, scenario = _waiting(monkeypatch, tmp_path, shortcut)
+    assert asyncio.run(scenario()) is False
+    app._tray.notify.assert_not_called()
+
+
+@needs_app
+def test_a_held_press_gives_up_once_it_is_confirmed(monkeypatch, tmp_path):
+    async def hold(app):
+        _press(app, confirmed=False)
+        await asyncio.sleep(0.15)
+        assert app._waiting_since is not None
+        app._hotkey.press_confirmed = True
+
+    _, _, scenario = _waiting(monkeypatch, tmp_path, hold)
+    assert asyncio.run(scenario()) is True
+
+
+@needs_app
+@pytest.mark.parametrize("remote", [False, True])
+def test_a_tap_gives_up_too(monkeypatch, tmp_path, remote):
+    def tap(app):
+        _press(app, confirmed=False)
+        app._hotkey.active = False
+        app._on_hotkey_deactivate()
+
+    _, _, scenario = _waiting(monkeypatch, tmp_path, tap, remote=remote)
+    assert asyncio.run(scenario()) is True
+
+
+@needs_app
+def test_a_press_is_confirmed_when_no_other_key_can_drop_it_any_more():
+    from nexusvox.config import HotkeyConfig
+    from nexusvox.dictation import hotkey
+
+    listener = hotkey.HotkeyListener(config=HotkeyConfig(), on_activate=MagicMock(), on_deactivate=MagicMock())
+    assert listener.press_confirmed is False  # nothing is pressed
+    listener._active, listener._active_since, listener._start_hold = True, time.monotonic(), True
+    assert listener.press_confirmed is False
+    listener._active_since -= hotkey.FOREIGN_KEY_WINDOW_S + 0.1
+    assert listener.press_confirmed is True
+    listener._config.mode = "toggle"
+    assert listener.press_confirmed is False  # the start chord is still down
+    listener._start_hold = False
+    assert listener.press_confirmed is True
+
+
+@needs_app
+@pytest.mark.parametrize(
+    ("model", "frozen", "says"),
+    [
+        ("whisper-large-v3-turbo", True, "Docker"),
+        ("whisper-large-v3-turbo", False, "not running"),
+        ("custom-server", False, "URL"),
+    ],
+)
+def test_a_switch_that_is_refused_anyway_leaves_the_waiting_dictation_alone(monkeypatch, tmp_path, model, frozen, says):
+    patch_app(monkeypatch, "is_frozen", lambda: frozen)
+    patch_app(monkeypatch, "docker_ctl", MagicMock(unavailable_reason=lambda: "Docker is not running"))
+    patch_app(monkeypatch, "model_needs_docker", lambda model_id, device: model_id != "custom-server")
+
+    async def switch(app):
+        app._switch_status, app._device = "idle", "cuda"
+        app._config.inference.model, app._config.inference.device = "parakeet-tdt-0.6b", "cuda"
+        with pytest.raises(RuntimeError, match=says):
+            await app.switch_model(model)
+
+    app, _, scenario = _waiting(monkeypatch, tmp_path, switch)
+    assert asyncio.run(scenario()) is False
+    assert app._config.inference.model == "parakeet-tdt-0.6b"
+
+
+@needs_app
+def test_the_engine_learns_that_it_was_given_up_but_not_from_quit(monkeypatch, tmp_path):
+    app, _, scenario = _waiting(monkeypatch, tmp_path, _press)
+    asyncio.run(scenario())
+    app._transcriber.abandoned.assert_called_once()
+    app, _, scenario = _waiting(monkeypatch, tmp_path, lambda app: None)  # ends by a cancel, as Quit does
+    asyncio.run(scenario())
+    app._transcriber.abandoned.assert_not_called()
+
+
+async def test_a_gpu_server_that_was_given_up_is_not_used_until_it_has_answered(monkeypatch):
+    from nexusvox.transcribers import auto_parakeet
+
+    config = InferenceConfig(model="parakeet-tdt-0.6b")
+    health = auto_parakeet.health_url_for(config)
+    monkeypatch.setattr(auto_parakeet, "_servers", {})
+    monkeypatch.setattr(auto_parakeet, "probe_server", lambda url, timeout=0.5: True)  # hung, but /health answers
+    monkeypatch.setattr(AutoParakeetTranscriber, "_preload_cpu", lambda self: None)
+    monkeypatch.setattr(AutoParakeetTranscriber, "_cpu_missing", lambda self: False)
+    warm_ups = []
+    monkeypatch.setattr(AutoParakeetTranscriber, "_run_warm_up", lambda self, generation: warm_ups.append(generation))
+    auto_parakeet._set_warm(health, True)
+    transcriber = AutoParakeetTranscriber(config, cpu=MagicMock(connect=AsyncMock(), model="cpu"))
+    await transcriber.connect()
+    assert transcriber._cycle == GPU
+    transcriber.abandoned()
+    transcriber._apply(auto_parakeet.probe_server(health))  # the monitor, 3 s later
+    await transcriber.connect()
+    assert transcriber._cycle == "cpu"
+    assert len(warm_ups) == 1  # what brings the GPU back once the server works
 
 
 @needs_app
@@ -664,8 +776,8 @@ async def test_a_retry_stops_at_the_first_chunk_that_times_out(monkeypatch):
     assert len(transcriber.timeouts) == 1
 
 
-@pytest.mark.parametrize(("in_process", "speech_only"), [(True, [True]), (False, [False])])
-async def test_the_pieces_of_a_retry_are_short_on_either_parakeet(monkeypatch, in_process, speech_only):
+@pytest.mark.parametrize("in_process", [True, False])
+async def test_a_retry_on_either_parakeet_goes_out_whole_in_short_pieces(monkeypatch, in_process):
     from nexusvox.transcription import file_transcribe, speech_cut
 
     made = []
@@ -673,15 +785,16 @@ async def test_the_pieces_of_a_retry_are_short_on_either_parakeet(monkeypatch, i
     class Cutter(speech_cut.TrackCutter):
         def __init__(self, *, speech_only):
             made.append(speech_only)
-            super().__init__(speech_only=False)  # no Silero here
+            super().__init__(speech_only=speech_only)
 
     monkeypatch.setattr(speech_cut, "TrackCutter", Cutter)
     transcriber = _Chunked(in_process, done=True)
     monkeypatch.setattr(file_transcribe, "create_transcriber", lambda *a, **k: transcriber)
     chunk = file_transcribe.pcm16_to_wav_bytes(PCM * 50)
     await file_transcribe.transcribe_file([chunk], InferenceConfig(model="parakeet-tdt-0.6b"), cut="short", whole=True)
-    assert made == speech_only
+    assert made == [False]  # no speech detection: it can drop whispered words, and the recording is deleted after
     assert len(transcriber.timeouts) >= 3  # 50 s in pieces of at most 20 s
+    assert sum(len(call.args[0]) for call in transcriber.send_audio_chunk.await_args_list if call.args) == len(PCM) * 50
 
 
 async def test_a_dictation_behind_another_job_gets_its_whole_timeout(monkeypatch):

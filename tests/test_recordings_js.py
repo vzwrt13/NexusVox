@@ -410,6 +410,160 @@ def test_a_recording_looked_up_for_a_step_that_was_left_meanwhile_changes_nothin
     assert result == [False, "summary", None, [], 0]
 
 
+# The stand-in DOM does not parse markup, so the transcript's lines are built by hand as buildTranscript lays them out.
+MARK_SETUP = """
+const LINES = [
+  { who: "Speaker 1", start: 0, end: 5, text: "We move the Beta to Friday.  Then   we ship it." },
+  { who: "Speaker 2", start: 6, end: 9, text: "Works for me. <b>Bold</b> plan." },
+];
+const scrolled = [];
+const makeElement = document.createElement.bind(document);
+document.createElement = (tag) => {  // a <mark> reports that the pane scrolled to it
+  const el = makeElement(tag);
+  if (tag === "mark") el.scrollIntoView = () => scrolled.push(el.textContent);
+  return el;
+};
+// `shown` false leaves the detail out of the page, as buildRecordingDetail does before renderSelectedRecording
+// appends it; the Recordings tab is the visible one.
+function drawMarked(mark, { lines = LINES, shown = true } = {}) {
+  recMark = { id: "7", start: mark.start, end: mark.end, text: mark.text, sentences: mark.sentences || [] };
+  document.getElementById("tab-recordings").classList.add("active");
+  const detail = document.createElement("article");
+  detail.dataset.id = "7";
+  detail._lines = lines;
+  const transcript = document.createElement("div");
+  transcript.className = "rec-transcript";
+  lines.forEach((line, i) => {
+    const row = document.createElement("div");
+    row.className = "rec-line";
+    row.dataset.line = String(i);
+    row.scrollIntoView = () => scrolled.push("line " + i);
+    const p = document.createElement("p");
+    p.className = "rec-text";
+    p.textContent = line.text;
+    row.append(p);
+    transcript.append(row);
+  });
+  detail.append(transcript);
+  if (shown) document.body.append(detail);
+  applyTranscriptMark(detail);
+  return detail;
+}
+const marks = (d) => d.querySelectorAll(".rec-text mark").map((m) => m.textContent);
+const markedLines = (d) => d.querySelectorAll(".rec-line").filter((l) => l.classList.contains("rec-mark")).length;
+"""
+
+
+def test_sentences_are_highlighted_where_they_are_and_nothing_else_is_marked():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["WORKS   for me.", "we move the beta to friday."] });
+        const first = d.querySelectorAll(".rec-text")[0];
+        out([marks(d), markedLines(d), first._text, scrolled]);"""
+    )
+    # Case and repeated spaces do not matter; the highlighted text is the transcript's own, not the given one.
+    # The pane scrolls to the first given sentence itself, not to its turn; the rest of line 0 stays plain text.
+    assert result == [["We move the Beta to Friday.", "Works for me."], 0, "  Then   we ship it.", ["Works for me."]]
+
+
+def test_several_sentences_in_one_line_are_all_highlighted_in_the_text_order():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["then we ship it.", "we move the beta"] });
+        const p = d.querySelectorAll(".rec-text")[0];
+        out([marks(d), p._text, scrolled]);"""
+    )
+    assert result == [["We move the Beta", "Then   we ship it."], " to Friday.  ", ["Then   we ship it."]]
+
+
+def test_a_sentence_said_twice_is_marked_in_the_turn_of_the_given_time_span():
+    result = run_recordings(
+        MARK_SETUP
+        + """const lines = [
+          { who: "A", start: 10, end: 11, text: "I agree." },
+          { who: "B", start: 2400, end: 2410, text: "Fine. I agree. Next." },
+        ];
+        const d = drawMarked({ start: 2400, end: 2410, sentences: ["I agree.", "i  agree."] }, { lines });
+        out([d.querySelectorAll(".rec-line").map((l) => l.querySelectorAll("mark").length), scrolled]);"""
+    )
+    # The turn at 40:00 holds the mark; the sentence given twice is marked once.
+    assert result == [[0, 1], ["I agree."]]
+
+
+def test_a_sentence_matches_whole_words_only():
+    result = run_recordings(
+        MARK_SETUP
+        + """const lines = [
+          { who: "A", start: 0, end: 1, text: "I read the book. No casino, no eyes." },
+          { who: "B", start: 2, end: 3, text: "OK. Yes. No." },
+        ];
+        const d = drawMarked({ sentences: ["OK.", "No.", "Yes."] }, { lines });
+        out([d.querySelectorAll(".rec-line").map((l) => l.querySelectorAll("mark").map((m) => m.textContent))]);"""
+    )
+    assert result == [[[], ["OK.", "Yes.", "No."]]]
+
+
+def test_a_sentence_that_is_not_found_leaves_its_time_span_marked_as_well():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ start: 0, end: 4, sentences: ["Works for me.", "A sentence cleanup reworded."] });
+        out([markedLines(d), marks(d)]);"""
+    )
+    # The span marks the turn at 0-5 though one sentence matched in the other turn.
+    assert result == [1, ["Works for me."]]
+
+
+def test_the_scroll_waits_until_the_detail_is_in_the_page_and_the_tab_is_shown():
+    result = run_recordings(
+        MARK_SETUP
+        + """const mark = { sentences: ["Works for me."] };
+        const d = drawMarked(mark, { shown: false });
+        const detached = [scrolled.length, recMark.scrolled === true];
+        document.body.append(d);
+        document.getElementById("tab-recordings").classList.remove("active");
+        applyTranscriptMark(d);
+        const hidden = [scrolled.length, recMark.scrolled === true];
+        document.getElementById("tab-recordings").classList.add("active");
+        applyTranscriptMark(d);
+        applyTranscriptMark(d);
+        out([detached, hidden, scrolled]);"""
+    )
+    assert result == [[0, False], [0, False], ["Works for me."]]
+
+
+def test_without_a_found_sentence_the_time_span_or_text_marks_the_turn_as_before():
+    result = run_recordings(
+        MARK_SETUP
+        + """const byTime = drawMarked({ start: 6, end: 8, sentences: ["nothing like this"] });
+        const timed = [markedLines(byTime), marks(byTime)];
+        const byText = drawMarked({ text: "ship it", sentences: ["", "   "] });
+        out([timed, [markedLines(byText), marks(byText)]]);"""
+    )
+    assert result == [[1, []], [1, ["ship it"]]]
+
+
+def test_transcript_text_and_sentences_are_never_inserted_as_markup():
+    result = run_recordings(
+        MARK_SETUP
+        + """const d = drawMarked({ sentences: ["<b>bold</b> plan."] });
+        const p = d.querySelectorAll(".rec-text")[1];
+        out([marks(d), p.children.map((c) => c.tagName.toLowerCase()), p._html, p._text]);"""
+    )
+    assert result == [["<b>Bold</b> plan."], ["mark"], "", "Works for me. "]
+
+
+def test_show_transcript_keeps_only_the_sentences_that_are_text():
+    result = run_recordings(
+        DETAIL
+        + """replies.set(LIST_URL, ROWS);
+        const opened = []; activateTab = (...args) => opened.push(args[0]);
+        const d = makeDetail(ROWS[0]);
+        d._editing = true;
+        showRecording(7, { mark: { sentences: ["one", 2, null, "three"] } }).then(() => out(recMark.sentences));"""
+    )
+    assert result == ["one", "three"]
+
+
 def test_show_transcript_of_an_unknown_recording_leaves_the_page_alone():
     result = run_recordings(
         DETAIL

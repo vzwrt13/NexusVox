@@ -29,7 +29,7 @@ def test_commands_is_a_settings_page_between_vocabulary_and_text_polish():
 
 def test_the_page_has_the_three_sections_and_the_two_column_labels():
     card = _card("settings-card-commands")
-    for heading in ("How It Works", "Ready To Use", "Your Commands"):
+    for heading in ("How It Works", "Built-in Commands", "Your Commands"):
         assert f"<h3>{heading}</h3>" in card
     assert 'aria-label="When I say"' in card and 'aria-label="Do this with the text"' in card
     assert 'id="commands-hotkey-keycaps"' in card and 'id="commands-polish-keycaps"' in card
@@ -108,6 +108,30 @@ def test_the_keycaps_follow_the_loaded_settings_and_a_missing_polish_key_is_expl
     )
     assert out[0][0] == [["commands-hotkey-keycaps", "ctrl+win", ""]] and out[0][1] == ""
     assert "polish key is off" in out[1]
+
+
+@needs_node
+def test_without_a_polish_key_step_two_links_to_picking_one_and_the_hint_is_red():
+    out = _run(
+        "lastSettings.polish_key = ''; renderCommandKeys();"
+        "console.log(JSON.stringify([node('commands-polish-keycaps').children[0], node('commands-keys-hint').hidden]));"
+    )
+    assert out[0]["href"] == "#settings/text-polish" and "pick one first" in out[0]["textContent"]
+    assert out[1] is False
+    card = _card("settings-card-commands")
+    assert 'id="commands-keys-hint" class="settings-hint status-line down"' in card
+    assert "Each change is saved when you leave the field." in card and "as you type" not in card
+
+
+@needs_node
+def test_the_built_in_block_is_hidden_when_no_starter_is_left():
+    fetch = "global.fetch = async () => ({json: async () => ({commands: [], starters: %s})});"
+    for starters, hidden in (("[]", True), ("['make shorter / mach kürzer']", False)):
+        out = _run(
+            fetch % starters
+            + " loadCommands().then(() => console.log(JSON.stringify(node('commands-builtin').hidden)));"
+        )
+        assert out is hidden
 
 
 def test_rows_save_through_the_shared_helper_on_change_and_delete_with_the_row_id():

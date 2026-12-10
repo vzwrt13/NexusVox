@@ -324,3 +324,90 @@ def test_the_migration_log_counts_the_presets_it_added(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="nexusvox.db"):
         _database_with_presets(tmp_path, [("one", "1.", 0), ("ONE", "dup.", 0)])
     assert "Migrated 1 of 2 polish presets into commands" in caplog.text
+
+
+# -- built-in commands the user still has ------------------------------------------------------------------------
+
+
+def test_deleting_a_starter_removes_it_from_the_built_in_list_for_good(tmp_path):
+    db = _database(tmp_path)
+    by_name = {c["name"]: c["id"] for c in db.list_commands()}
+    db.delete_command(by_name["make longer / mach länger"])
+    expected = [c.name for c in STARTER_COMMANDS if not c.name.startswith("make longer")]
+    assert db.list_starters() == expected
+    assert _database(tmp_path).list_starters() == expected  # after a restart
+
+    db.save_command(None, Command("make longer / mach länger", "My own."))  # adding by hand brings nothing back
+    assert db.list_starters() == expected
+    assert _database(tmp_path).list_starters() == expected
+
+
+def test_an_edited_or_extended_starter_stays_in_the_built_in_list(tmp_path):
+    db = _database(tmp_path)
+    by_name = {c["name"]: c["id"] for c in db.list_commands()}
+    db.save_command(by_name["bullet points / als Stichpunkte"], Command("bullet points / als Stichpunkte / test", "x"))
+    db.save_command(by_name["make casual / mach locker"], Command("totally renamed", "Be relaxed."))
+    assert db.list_starters() == [c.name for c in STARTER_COMMANDS]  # names shown in their original form
+    assert _database(tmp_path).list_starters() == [c.name for c in STARTER_COMMANDS]
+
+
+def test_with_every_starter_deleted_the_list_is_empty(tmp_path):
+    db = _database(tmp_path)
+    for command in db.list_commands():
+        db.delete_command(command["id"])
+    assert db.list_starters() == [] and _database(tmp_path).list_starters() == []
+
+
+def _seeded_before_the_link_existed(tmp_path, rows):
+    """A database seeded by an older version: a ``commands`` table without ``starter`` and the seeded flags set."""
+    import sqlite3
+
+    path = tmp_path / "seeded.db"
+    con = sqlite3.connect(path)
+    con.execute(
+        "CREATE TABLE commands (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(200) NOT NULL UNIQUE,"
+        " instruction TEXT NOT NULL, is_default BOOLEAN NOT NULL)"
+    )
+    con.execute("CREATE TABLE db_flags (key VARCHAR(50) PRIMARY KEY)")
+    con.executemany("INSERT INTO commands (name, instruction, is_default) VALUES (?, ?, 0)", rows)
+    con.executemany("INSERT INTO db_flags (key) VALUES (?)", [("commands_migrated",), ("commands_seeded",)])
+    con.commit()
+    con.close()
+    from nexusvox.config import DatabaseConfig
+    from nexusvox.storage.db import Database
+
+    return Database(DatabaseConfig(path=str(path)))
+
+
+def test_an_already_seeded_database_is_matched_to_the_starters_once(tmp_path):
+    starters = {c.name: c for c in STARTER_COMMANDS}
+    bullets = "bullet points / als Stichpunkte"
+    rows = [
+        (bullets + " / test", "Own wording."),  # extended: shares a phrase
+        ("renamed completely", starters["make shorter / mach kürzer"].instruction),  # same instruction
+        ("my own command", "Something else."),  # not a starter
+    ]
+    db = _seeded_before_the_link_existed(tmp_path, rows)
+    assert db.list_starters() == ["make shorter / mach kürzer", bullets]  # the other seven count as deleted
+
+    db.save_command(None, Command("make formal / mach förmlich", "Mine."))  # a hand-made command later: no revival
+    assert _database_at(tmp_path / "seeded.db").list_starters() == ["make shorter / mach kürzer", bullets]
+
+
+def _database_at(path):
+    from nexusvox.config import DatabaseConfig
+    from nexusvox.storage.db import Database
+
+    return Database(DatabaseConfig(path=str(path)))
+
+
+def test_a_database_whose_starter_column_cannot_be_added_still_starts_and_retries(tmp_path, monkeypatch):
+    from nexusvox.storage.db import Database
+
+    _seeded_before_the_link_existed(tmp_path, [("bullet points / als Stichpunkte", "x")])  # path is seeded.db
+    path = tmp_path / "seeded.db"
+    monkeypatch.setattr(Database, "_migrate", lambda self: None)  # the ALTER failed (database is locked)
+    db = _database_at(path)  # must not raise
+    assert isinstance(db, Database)
+    monkeypatch.undo()
+    assert _database_at(path).list_starters() == ["bullet points / als Stichpunkte"]  # next start links it

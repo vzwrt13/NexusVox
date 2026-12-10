@@ -11,15 +11,23 @@ function renderCommandKeys() {
   polish.replaceChildren();
   const key = s.polish_key || "";
   if (key) polish.append(Object.assign(document.createElement("kbd"), { textContent: key.replace("_", " ") }));
-  document.getElementById("commands-keys-hint").textContent = key
-    ? ""
-    : "The polish key is off, so commands cannot be started yet. Pick one under Text & Polish.";
+  else {
+    // No key yet: say so in step 2 instead of leaving a gap, and link to where it is picked.
+    polish.append(Object.assign(document.createElement("a"), {
+      href: "#settings/text-polish",
+      textContent: "a polish key (pick one first)",
+    }));
+  }
+  const hint = document.getElementById("commands-keys-hint");
+  hint.textContent = key ? "" : "The polish key is off, so commands cannot be started yet. Pick one under Text & Polish.";
+  hint.hidden = Boolean(key);
 }
 
 async function loadCommands(revealName = null) {
   const { commands, starters } = await fetch("/api/commands").then((r) => r.json());
   commandCache = commands;
   const box = document.getElementById("commands-starters");
+  document.getElementById("commands-builtin").hidden = !(starters && starters.length);
   box.replaceChildren(...(starters || []).map((name) => Object.assign(document.createElement("span"), {
     className: "commands-chip",
     textContent: name,

@@ -88,6 +88,7 @@ class Database:
             "ALTER TABLE transcriptions ADD COLUMN cleanup_level VARCHAR(10)",
             "ALTER TABLE transcriptions ADD COLUMN transcribe_device VARCHAR(10)",
             "ALTER TABLE snippets ADD COLUMN options TEXT",
+            "ALTER TABLE commands ADD COLUMN starter VARCHAR(200)",
             "ALTER TABLE file_transcriptions ADD COLUMN words TEXT",
             "ALTER TABLE file_transcriptions ADD COLUMN cleaned_text TEXT",
             "ALTER TABLE file_transcriptions ADD COLUMN cleanup_level VARCHAR(10)",
@@ -429,17 +430,62 @@ class Database:
     def _seed_starter_commands(self) -> None:
         """Add `STARTER_COMMANDS` to a database that has not had them, once. They are ordinary rows afterwards.
 
-        A starter that shares a phrase with an existing command is skipped, so a migrated preset wins."""
+        A starter that shares a phrase with an existing command is skipped, so a migrated preset wins. Every row
+        is linked to its starter (``CommandRow.starter``), and a database seeded before the link existed gets it
+        once (`_link_starters`)."""
         with self._session_factory() as session:
-            if self._flag_set(session, "commands_seeded"):
-                return
+            try:
+                self._seed_and_link(session)
+                session.commit()
+            except OperationalError as exc:
+                # The `starter` column could not be added (the file is locked by another program): start anyway and
+                # try again on the next start, because no flag was written.
+                session.rollback()
+                logger.warning("Starter commands not seeded or linked this start, will retry: %s", exc)
+
+    def _seed_and_link(self, session) -> None:
+        if not self._flag_set(session, "commands_seeded"):
             taken = {p.casefold() for r in session.query(CommandRow).all() for p in phrase_list(r.name)}
             for starter in STARTER_COMMANDS:
                 if any(p.casefold() in taken for p in starter.phrases):
                     continue
-                session.add(CommandRow(name=starter.name, instruction=starter.instruction, is_default=False))
+                session.add(
+                    CommandRow(
+                        name=starter.name, instruction=starter.instruction, is_default=False, starter=starter.name
+                    )
+                )
             session.add(DbFlagRow(key="commands_seeded"))
-            session.commit()
+            session.flush()
+        if not self._flag_set(session, "starters_linked"):
+            self._link_starters(session)
+            session.add(DbFlagRow(key="starters_linked"))
+
+    @staticmethod
+    def _link_starters(session) -> None:
+        """Mark each row that stands for a starter: the row shares a phrase with it or has its instruction.
+
+        A starter that no row matches was deleted and gets no row, so it is no longer listed as built in. A row
+        that is edited, renamed or extended ("bullet points / als Stichpunkte / test") still matches on the phrase
+        or on the instruction it kept."""
+        rows = session.query(CommandRow).order_by(CommandRow.id).all()
+        linked = {r.starter for r in rows if r.starter}
+        for starter in STARTER_COMMANDS:
+            if starter.name in linked:
+                continue
+            phrases = {p.casefold() for p in starter.phrases}
+            for row in rows:
+                if row.starter:
+                    continue
+                same_instruction = row.instruction.strip() == starter.instruction.strip()
+                if same_instruction or phrases & {p.casefold() for p in phrase_list(row.name)}:
+                    row.starter = starter.name
+                    break
+
+    def list_starters(self) -> list[str]:
+        """The names of the built-in commands the user still has, in the order of `STARTER_COMMANDS`."""
+        with self._session_factory() as session:
+            present = {s for (s,) in session.query(CommandRow.starter).filter(CommandRow.starter.is_not(None))}
+        return [c.name for c in STARTER_COMMANDS if c.name in present]
 
     @staticmethod
     def _command_dict(row: CommandRow) -> dict:

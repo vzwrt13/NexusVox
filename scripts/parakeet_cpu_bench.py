@@ -162,8 +162,9 @@ def fetch_fleurs(root: Path, langs: list[str], count: int) -> None:
     """
     for lang in langs:
         d = root / lang
-        if (d / "refs.tsv").exists():
-            continue
+        refs = d / "refs.tsv"
+        if refs.exists() and len(refs.read_text("utf-8").splitlines()) >= count:
+            continue  # enough clips; a smaller folder is fetched again, up to `count` (the first clips are the same)
         d.mkdir(parents=True, exist_ok=True)
         tsv = urllib.request.urlopen(FLEURS_URL % lang + "test.tsv").read().decode()
         # Columns: id, file name, raw transcription, normalised transcription, ...

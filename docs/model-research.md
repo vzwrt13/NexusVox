@@ -17,7 +17,8 @@ are listed under [Downloads that need approval](#downloads-that-need-approval).
 | Keep as extra choices | `whisper-large-v3-turbo`, `whisper-small`, `custom-server` | Turbo covers the 99-language case (Parakeet stops at 25); Small is the fallback for weak CPUs; the custom slot is the escape hatch for everything else. |
 | Candidates to remove | `whisper-base`, `whisper-medium`, `distil-whisper-large-v3`, `distil-whisper-medium-en` | Four more Whisper variants a normal user cannot tell apart. The two distil models are English-only, so they break German. See [Curated list](#curated-list). |
 | Decision for the maintainer | `voxtral-mini-4b`, `cohere-transcribe` | Docker, 6 to 16+ GB VRAM, and no accuracy edge that Parakeet v3 does not mostly cover. Recommend hiding them from the default list and pointing GPU tinkerers to `custom-server`. |
-| Do not ship | Parakeet Ultra, Parakeet Redux | Proprietary Photon runtime, see below. |
+| Do not ship | Parakeet Redux | Does not run on Windows x86 today, see below. |
+| Measured since this was written | Parakeet Ultra | Runs in the standard runtimes now (ONNX on CPU, NeMo on GPU) and was benchmarked against v3: see [parakeet-ultra.md](parakeet-ultra.md). The Photon objection below no longer applies. |
 
 ## Survey
 
@@ -55,8 +56,9 @@ maintainer's own machine (the 36x figure is a 9800X3D). Where this matters it is
 - **Parakeet Ultra** has a real accuracy edge on the card (German 3.61 vs 4.13), but it only runs inside
   Moondream's Photon runtime, whose licence is not stated on its package page, and the runtime is
   documented as GPU-oriented. Shipping it would make a proprietary binary a hard dependency of the
-  product. Untested on the GPU here. Revisit if Moondream publishes the runtime licence and ONNX or NeMo
-  weights load in a standard runtime.
+  product. **Update 2026-12-10:** an ONNX copy of the weights and a conversion onto NVIDIA's v3 `.nemo` both load in
+  standard runtimes, so Photon is not needed; the benchmark and the integration plan are in
+  [parakeet-ultra.md](parakeet-ultra.md).
 - **Parakeet Redux** is tempting for weak CPUs (178 MB, 113x on server cores) but costs about a point of
   German WER, much more in noise, and it does not run on Windows x86 today (scalar-only kernels, tested
   2026-10-16). Not an option for 1.0.

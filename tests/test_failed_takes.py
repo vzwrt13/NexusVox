@@ -173,14 +173,14 @@ def test_a_stored_recording_survives_a_restart(tmp_path):
     assert again.takes() == [] and not list((tmp_path / "audio" / "failed").iterdir())
 
 
-def test_without_store_audio_nothing_is_written(tmp_path):
+def test_with_store_audio_off_the_recording_is_still_kept_on_disk_until_removed(tmp_path):
     store = _store(tmp_path, store_audio=False)
     take = store.keep(bytearray(PCM), 16_000)
-    assert list(tmp_path.iterdir()) == []
-    assert store.takes() == [take] and take.stored is False
+    assert take.stored is True and [p.name for p in (tmp_path / "audio" / "failed").iterdir()] == [f"{take.id}.wav"]
     assert store.pcm(take.id) == PCM
-    assert _store(tmp_path).takes() == []  # gone when the app ends
+    assert _store(tmp_path, store_audio=False).takes() == [take]  # survives a restart
     assert store.remove(take.id) is True and store.takes() == []
+    assert list((tmp_path / "audio" / "failed").iterdir()) == []
 
 
 def test_a_disk_that_refuses_the_file_leaves_the_recording_in_memory(tmp_path):
@@ -297,10 +297,11 @@ def test_a_failure_keeps_the_recording_and_says_so(monkeypatch, tmp_path):
     app._transcriber.finish.side_effect = RuntimeError("connection refused")
     _cycle(app)
     (take,) = app.get_failed_takes()
-    assert take["stored"] is False and take["retrying"] is False
+    assert take["stored"] is True and take["retrying"] is False  # on disk although storing is off
     assert cues[-1] == "beep_error"
     assert "failed" in _message(app) and "kept" in _message(app)
-    assert list(tmp_path.iterdir()) == []
+    assert len(list((tmp_path / "audio" / "failed").glob("*.wav"))) == 1
+    assert not list((tmp_path / "audio").glob("*.wav"))  # it is not a stored dictation
 
 
 @needs_app
@@ -708,7 +709,8 @@ def test_transcribed_again_it_is_saved_like_a_dictation_and_no_longer_kept(monke
 def test_without_store_audio_the_recording_is_gone_once_it_was_transcribed(monkeypatch, tmp_path):
     app, answer = _retry(monkeypatch, tmp_path, _result("hello world"), store_audio=False)
     assert answer["ok"] is True
-    assert app.get_failed_takes() == [] and list(tmp_path.iterdir()) == []
+    assert app.get_failed_takes() == []
+    assert not list((tmp_path / "audio").rglob("*.wav"))  # neither kept nor stored as a dictation's audio
 
 
 @needs_app
@@ -809,6 +811,16 @@ async def test_a_dictation_behind_another_job_gets_its_whole_timeout(monkeypatch
     await transcriber.connect()
     await transcriber.send_audio_chunk(PCM)
     assert (await transcriber.finish()).text == "text"
+
+
+@needs_app
+def test_discarding_removes_the_file_that_was_kept_with_storing_off(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path, store_audio=False)
+    take = app._failed_takes.keep(PCM, 16_000)
+    assert len(list((tmp_path / "audio" / "failed").glob("*.wav"))) == 1
+
+    assert app.discard_failed_take(take.id) == {"ok": True}
+    assert list((tmp_path / "audio" / "failed").glob("*.wav")) == []
 
 
 @needs_app

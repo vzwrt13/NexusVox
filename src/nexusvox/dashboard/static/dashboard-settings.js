@@ -252,6 +252,11 @@ storeAudioToggle.addEventListener("change", async () => {
 
 // ── Delete stored dictation audio ────────────────────────────────────
 function showStoredAudio(stored) {
+  if (stored.unreachable) {
+    storedAudioSummary.textContent = "The audio folder cannot be reached (is its drive connected?).";
+    storedAudioDelete.disabled = true;
+    return;
+  }
   const files = stored.files || 0;
   const gone = stored.missing || 0; // dictations that still name a file that is no longer there
   let text = files
@@ -299,11 +304,14 @@ storedAudioDelete.addEventListener("click", () => {
     try {
       const r = await postSetting("/api/settings/stored-audio/delete", {});
       const body = await r.json();
-      if (body.error && body.deleted === undefined) throw new Error(body.error);
-      text = body.failed
-        ? `${body.failed} ${body.failed === 1 ? "file" : "files"} could not be deleted.`
-        : `Deleted ${body.deleted} ${body.deleted === 1 ? "file" : "files"} (${formatFileSize(body.bytes)}).`;
-      applyReviewTab(storeAudioToggle.checked || body.files > 0);
+      if (body.error && body.deleted === undefined) {
+        text = body.error; // a refusal says why (the audio folder is out of reach)
+      } else {
+        text = body.failed
+          ? `${body.failed} ${body.failed === 1 ? "file" : "files"} could not be deleted.`
+          : `Deleted ${body.deleted} ${body.deleted === 1 ? "file" : "files"} (${formatFileSize(body.bytes)}).`;
+        applyReviewTab(storeAudioToggle.checked || body.files > 0);
+      }
     } catch (err) {
       console.error("The stored audio could not be deleted:", err);
       text = "The stored audio could not be deleted.";

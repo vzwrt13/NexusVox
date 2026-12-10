@@ -76,8 +76,8 @@ def test_a_link_to_the_hidden_review_tab_waits_for_the_settings_and_then_leads_h
     init = (STATIC / "dashboard-init.js").read_text(encoding="utf-8")
     core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
 
-    # the tab hash is read once `/api/settings` decided on the tab, not after every list the settings load fetches
-    assert "settingsRead]" in init and "settingsReady.catch" not in init
+    # only a `#review` link waits for `/api/settings`, and not for every list the settings load fetches
+    assert 'hash.startsWith("#review")' in init and "settingsReady.catch" not in init
     assert "if (!btn || !panel || btn.hidden) return false;" in core  # a hidden tab is not opened ...
     assert 'activateTab("home")' in core  # ... and the hash restore falls back to Home
 
@@ -267,3 +267,82 @@ def test_next_tip_always_moves_to_another_tip_while_the_review_tab_is_hidden():
 
     assert all(a != b for a, b in zip(shown, shown[1:], strict=False))
     assert not any(tip.startswith("Review ") for tip in shown)
+
+
+def test_an_unreachable_audio_folder_refuses_the_deletion_and_changes_nothing(
+    make_client, db, session_factory, tmp_path
+):
+    record = db.save_transcription("on a drive that is not connected", "en", 500)
+    gone = tmp_path / "not-connected" / "audio"  # neither the folder nor the one it sits in exists
+    db.update_audio_path(record.id, str(gone / "1_1.wav"))
+    client = make_client(False, audio_dir=str(gone))
+
+    assert client.get("/api/settings/stored-audio").get_json() == {
+        "files": 0,
+        "bytes": 0,
+        "missing": 0,
+        "unreachable": True,
+    }
+    resp = client.post("/api/settings/stored-audio/delete")
+
+    assert resp.status_code == 500 and "cannot be reached" in resp.get_json()["error"]
+    assert _audio_path(session_factory, record.id) == str(gone / "1_1.wav")
+
+
+def test_a_deleted_audio_folder_on_a_reachable_drive_is_not_unreachable(make_client, db, session_factory, tmp_path):
+    record = db.save_transcription("folder removed by hand", "en", 500)
+    db.update_audio_path(record.id, "audio/1_1.wav")  # tmp_path exists, `audio` inside it does not
+    client = make_client(False)
+
+    assert client.get("/api/settings/stored-audio").get_json()["missing"] == 1
+    assert client.post("/api/settings/stored-audio/delete").get_json()["ok"] is True
+    assert _audio_path(session_factory, record.id) is None
+
+
+def test_the_page_says_why_a_deletion_was_refused():
+    settings = (STATIC / "dashboard-settings.js").read_text(encoding="utf-8")
+
+    assert "stored.unreachable" in settings and "text = body.error;" in settings
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_the_page_start_restores_the_tab_without_the_settings_script_and_without_waiting_for_the_settings():
+    init = (STATIC / "dashboard-init.js").read_text(encoding="utf-8")
+    start = re.search(r'document\.addEventListener\("DOMContentLoaded", \(\) => \{.*?^\}\);', init, re.S | re.M).group(
+        0
+    )
+
+    def run(hash_: str, *, settings_script: bool) -> list[str]:
+        settings = (
+            """
+            function loadSettings() { calls.push("loadSettings"); return new Promise(() => {}); }
+            const settingsRead = new Promise(() => {}); // the database never answers
+            """
+            if settings_script
+            else ""
+        )
+        script = f"""
+          const calls = [];
+          let FEATURES = {{}}, featuresReady, settingsReady;
+          const window = {{ location: {{ hash: {json.dumps(hash_)} }} }};
+          const document = {{ addEventListener: (name, fn) => {{ document.start = fn; }} }};
+          {settings}
+          function loadFeatures() {{ return Promise.resolve(); }}
+          function loadExtensions() {{ calls.push("loadExtensions"); return Promise.resolve(); }}
+          function restoreTabFromHash() {{ calls.push("restoreTabFromHash"); }}
+          function markHistoryReady() {{}}
+          function loadMeetingSettings() {{}}
+          function openSetupOnFreshInstall() {{}}
+          {start}
+          document.start();
+          setTimeout(() => {{ console.log(JSON.stringify(calls)); process.exit(0); }}, 300);
+        """
+        out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+        return json.loads(out.stdout)
+
+    # the settings script failed to load: the extensions and the tab still start
+    assert run("#analytics", settings_script=False) == ["loadExtensions", "restoreTabFromHash"]
+    # a locked database: every tab but a link to Review starts at once
+    assert run("#analytics", settings_script=True) == ["loadSettings", "loadExtensions", "restoreTabFromHash"]
+    # a link to Review waits for the settings, but not for ever (2 s at most), so it is still pending at 0.3 s
+    assert "restoreTabFromHash" not in run("#review", settings_script=True)

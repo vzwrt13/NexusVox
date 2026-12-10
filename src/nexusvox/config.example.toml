@@ -128,8 +128,8 @@ audio_dir = "audio"
 # Off for a new installation: only the transcript is saved, and the Review tab stays hidden until this is on.
 # A config.toml without this key counts as on (an installation from before this default keeps what it did).
 # Also switchable in the dashboard Settings tab. Transcripts are saved either way.
-# Off: a dictation that could not be transcribed is kept in memory only, until it was transcribed again
-# or NexusVox ends.
+# A dictation that could not be transcribed is kept in the "failed" folder next to the audio whatever this says,
+# until it was transcribed again or discarded in the dashboard (Home > Dictations without text).
 store_audio = false
 
 [experimental]

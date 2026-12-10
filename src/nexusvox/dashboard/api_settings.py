@@ -660,6 +660,15 @@ class SettingsMixin(DashboardState):
         root = self._db_dir()
         return [root, (root / self._config.database.audio_dir).resolve()]
 
+    def _audio_folder_unreachable(self) -> bool:
+        """The audio folder is not there and neither is the folder it sits in: a drive or share that is not
+        connected. Its files are then out of reach, not gone, so nothing may be counted as gone or cleared."""
+        folder = self._audio_roots()[1]
+        try:
+            return not folder.is_dir() and not folder.parent.is_dir()
+        except OSError:
+            return True
+
     def _dictation_audio(self) -> list[tuple[int, Path, bool]]:
         """``(id, resolved path, may be deleted)`` for every dictation that names an audio file."""
         if self._db is None:
@@ -675,7 +684,10 @@ class SettingsMixin(DashboardState):
 
     def get_stored_audio(self) -> dict:
         """The dictation audio files that exist (`files`, `bytes`) and the dictations that name a file that is gone
-        (`missing`); a deletion clears those names too."""
+        (`missing`); a deletion clears those names too. `unreachable`: the audio folder is out of reach, so none of
+        this is known (and a deletion is refused)."""
+        if self._audio_folder_unreachable():
+            return {"files": 0, "bytes": 0, "missing": 0, "unreachable": True}
         files = size = missing = 0
         for _, path, allowed in self._dictation_audio():
             try:
@@ -697,6 +709,11 @@ class SettingsMixin(DashboardState):
         """
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
+        if self._audio_folder_unreachable() and self._db.has_dictation_audio():
+            return {
+                "ok": False,
+                "error": "The audio folder cannot be reached (is its drive connected?). Nothing was deleted.",
+            }
         cleared: list[int] = []
         files = size = failed = 0
         for tid, path, allowed in self._dictation_audio():

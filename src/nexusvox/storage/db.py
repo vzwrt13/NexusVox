@@ -434,22 +434,31 @@ class Database:
         is linked to its starter (``CommandRow.starter``), and a database seeded before the link existed gets it
         once (`_link_starters`)."""
         with self._session_factory() as session:
-            if not self._flag_set(session, "commands_seeded"):
-                taken = {p.casefold() for r in session.query(CommandRow).all() for p in phrase_list(r.name)}
-                for starter in STARTER_COMMANDS:
-                    if any(p.casefold() in taken for p in starter.phrases):
-                        continue
-                    session.add(
-                        CommandRow(
-                            name=starter.name, instruction=starter.instruction, is_default=False, starter=starter.name
-                        )
+            try:
+                self._seed_and_link(session)
+                session.commit()
+            except OperationalError as exc:
+                # The `starter` column could not be added (the file is locked by another program): start anyway and
+                # try again on the next start, because no flag was written.
+                session.rollback()
+                logger.warning("Starter commands not seeded or linked this start, will retry: %s", exc)
+
+    def _seed_and_link(self, session) -> None:
+        if not self._flag_set(session, "commands_seeded"):
+            taken = {p.casefold() for r in session.query(CommandRow).all() for p in phrase_list(r.name)}
+            for starter in STARTER_COMMANDS:
+                if any(p.casefold() in taken for p in starter.phrases):
+                    continue
+                session.add(
+                    CommandRow(
+                        name=starter.name, instruction=starter.instruction, is_default=False, starter=starter.name
                     )
-                session.add(DbFlagRow(key="commands_seeded"))
-                session.flush()
-            if not self._flag_set(session, "starters_linked"):
-                self._link_starters(session)
-                session.add(DbFlagRow(key="starters_linked"))
-            session.commit()
+                )
+            session.add(DbFlagRow(key="commands_seeded"))
+            session.flush()
+        if not self._flag_set(session, "starters_linked"):
+            self._link_starters(session)
+            session.add(DbFlagRow(key="starters_linked"))
 
     @staticmethod
     def _link_starters(session) -> None:

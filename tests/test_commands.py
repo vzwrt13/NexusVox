@@ -399,3 +399,15 @@ def _database_at(path):
     from nexusvox.storage.db import Database
 
     return Database(DatabaseConfig(path=str(path)))
+
+
+def test_a_database_whose_starter_column_cannot_be_added_still_starts_and_retries(tmp_path, monkeypatch):
+    from nexusvox.storage.db import Database
+
+    _seeded_before_the_link_existed(tmp_path, [("bullet points / als Stichpunkte", "x")])  # path is seeded.db
+    path = tmp_path / "seeded.db"
+    monkeypatch.setattr(Database, "_migrate", lambda self: None)  # the ALTER failed (database is locked)
+    db = _database_at(path)  # must not raise
+    assert isinstance(db, Database)
+    monkeypatch.undo()
+    assert _database_at(path).list_starters() == ["bullet points / als Stichpunkte"]  # next start links it

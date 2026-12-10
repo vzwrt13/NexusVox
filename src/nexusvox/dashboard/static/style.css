@@ -1586,6 +1586,7 @@ canvas { width: 100% !important; max-height: 260px; }
 .failed-take .status-line { margin: 0; font-size: 13px; }
 .failed-take-meta { font-size: 13px; color: var(--text-dim); }
 .failed-take-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.failed-take-close { min-width: 28px; padding-left: 8px; padding-right: 8px; }
 .failed-take-text { margin: 0; max-width: 100%; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .home-week { display: flex; flex-wrap: wrap; gap: 12px 32px; }
 .home-week-stat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

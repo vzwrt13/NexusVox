@@ -54,6 +54,7 @@ from parakeet_ultra_score import edit_distance, normalize  # noqa: E402
 
 SR = 16_000
 MODELS = ("v3", "ultra")
+MIN_CLIPS = 150  # the tests take clips up to number 150 of each language
 LANG_OF = {"de_de": "de", "en_us": "en"}
 Words = list[tuple[str, float, float]]
 TEXTS: dict[str, str] = {}  # the long items as decoded, written next to the report
@@ -105,8 +106,12 @@ class CpuRecognizer:
     def use(self) -> None:
         self.tr._model_cache[(self.tr._onnx_model, self.tr._quantization)] = self.model
 
-    def recognize(self, audio: np.ndarray) -> tuple[str, Words]:
+    def recognize(self, audio: np.ndarray, words: bool = True) -> tuple[str, Words]:
+        """Text and word times; `words=False` is the plain dictation call (no word timestamps)."""
         self.use()
+        self.tr.word_timestamps = words
+        # The app records 16-bit audio: quiet speech loses its fine detail before the model hears it.
+        audio = (np.clip(audio, -1, 1) * 32767).astype("<i2").astype(np.float32) / 32768.0
         text, words = self.tr._recognize(audio, self.never)
         return text, [(w.word if hasattr(w, "word") else w.text, w.start, w.end) for w in words]
 
@@ -125,9 +130,10 @@ class GpuRecognizer:
     def use(self) -> None:
         self.server.model = self.model
 
-    def recognize(self, audio: np.ndarray) -> tuple[str, Words]:
+    def recognize(self, audio: np.ndarray, words: bool = True) -> tuple[str, Words]:
+        """Text and word times; `words=False` is the plain dictation request, which skips the timestamps."""
         self.use()
-        reply = self.server._transcribe(wav_bytes(audio), ".wav", True)
+        reply = self.server._transcribe(wav_bytes(audio), ".wav", words)
         return reply["text"], [(w["word"], w["start"], w["end"]) for w in reply.get("words", [])]
 
 
@@ -163,7 +169,7 @@ def test_latency(recs: dict, root: Path) -> dict:
 
         def work(rec, i, bases=bases):
             t = time.perf_counter()
-            rec.recognize(bases[i])
+            rec.recognize(bases[i], words=False)  # a dictation asks for no word timestamps
             return time.perf_counter() - t
 
         times = alternate(recs, work, len(bases))
@@ -173,12 +179,14 @@ def test_latency(recs: dict, root: Path) -> dict:
     return result
 
 
+def word_key(w: str) -> str:
+    return "".join(c for c in w.lower() if c.isalnum())
+
+
 def align_diffs(a: Words, b: Words) -> list[float]:
     """|start difference| of the words both models wrote the same (compared lower case, letters only)."""
 
-    def key(w: str) -> str:
-        return "".join(c for c in w.lower() if c.isalnum())
-
+    key = word_key
     sm = SequenceMatcher(a=[key(w) for w, _, _ in a], b=[key(w) for w, _, _ in b], autojunk=False)
     return [
         abs(a[i + k][1] - b[j + k][1]) for i, j, n in sm.get_matching_blocks() for k in range(n) if key(a[i + k][0])
@@ -210,25 +218,35 @@ def test_words(recs: dict, root: Path) -> dict:
             "start_diff_p95_ms": round(1000 * pct(diffs, 0.95)),
             "aligned_words": len(diffs),
         }
-    # Boundary test: clip A, 1 s of silence, clip B. A word whose middle is on the other side of the middle
-    # of the silence than the clip it belongs to would be given to the wrong speaker.
-    rng_pairs = []
+    # Boundary test: clip A, 1 s of silence, clip B. The words of the joined decode are matched by text with the
+    # words of A and of B decoded alone, so a word the joined decode drops or adds cannot shift the others. A
+    # matched word whose middle is on the other side of the middle of the silence than its own clip would be given
+    # to the wrong speaker.
+    pairs = []
     for lang in ("de_de", "en_us"):
         c = clips_of(root, lang)
-        rng_pairs += [(c[i][0], c[i + 1][0]) for i in range(60, 120, 2)]
+        pairs += [(c[i][0], c[i + 1][0]) for i in range(60, 120, 2)]
     wrong = {m: 0 for m in MODELS}
-    total = {m: 0 for m in MODELS}
-    for pa, pb in rng_pairs:
+    matched = {m: 0 for m in MODELS}
+    expected_total = {m: 0 for m in MODELS}
+    for pa, pb in pairs:
         a, b = read_wav(pa), read_wav(pb)
         audio = np.concatenate([a, np.zeros(SR, dtype=np.float32), b])
         mid = len(a) / SR + 0.5
         for m in MODELS:
-            n_a = len(recs[m].recognize(a)[1])
-            words = recs[m].recognize(audio)[1]
-            for i, (_, s, e) in enumerate(words):
-                total[m] += 1
-                wrong[m] += ((s + e) / 2 > mid) == (i < n_a)
-    out["boundary"] = {m: {"words": total[m], "wrong_side": wrong[m]} for m in MODELS}
+            expected = [(word_key(w), 0) for w, _, _ in recs[m].recognize(a)[1]]
+            expected += [(word_key(w), 1) for w, _, _ in recs[m].recognize(b)[1]]
+            joined = recs[m].recognize(audio)[1]
+            sm = SequenceMatcher(a=[k for k, _ in expected], b=[word_key(w) for w, _, _ in joined], autojunk=False)
+            expected_total[m] += len(expected)
+            for i, j, n in sm.get_matching_blocks():
+                for k in range(n):
+                    _, start, end = joined[j + k]
+                    matched[m] += 1
+                    wrong[m] += ((start + end) / 2 > mid) != (expected[i + k][1] == 1)
+    out["boundary"] = {
+        m: {"words_alone": expected_total[m], "matched_in_joined": matched[m], "wrong_side": wrong[m]} for m in MODELS
+    }
     return out
 
 
@@ -271,7 +289,8 @@ def test_long(recs: dict, root: Path, gpu: bool, minutes: float, items: int) -> 
 
 
 def test_drift(recs: dict, root: Path, gpu: bool) -> dict:
-    """English next to German in one window, and very quiet German; share of windows that went wrong (WER > 50%)."""
+    """English next to German in one window (two clips of each language, about 30 to 60 s), and single very quiet
+    clips (5 to 20 s, level -34 dB); share of windows that went wrong (WER > 50%)."""
     de, en = clips_of(root, "de_de"), clips_of(root, "en_us")
     cases: dict[str, list[tuple[np.ndarray, str, str]]] = {
         "en_then_de": [],
@@ -295,9 +314,8 @@ def test_drift(recs: dict, root: Path, gpu: bool) -> dict:
         for audio, ref, lang in items:
             for m in MODELS:
                 text, _ = recs[m].recognize(audio)
-                # Mixed windows hold both languages: score with the German normaliser, whose number rules
-                # only touch numbers.
-                e, n = wer_of(ref, text, lang if name.startswith("quiet") else "de")
+                # A mixed window holds both languages: the number rules of both apply.
+                e, n = wer_of(ref, text, lang if name.startswith("quiet") else "mixed")
                 per[m]["err"] += e
                 per[m]["words"] += n
                 per[m]["bad"] += e / max(n, 1) > 0.5
@@ -366,7 +384,12 @@ def test_speakers(recs: dict, root: Path, genders: dict[str, str], server) -> di
             if inside:
                 n += len(inside)
                 ok += max(inside.count(x) for x in set(inside))
-        out["words_on_majority_speaker_of_own_clip"][m] = {"words": n, "on_majority_speaker": ok}
+        out["words_on_majority_speaker_of_own_clip"][m] = {
+            "words_transcribed": len(words),
+            "words_with_a_speaker": n,
+            "on_majority_speaker": ok,
+            "reference_words": sum(len(normalize(r, "en")) for _, r in order),
+        }
     return out
 
 
@@ -397,6 +420,10 @@ def main() -> None:
     if args.mode == "genders":
         write_genders(args.fleurs_dir / "genders.json", ["en_us"])
         return
+    for lang in ("de_de", "en_us"):
+        have = len(clips_of(args.fleurs_dir, lang)) if (args.fleurs_dir / lang / "refs.tsv").exists() else 0
+        if have < MIN_CLIPS:
+            sys.exit(f"{lang} has {have} clips, this run needs {MIN_CLIPS}: parakeet_ultra_bench.py fetch --count 300")
     gpu = args.mode == "gpu"
     if gpu:
         sys.path.insert(0, "/docker")

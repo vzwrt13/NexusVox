@@ -339,7 +339,12 @@ def _digits(text: str, lang: str) -> str:
 
 
 def normalize(text: str, lang: str, numbers: bool = True) -> list[str]:
-    """Words of `text` as the scorer compares them; `numbers=False` leaves numbers as written."""
+    """Words of `text` as the scorer compares them; `numbers=False` leaves numbers as written.
+
+    `lang` "mixed" is for text that holds both languages: the English number rules, then the German ones.
+    """
+    if lang == "mixed":
+        return normalize(" ".join(normalize(text, "en", numbers)), "de", numbers)
     text = text.lower().replace("%", " percent " if lang == "en" else " prozent ")
     if numbers:
         text = _digits(text, lang)

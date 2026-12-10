@@ -27,6 +27,7 @@ def _load(name: str):
 
 score = _load("parakeet_ultra_score")
 convert = _load("parakeet_ultra_convert")
+vocab = _load("parakeet_ultra_vocab")
 
 
 # ---- number-aware normaliser --------------------------------------------------------------------
@@ -67,6 +68,12 @@ convert = _load("parakeet_ultra_convert")
 )
 def test_normalize_writes_numbers_one_way(lang: str, text: str, expected: list[str]) -> None:
     assert score.normalize(text, lang) == expected
+
+
+def test_mixed_text_gets_the_number_rules_of_both_languages() -> None:
+    assert score.normalize("since nineteen sixty six, 10,000 und dreiundzwanzig", "mixed") == score.normalize(
+        "since 1966 10000 und 23", "mixed"
+    )
 
 
 def test_normalize_without_numbers_keeps_them_as_written() -> None:
@@ -158,3 +165,25 @@ def test_conversion_drops_the_vad_head_and_refuses_unknown_tensors() -> None:
     assert convert.nemo_name("vad_head.ctx.weight") is None
     with pytest.raises(ValueError, match="no rename rule"):
         convert.nemo_name("encoder.layers.0.something_new.weight")
+
+
+# ---- the dictionary check ---------------------------------------------------------------------------
+
+
+def test_dictionary_halves_never_share_a_sentence(tmp_path: Path) -> None:
+    """Two readers of one sentence must land in the same half, or an entry is scored on what it was learned from."""
+    lines = []
+    for name, ref, hyp in (
+        ("a.wav", "wir fahren nach kowloon", "wir fahren nach kovlum"),
+        ("b.wav", "wir fahren nach kowloon", "wir fahren nach kovlum"),
+        ("c.wav", "das wetter ist schön", "das wetter ist schön"),
+        ("d.wav", "das wetter ist schön", "das wetter ist schön"),
+    ):
+        lines += [_row("v3", "de_de", name, ref, hyp), _row("ultra", "de_de", name, ref, hyp)]
+    path = tmp_path / "r.jsonl"
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+    result = vocab.check(path)["de_de"]["entries_from_v3_applied_to_v3"]
+
+    assert result["replacements_made"] == 0  # "kovlum" is only learnable from a sentence that is then not evaluated
+    assert result["wer_with_dictionary"] == result["wer_without_dictionary"]

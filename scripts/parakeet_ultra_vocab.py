@@ -5,10 +5,11 @@ fixed afterwards by the correction dictionary (`dictation/dictionary.py`: "what 
 So the question is whether Ultra's output is as correctable. On the raw output of `parakeet_ultra_bench.py`, run
 separately from the WER comparison:
 
-1. Learn dictionary entries from one half of the clips (every word or short phrase a model wrote differently from the
-   reference, if the wrong form is never a correct word in the references), then apply them with the app's own
-   `apply_dictionary` to the other half, and the other way round, so no clip is corrected with entries learned from
-   itself. Reported: WER without and with the dictionary, entries learned, entries that fired, clips helped and hurt.
+1. Learn dictionary entries from one half of the sentences (every word or short phrase a model wrote differently
+   from the reference, if the wrong form is never a correct word in the learning half's references), then apply them
+   with the app's own `apply_dictionary` to the other half, and the other way round. FLEURS has several readers per
+   sentence, so the halves are cut by sentence: no sentence, whoever reads it, is in both. Reported: WER without and
+   with the dictionary, entries learned, replacements made, clips helped and hurt.
 2. The entries learned from v3's mistakes applied to Ultra's output: do they still help, or do they hurt?
 
     uv run python scripts/parakeet_ultra_vocab.py E:/test/results/cpu.jsonl
@@ -67,17 +68,26 @@ def check(path: Path) -> dict:
         }
         if not by_model["v3"]:
             continue
-        known_good = {w for r in by_model["v3"] for w in normalize(r["ref"], lang)}
-        halves = [slice(0, None, 2), slice(1, None, 2)]
+        # FLEURS has several readers per sentence: the halves are cut by sentence, so no sentence (and no
+        # reader's version of it) is on both sides.
+        sentences = sorted({" ".join(normalize(r["ref"], lang)) for r in by_model["v3"]})
+        half_of = {sentence: i % 2 for i, sentence in enumerate(sentences)}
+        halves = [[r for r in by_model["v3"] if half_of[" ".join(normalize(r["ref"], lang))] == h] for h in (0, 1)]
+        files = [{r["file"] for r in half} for half in halves]
         entry: dict = {}
         words = sum(len(normalize(r["ref"], lang)) for r in by_model["v3"])
         for source in MODELS:  # whose mistakes the dictionary was built from
             for target in MODELS:  # whose output it is applied to
                 err_plain = err_dict = fired = helped = hurt = learned = 0
-                for learn_half, eval_half in ((halves[0], halves[1]), (halves[1], halves[0])):
-                    entries = learn(by_model[source][learn_half], lang, known_good)
+                for learn_files, eval_files, learn_refs in (
+                    (files[0], files[1], halves[0]),
+                    (files[1], files[0], halves[1]),
+                ):
+                    # A word the learning half's references use is protected; the other half is not looked at.
+                    known_good = {w for r in learn_refs for w in normalize(r["ref"], lang)}
+                    entries = learn([r for r in by_model[source] if r["file"] in learn_files], lang, known_good)
                     learned += len(entries)
-                    for r in by_model[target][eval_half]:
+                    for r in (r for r in by_model[target] if r["file"] in eval_files):
                         fixed, hits = apply_dictionary_counted(r["hyp"], entries)
                         before, after = errors(r["ref"], r["hyp"], lang), errors(r["ref"], fixed, lang)
                         err_plain += before

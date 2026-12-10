@@ -8,8 +8,8 @@ a number-aware normaliser, the number-free control, style differences) is `parak
     # once: the first 300 test clips per language (about 0.1 GB; the tarball is streamed and cut short)
     uv run python scripts/parakeet_ultra_bench.py fetch E:/test/fleurs --count 300
 
-    # CPU: the in-process ONNX int8 path the app uses (onnx-asr); clips over 20 s are cut at pauses
-    # exactly like the app does, the same way for both models
+    # CPU: the in-process ONNX int8 path the app uses (onnx-asr); clips over 20 s are cut
+    # by the app's speech cutter (Silero VAD), the same way for both models
     uv run python scripts/parakeet_ultra_bench.py cpu E:/test/fleurs --v3 E:/test/models/v3 \\
         --ultra E:/test/models/ultra --out E:/test/results/cpu.jsonl
 
@@ -36,7 +36,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 SR = 16_000
-MAX_DIRECT_S = 20.0  # local_parakeet.MAX_DIRECT_S: the longest audio the app gives the CPU model in one call
 MODELS = ("v3", "ultra")
 
 
@@ -50,11 +49,23 @@ def load_clips(root: Path, langs: list[str], limit: int | None) -> list[tuple[st
 
 
 class OnnxBackend:
-    """onnx-asr, int8, CPU: the model call of `LocalParakeetTranscriber._decode`, windowing included."""
+    """`LocalParakeetTranscriber._recognize` with one onnx-asr int8 model in its cache: the app's own CPU path.
+
+    Audio up to 20 s goes to the model in one call; longer audio is cut with the app's speech cutter (Silero VAD,
+    silence dropped), the same for both models. No word timestamps, no text processing.
+    """
 
     def __init__(self, folder: str) -> None:
+        import threading
+
         import onnx_asr
 
+        from nexusvox.config import InferenceConfig
+        from nexusvox.transcribers import local_parakeet
+
+        self.tr = local_parakeet.LocalParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"))
+        self.tr.word_timestamps = False
+        self.never = threading.Event()
         self.model = onnx_asr.load_model(
             "nemo-conformer-tdt", folder, quantization="int8", providers=["CPUExecutionProvider"]
         )
@@ -62,16 +73,9 @@ class OnnxBackend:
     def recognize(self, path: Path) -> str:
         from parakeet_cpu_bench import read_wav
 
-        from nexusvox.transcribers import local_parakeet
-
-        x = read_wav(path)
-        if len(x) <= MAX_DIRECT_S * SR:
-            return self.model.recognize(x, sample_rate=SR).strip()
-        parts = [
-            self.model.recognize(x[a:b], sample_rate=SR).strip()
-            for a, b in local_parakeet.split_at_pauses(x, MAX_DIRECT_S)
-        ]
-        return " ".join(p for p in parts if p)
+        key = (self.tr._onnx_model, self.tr._quantization)
+        self.tr._model_cache[key] = self.model  # the transcriber's cache holds whichever model is being measured
+        return self.tr._recognize(read_wav(path), self.never)[0].strip()
 
 
 def no_cuda_graphs(model) -> None:

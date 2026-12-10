@@ -9,6 +9,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy.orm import sessionmaker
 
@@ -22,6 +23,7 @@ from ..system.update_install import UpdateInstaller
 from ..transcription.transcriber import BaseTranscriber
 from .api_analytics import AnalyticsMixin
 from .api_commands import CommandsMixin
+from .api_failed_takes import FailedTakesMixin
 from .api_files import FilesMixin
 from .api_meeting_transcript import MeetingTranscriptMixin
 from .api_meetings import MeetingsMixin
@@ -32,6 +34,9 @@ from .api_setup import SetupMixin
 from .api_vocabulary import VocabularyMixin
 from .file_jobs import FileJobs
 
+if TYPE_CHECKING:
+    from ..app.failed_takes import FailedDictations
+
 
 class DashboardAPI(
     ModelsMixin,
@@ -40,6 +45,7 @@ class DashboardAPI(
     CommandsMixin,
     AnalyticsMixin,
     ReviewMixin,
+    FailedTakesMixin,
     VocabularyMixin,
     FilesMixin,
     MeetingsMixin,
@@ -61,6 +67,7 @@ class DashboardAPI(
         extensions: ExtensionRegistry | None = None,
         meeting: MeetingSession | None = None,
         on_quit: Callable[[], None] | None = None,
+        failed_dictations: FailedDictations | None = None,
     ) -> None:
         self._sf = session_factory
         self._config = config
@@ -70,6 +77,7 @@ class DashboardAPI(
         self._get_learn_status = get_learn_status
         self._get_transcriber = get_transcriber
         self._on_feedback_mode = on_feedback_mode
+        self._failed_dictations = failed_dictations
         self._benchmarks_dir = benchmarks_dir or Path("benchmarks")
         self._file_jobs = FileJobs()
         self._level_meter = LevelMeter()

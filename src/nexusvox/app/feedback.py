@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from ..config import FEEDBACK_MODES
 from ..dictation.overlay import level_from_rms
+from .common import logger
 
 
 def _play(beep: Callable[[], None]) -> None:
@@ -37,6 +38,13 @@ class FeedbackCues:
         """Microphone level from the audio thread, for the waveform; only a recording shows it."""
         if self._overlay is not None:
             self._overlay.level(level_from_rms(rms))
+
+    def _notify(self, message: str) -> None:
+        """Show a short message as a tray notification; it never fails the caller."""
+        try:
+            self._tray.notify(message)
+        except Exception:
+            logger.exception("Could not show a notification")
 
     def _cue(self, beep: Callable[[], None] | None, state: str) -> None:
         """Signal a state the way `[feedback].mode` says: the chime, the overlay, or both.

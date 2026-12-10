@@ -97,16 +97,38 @@ class ModelSwitching:
 
         self._switch_reset = asyncio.ensure_future(_reset_status())
 
+    def _cpu_fallback_ok(self, model_id: str) -> bool:
+        """ "auto" may move a model that has an in-process path to the CPU when Docker is out of reach; an explicit
+        device is never overridden."""
+        supported = bool(MODEL_REGISTRY[model_id].get("inprocess_supported"))
+        return supported and self._config.inference.device == "auto"
+
+    def _switch_blocked_by(self, model_id: str) -> str | None:
+        """Why a switch to the model cannot work, as far as that shows beforehand; blocking (it asks Docker)."""
+        if MODEL_REGISTRY[model_id].get("custom"):
+            return None if self._config.inference.custom.url else "The custom server has no URL yet"
+        if not model_needs_docker(model_id, self._device) or self._cpu_fallback_ok(model_id):
+            return None
+        return DOCKER_UNAVAILABLE_MSG if is_frozen() else docker_ctl.unavailable_reason()
+
     async def switch_model(self, model_id: str) -> None:
         """Switch to a different transcription model.
 
         In-process (Parakeet or Whisper on CPU) and custom-server switches skip Docker entirely;
         GPU-backed switches stop the old container, start the new one, and wait for health.
         The switch holds `_transcriber_lock` throughout, as a dictation cycle does for its take: a switch is
-        refused during a dictation, and a press during a switch records nothing (`_take_during_switch`).
+        refused during a dictation (one that has waited long for its text is abandoned instead), and a press during
+        a switch records nothing (`_take_during_switch`).
         """
         if model_id not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model: {model_id}")
+        if model_id != self._config.inference.model and not self._switch_in_progress() and self._waits_too_long():
+            # A take stuck on a hung engine must not keep the user from a working one. It is not given up for a
+            # switch that is refused anyway.
+            blocked = await asyncio.get_running_loop().run_in_executor(None, self._switch_blocked_by, model_id)
+            if blocked:
+                raise RuntimeError(blocked)
+            await self._free_transcriber()
         if self._switch_in_progress():
             raise RuntimeError("Model switch already in progress")
 
@@ -126,9 +148,7 @@ class ModelSwitching:
 
         new_needs_docker = model_needs_docker(model_id, self._device)
         old_was_docker = self._transcriber.needs_docker
-        # "auto" may move a model that has an in-process path to the CPU when Docker is out of reach;
-        # an explicit device is never overridden.
-        cpu_fallback_ok = bool(new_info.get("inprocess_supported")) and self._config.inference.device == "auto"
+        cpu_fallback_ok = self._cpu_fallback_ok(model_id)
         if new_needs_docker and is_frozen() and not cpu_fallback_ok:
             raise RuntimeError(DOCKER_UNAVAILABLE_MSG)
         # Set once the switch runs on the CPU although Docker was wanted. Checked before the old container

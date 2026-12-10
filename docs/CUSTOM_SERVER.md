@@ -64,8 +64,9 @@ The same request NexusVox sends to the bundled HTTP models (OpenAI-compatible
   - `file` — `audio.wav`, 16 kHz, mono, 16-bit PCM WAV
   - `model` — the configured `model_name`
 - Reply: status `200` with JSON `{"text": "<transcript>"}`. Other keys are ignored.
-- A non-2xx status is logged and the recording produces no text. No reply within 30 s
-  (120 s per chunk for dashboard file uploads) counts as an empty transcript.
+- A non-2xx status is logged and the recording produces no text. The same goes for no reply in time: 30 s plus the
+  length of the recording (120 s per chunk for dashboard file uploads). The recording is kept either way, and the
+  dashboard's Home tab offers to transcribe it again.
 
 ### Example: Qwen3-ASR on llama-server
 
@@ -102,8 +103,9 @@ opens one WebSocket per recording on `url` (`ws://` or `wss://`):
    joined together are used.
 
 `{"type": "error", "error": "<message>"}` at any point fails the recording. Messages of any
-other type are logged and ignored. No `transcription.done` within 30 s of the final commit
-(120 s for dashboard file uploads) counts as an empty transcript.
+other type are logged and ignored. After the final commit, each message must arrive within 30 s
+plus the length of the recording (120 s for dashboard file uploads), or the transcription counts as failed. The
+recording of a failed one is kept, and the dashboard's Home tab offers to transcribe it again.
 
 ## Writing an adapter
 

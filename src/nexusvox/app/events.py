@@ -16,12 +16,21 @@ from ..system.logsetup import Text
 from .common import QUICK_TAP_S, logger
 from .feedback import _play
 
+# How often a press during a long wait is asked whether it is a real one by now.
+PRESS_POLL_S = 0.1
+
 
 class InputEvents:
     """The event part of `NexusVoxApp`: callbacks from the hook thread, the phone server and the offline path."""
 
     def _on_hotkey_activate(self) -> None:
         """Called from hotkey thread when push-to-talk starts."""
+        waits = self._waits_too_long() and self._loop is not None
+        if waits:
+            self._loop.call_soon_threadsafe(self._abandon_for_press, self._remote_recording)
+        if self._remote_recording and waits:
+            _play(beep_error)  # the press records nothing; `_abandon_for_press` drops its intent
+            return
         if self._remote_recording:
             # A phone is recording. Drop this press's intent, so its release (or, in
             # toggle mode, the next press) does not queue a stale stop that would skip
@@ -35,8 +44,23 @@ class InputEvents:
         if self._loop is not None and self._record_start_event is not None:
             self._loop.call_soon_threadsafe(self._record_start_event.set)
 
+    def _abandon_for_press(self, remote: bool) -> None:
+        """On the loop: give up a long wait for a text, once the press that is down cannot be another shortcut that
+        starts with the chord (Ctrl+Win+Right). *remote*: the text is a phone's, and the press records nothing."""
+        if not self._hotkey.active:
+            return  # discarded, or a tap, which `_on_hotkey_deactivate` handles
+        if self._waits_too_long():
+            if not self._hotkey.press_confirmed:
+                self._loop.call_later(PRESS_POLL_S, self._abandon_for_press, remote)
+                return
+            self._abandon_long_wait()
+        if remote:
+            self._hotkey.cancel()
+
     def _on_hotkey_deactivate(self) -> None:
         """Called from hotkey thread when push-to-talk ends."""
+        if self._waits_too_long() and self._loop is not None:
+            self._loop.call_soon_threadsafe(self._abandon_long_wait)  # a tap: a real press as well
         if self._remote_recording:
             return
         self._stop_info = (self._hotkey.mark, False, self._hotkey.stop_requested_at)
@@ -129,6 +153,7 @@ class InputEvents:
         self._remote_recording = True
         self._remote_cancelled = False
         self._remote_text = ""
+        self._remote_error = ""
         self._record_stop_event.clear()
         self._record_start_event.set()
         return True

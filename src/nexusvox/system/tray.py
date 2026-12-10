@@ -147,6 +147,11 @@ class SystemTray:
         if self._icon is not None:
             self._icon.icon = _create_icon_image(active, self._light_taskbar)
 
+    def notify(self, message: str) -> None:
+        """Show *message* as a Windows notification from the tray icon (at most 255 characters)."""
+        if self._icon is not None:
+            self._icon.notify(message[:255], "NexusVox")
+
     def start(self) -> None:
         """Start the system tray icon in a background thread."""
         # Read once: the variant follows the taskbar theme at the start of the app.

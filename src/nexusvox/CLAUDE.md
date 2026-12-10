@@ -5,11 +5,11 @@ Rules and pointers only. How a module works is in `docs/internals/` (table at th
 ## Package Layout
 
 - Top level: `__main__.py`, `config.py`, `extensions.py`, `llm.py`, `snippets.py`, `file_cleanup.py`. `nexusvox-pro` imports these, so they stay real modules: no shim, because a patch such as `nexusvox.llm.urllib.request.urlopen` has to reach the module that does the work.
-- `app/` - `NexusVoxApp` and its mixins (`core`, `events`, `cycle`, `commands`, `polish`, `models`, `records`, `feedback`, `common`).
+- `app/` - `NexusVoxApp` and its mixins (`core`, `events`, `cycle`, `commands`, `polish`, `models`, `records`, `failed_takes`, `feedback`, `common`).
 - `audio/` - `capture.py` (microphone), `devices.py` (which input device: shared by dictation, meetings and the setup's meter), `meter.py` (the setup's level meter), `state.py`, `mic_guard.py`, `remote_mic.py`.
 - `dictation/` - one dictation from hotkey to typed text: `hotkey.py`, `pipeline.py` and its steps (`dictionary.py`, `voice_commands.py`, `cleanup.py`, `translator.py`), `polish.py`, `commands.py`, `injector.py`, `clipboard.py`, `edit_watch.py`, `lang_detect.py`, `assistant.py`, `os_commands.py`, `feedback.py`, `overlay.py`.
 - `meetings/` - `recorder.py`, `session.py`, `live.py`, `transcribe.py`.
-- `storage/` - `db.py`, `models.py`, `vocabulary.py`.
+- `storage/` - `db.py`, `models.py`, `vocabulary.py`, `failed_takes.py`.
 - `system/` - `paths.py`, `logsetup.py`, `single_instance.py`, `tray.py`, `links.py`, `uia.py`, `window_manager.py`, `keyboard.py`, `com.py`, `docker_ctl.py`, `feedback_form.py`, `feedback_send.py`, `update_check.py`, `update_install.py`, `authenticode.py`.
 - `transcription/` - `transcriber.py` (base class and factory), `file_transcribe.py`, `speech_cut.py`, `diarization.py`, `speaker_fallback.py`, `exports.py`.
 - `transcribers/` (in-process backends), `config_sections/` (config dataclasses), `dashboard/` (Flask, own `CLAUDE.md`).
@@ -34,6 +34,7 @@ Rules and pointers only. How a module works is in `docs/internals/` (table at th
 - **Polish and cleanup:** never write the word "polish" in a prompt (small models read it as the language). The language line comes from the selected text, never from the spoken instruction. Hooks of extensions run under `extensions.HOOK_TIMEOUT_S` (3 s; the hooks of a dictation get `dictation_hook_timeout_s()`: 6 s without a CUDA GPU, probed in an executor, never on the event loop); a failing hook is skipped. `llm._request(config, system, user)` keeps its three arguments (the Pro extension wraps it): per-call `LlmOptions` are added to its body afterwards.
 - **Mic guard:** nothing may stay muted (`release()` is idempotent and runs on every exit path). Discord ignores session mute; user-facing text must point to Discord's Push to Mute.
 - **Streaming:** `App._stream_audio` reads the recording to its end marker even when sending fails, so a failed take never leaks into the next.
+- **Never lose a take:** `finish()` gets no fixed timeout from the cycle (`take_timeout` grows with the take), a result that is not `done` is a timeout and never silence, and a take without text is kept (`app/failed_takes.py`).
 - **Logging:** spoken text in a log call is wrapped in `Text(...)`; `tests/test_logsetup.py` scans for it. The Feedback tab's log report relies on it, app names of spoken commands included: spoken text outside `Text` would be sent.
 - **Learn from edits:** suggestions only; nothing enters the dictionary without the user accepting it in the dashboard.
 

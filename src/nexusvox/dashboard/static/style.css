@@ -1578,6 +1578,15 @@ canvas { width: 100% !important; max-height: 260px; }
 .home-recent-row:hover, .home-recent-row:focus-visible { background: var(--surface2); }
 .home-recent-title { font-size: 14px; }
 .home-recent-meta { font-size: 12px; color: var(--text-dim); }
+.failed-takes { margin-bottom: 20px; }
+.failed-takes[hidden] { display: none; }
+.failed-takes .settings-hint { margin: 0 0 12px; }
+.failed-takes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.failed-take { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.failed-take .status-line { margin: 0; font-size: 13px; }
+.failed-take-meta { font-size: 13px; color: var(--text-dim); }
+.failed-take-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.failed-take-text { margin: 0; max-width: 100%; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .home-week { display: flex; flex-wrap: wrap; gap: 12px 32px; }
 .home-week-stat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .home-tip { margin: 0; font-size: 13px; color: var(--text-dim); }

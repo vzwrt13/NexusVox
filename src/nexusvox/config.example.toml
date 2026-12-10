@@ -126,6 +126,7 @@ path = "nexusvox.db"
 audio_dir = "audio"
 # Keep a WAV file of every recording (needed for playback in the Review tab).
 # Also switchable in the dashboard Settings tab. Transcripts are saved either way.
+# Off: a dictation that could not be transcribed is kept in memory only, until NexusVox ends.
 store_audio = true
 
 [experimental]

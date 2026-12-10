@@ -620,16 +620,22 @@ if reply.truncated:  # the server stopped at the cap: `reply.text` is only the b
 ```
 
 - **`max_tokens`** caps the reply. Ollama gets it as `num_predict`; an OpenAI-protocol server gets `max_tokens`. A
-  server that answers HTTP 400 naming `max_tokens` (newer OpenAI models) is asked once more with `max_completion_tokens`,
-  and remembered for the rest of the session.
+  server that answers HTTP 400 saying `max_tokens` is not supported (newer OpenAI models) is asked once more with
+  `max_completion_tokens`; the model (address and name) is remembered for the session once that retry works. A 400
+  about the value ("too large", "exceeds the context length") is an error and is not retried. If a server then
+  refuses `max_completion_tokens`, the next try goes back to `max_tokens`.
 - **`num_ctx`** sets the context size. Only Ollama reads it (`num_ctx`); an OpenAI-protocol server fixes the context
-  when it loads the model, so the field is not sent.
+  when it loads the model, so the field is not sent. **Ollama reloads a loaded model when a request asks for another
+  context size than the one it is loaded with**, and the core's own requests (warm-up, cleanup, polish) send none: a
+  per-call `num_ctx` that differs from the server default makes the model switch back and forth, and on a CPU PC a load
+  takes longer than the hook and cleanup timeouts. Leave `num_ctx` unset unless the extension owns the model it asks.
 - **Both are optional** (positive whole numbers, else `ValueError`). With no options, or an `LlmOptions()` with nothing
   set, the request is the same as before options existed. The retry for a server that refuses the no-thinking field
   carries the options too.
 - **Cut off.** `complete` returns the text only. `complete_reply` returns an `LlmReply` whose `truncated` is True when the
   server reported that it stopped at its length limit (`done_reason` / `finish_reason` `"length"`); a caller that needs the
-  whole answer falls back to its input then.
+  whole answer falls back to its input then. A reply that the cap stopped inside the model's own `<think>` block is no
+  answer: both functions raise `LlmError` for it.
 - Added without an `API_VERSION` change.
 
 ## Snippet matching helpers

@@ -709,6 +709,13 @@ class ExtensionRegistry:
         """True when any loaded extension overrides `on_command`; with none, asking costs nothing."""
         return any(type(e).on_command is not Extension.on_command for e in self.extensions)
 
+    def has_dictation_hooks(self) -> bool:
+        """True when any loaded extension overrides a hook of the dictation path (`on_command`, `protect`,
+        `on_dictation`): only then does the dictation's hook budget matter."""
+        return any(
+            self._overrides_hook(e, hook) for e in self.extensions for hook in ("on_command", "protect", "on_dictation")
+        )
+
     def has_protect_hook(self) -> bool:
         """True when any loaded extension overrides `protect`; with none, asking costs nothing."""
         return any(type(e).protect is not Extension.protect for e in self.extensions)

@@ -236,3 +236,69 @@ def test_a_cut_reply_with_no_text_is_still_an_error(monkeypatch):
     _serve(monkeypatch, _ollama("  ", done_reason="length"))
     with pytest.raises(LlmError, match="no text"):
         complete_reply(OLLAMA, "s", "u", LlmOptions(max_tokens=2))
+
+
+# -- a refusal of the value is no refusal of the field --------------------------------------------------------------
+@pytest.mark.parametrize(
+    "message",
+    [
+        "'max_tokens' is too large: 4096. This model's maximum context length is 2048 tokens",
+        "max_tokens exceeds the context length of the model",
+    ],
+)
+def test_a_400_about_the_value_of_max_tokens_is_no_refusal_of_the_field(monkeypatch, message):
+    server = _serve(monkeypatch, _refusal(400, message), _chat("later"))
+    with pytest.raises(LlmError):
+        complete(OPENAI, "s", "u", LlmOptions(max_tokens=4096))
+    assert len(server.bodies) == 1 and not llm._MAX_COMPLETION_TOKENS
+    assert complete(OPENAI, "s", "u", LlmOptions(max_tokens=64)) == "later"
+    assert server.bodies[1]["max_tokens"] == 64  # still under the old name
+
+
+def test_the_other_name_is_remembered_only_after_the_retry_worked(monkeypatch):
+    refuse = _refusal(400, "Unsupported parameter: 'max_tokens'")
+    server = _serve(monkeypatch, refuse, _refusal(400, "the request exceeds the context size"), _chat("next"))
+    with pytest.raises(LlmError):
+        complete(OPENAI, "s", "u", LlmOptions(max_tokens=64))
+    assert not llm._MAX_COMPLETION_TOKENS
+    assert complete(OPENAI, "s", "u", LlmOptions(max_tokens=64)) == "next"
+    assert "max_tokens" in server.bodies[2]
+
+
+def test_the_choice_is_per_model_not_per_address(monkeypatch):
+    # One gateway serves a main model that wants max_completion_tokens and a fast one that only knows max_tokens.
+    main = LlmConfig(url="http://gw:1/v1", protocol="openai", model="main")
+    fast = LlmConfig(url="http://gw:1/v1", protocol="openai", model="fast")
+    refuse = _refusal(400, "Unsupported parameter: 'max_tokens' is not supported with this model")
+    server = _serve(monkeypatch, refuse, _chat("a"), _chat("b"), _chat("c"))
+    complete(main, "s", "u", LlmOptions(max_tokens=64))
+    complete(fast, "s", "u", LlmOptions(max_tokens=64))
+    complete(main, "s", "u", LlmOptions(max_tokens=64))
+    assert server.bodies[1]["max_completion_tokens"] == 64
+    assert server.bodies[2]["max_tokens"] == 64 and "max_completion_tokens" not in server.bodies[2]
+    assert server.bodies[3]["max_completion_tokens"] == 64 and "max_tokens" not in server.bodies[3]
+
+
+def test_a_server_that_refuses_max_completion_tokens_goes_back_to_max_tokens(monkeypatch):
+    llm._MAX_COMPLETION_TOKENS.add(llm.model_key(OPENAI))
+    refuse = _refusal(400, "Unrecognized request argument supplied: max_completion_tokens")
+    server = _serve(monkeypatch, refuse, _chat("fine"), _chat("again"))
+    assert complete(OPENAI, "s", "u", LlmOptions(max_tokens=64)) == "fine"
+    assert "max_completion_tokens" in server.bodies[0]
+    assert server.bodies[1]["max_tokens"] == 64 and "max_completion_tokens" not in server.bodies[1]
+    assert not llm._MAX_COMPLETION_TOKENS
+    assert complete(OPENAI, "s", "u", LlmOptions(max_tokens=64)) == "again"
+    assert "max_tokens" in server.bodies[2]
+
+
+# -- a cap that stops a reasoning model inside its thinking --------------------------------------------------------
+def test_a_reply_cut_off_inside_the_thinking_is_no_answer(monkeypatch):
+    _serve(monkeypatch, _chat("<think>Okay, the user wants me to", "length"))
+    with pytest.raises(LlmError, match="thinking"):
+        complete(OPENAI, "s", "u", LlmOptions(max_tokens=8))
+
+
+def test_a_cut_reply_after_a_finished_thinking_is_still_returned_flagged(monkeypatch):
+    _serve(monkeypatch, _chat("<think>hmm</think>The answer is", "length"))
+    reply = complete_reply(OPENAI, "s", "u", LlmOptions(max_tokens=64))
+    assert (reply.text, reply.truncated) == ("The answer is", True)

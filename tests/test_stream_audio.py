@@ -13,7 +13,7 @@ from nexusvox.config import AudioConfig
 try:
     import nexusvox.audio.capture as audio_module
     from nexusvox.app.core import NexusVoxApp
-except Exception:  # Windows-only imports (pynput hook, PortAudio) on other platforms
+except Exception:  # Windows-only imports (pynput hook) on other platforms
     pytest.skip("nexusvox.app.core needs the Windows runtime", allow_module_level=True)
 
 

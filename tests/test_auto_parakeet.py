@@ -406,11 +406,17 @@ async def test_a_fresh_transcriber_uses_a_server_an_earlier_one_warmed(server):
 
 
 async def test_an_outage_makes_the_server_cold_for_every_instance(server):
+    hold = threading.Event()
+    server["hold"] = hold  # keeps the warm-up that the cold server starts from finishing under the assertion
     first, _ = make(warm=True)
     second, _ = make(warm=True)
     first._apply(False)
     second._apply(True)
-    assert second.engine == CPU
+    try:
+        assert second.engine == CPU
+    finally:
+        hold.set()
+        join_warm_up(second)
 
 
 async def test_properties_never_probe(server):

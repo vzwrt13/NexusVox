@@ -591,7 +591,7 @@ class _NamedRecorder(FakeRecorder):
 def _app(monkeypatch, result, beeps, opened):
     try:
         import nexusvox.app.core as app_module
-    except Exception:  # Windows-only imports (pynput hook, tray, SendInput, PortAudio) on other platforms
+    except Exception:  # Windows-only imports (pynput hook, tray, SendInput) on other platforms
         pytest.skip("nexusvox.app.core needs the Windows runtime")
     app = app_module.NexusVoxApp.__new__(app_module.NexusVoxApp)
     app._meeting_toggle_lock = threading.Lock()

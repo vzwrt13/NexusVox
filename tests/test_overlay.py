@@ -20,7 +20,7 @@ from nexusvox.dictation.overlay import (
 
 try:
     from nexusvox.app.core import NexusVoxApp
-except Exception:  # Windows-only imports (PortAudio, pynput hook, tray) on other platforms
+except Exception:  # Windows-only imports (pynput hook, tray) on other platforms
     NexusVoxApp = None
 
 needs_app = pytest.mark.skipif(NexusVoxApp is None, reason="nexusvox.app.core needs the Windows runtime")

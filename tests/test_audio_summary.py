@@ -6,14 +6,9 @@ import logging
 from unittest.mock import MagicMock
 
 import numpy as np
-import pytest
 
+import nexusvox.audio.capture as audio_module
 from nexusvox.config import AudioConfig
-
-try:
-    import nexusvox.audio.capture as audio_module
-except Exception:  # PortAudio is missing on this platform
-    pytest.skip("nexusvox.audio.capture needs sounddevice", allow_module_level=True)
 
 FRAMES = AudioConfig().chunk_size // 2
 

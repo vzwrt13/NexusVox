@@ -21,7 +21,7 @@ from ..dictation.lang_detect import stored_language
 from ..dictation.os_commands import parse_nexus_command
 from ..dictation.overlay import CONFIRMED, ERROR, PROCESSING, RECORDING
 from ..dictation.pipeline import process_text
-from ..extensions import HOOK_TIMEOUT_S
+from ..extensions import HOOK_TIMEOUT_S, dictation_hook_timeout_s, loaded_extensions
 from ..system.logsetup import Text
 from ..transcription.model_download import ModelNotDownloaded
 from .common import QUICK_TAP_S, logger
@@ -384,6 +384,11 @@ class TranscriptionCycle:
                 logger.info("Empty transcription, nothing to inject")
                 return
             self._hook_budget_s = HOOK_TIMEOUT_S
+            registry = loaded_extensions()
+            if registry is not None and registry.has_dictation_hooks():
+                # Only a dictation hook spends this budget: without one the hardware is not probed at all. The probe
+                # can take a moment (a "no" is asked again every 30 s): not on the event loop.
+                self._hook_budget_s = await loop.run_in_executor(None, dictation_hook_timeout_s)
             # A phone recording only wants its text back, never a PC action.
             if not remote:
                 nexus_cmd = parse_nexus_command(raw_text)

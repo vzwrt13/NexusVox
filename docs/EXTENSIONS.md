@@ -374,7 +374,7 @@ text to type instead, or `None` to leave it.
 
 - **Order.** Extensions run in the order of their entry-point names (alphabetical); each sees the previous
   one's result.
-- **Fallback.** An extension that raises, returns something that is not a string, or does not answer in time is logged and skipped (an `exit` call counts as a failure): the text stays as the step before it left it. All extensions share one budget of 3 seconds per dictation (`nexusvox.extensions.HOOK_TIMEOUT_S`). A timed-out hook keeps running in the background, its result is dropped, and it is not called again until it has returned.
+- **Fallback.** An extension that raises, returns something that is not a string, or does not answer in time is logged and skipped (an `exit` call counts as a failure): the text stays as the step before it left it. All extensions share one budget per dictation: 3 seconds (`nexusvox.extensions.HOOK_TIMEOUT_S`), or 6 seconds on a PC without an NVIDIA GPU (`HOOK_TIMEOUT_CPU_S`), where the local language model is slow. `nexusvox.extensions.dictation_hook_timeout_s()` returns the limit that applies (it may probe the hardware once, so call it from a worker thread, not from an event loop). A timed-out hook keeps running in the background, its result is dropped, and it is not called again until it has returned.
 - **Startup.** While the extensions are still loading right after NexusVox starts, a dictation is typed without them.
 - **Empty text.** A dictation that types nothing (only "press enter") does not call the hook.
 - **What is saved.** The stored transcript is the text as spoken; only what is typed (and what the paste key
@@ -486,7 +486,7 @@ when the phrase is not yours. Return `(label, opened)` to consume the dictation:
 - **Order.** Extensions are asked in entry-point order; the first one that answers with a `(label, opened)` pair wins and the others are not called.
 - **Label.** A non-empty string; it is what the dashboard history shows for the dictation. The spoken text is not stored.
 - **Fallback.** An extension that raises, answers something that is not a `(non-empty str, bool)` pair, or is too slow is logged and skipped, and the dictation goes on and is typed: a broken extension never loses a dictation. That also means a hook that times out may already have carried out its action, and the phrase is then typed as well. So the hook must be quick: check the phrase, do an action that returns at once (`os.startfile` does), or start a thread of your own and answer `(label, True)`.
-- **Budget.** `on_command` and `on_dictation` share the 3 seconds of one dictation (`HOOK_TIMEOUT_S`): what `on_command` takes is missing from `on_dictation`. An extension that does not override `on_command` is not called and costs nothing.
+- **Budget.** `on_command` and `on_dictation` share the budget of one dictation (3 seconds, 6 without an NVIDIA GPU: `dictation_hook_timeout_s()`): what `on_command` takes is missing from `on_dictation`. An extension that does not override `on_command` is not called and costs nothing.
 - **Startup.** While the extensions are still loading right after NexusVox starts, a dictation is not offered to any.
 - **Not for the phone.** A remote-mic dictation is inserted by the phone and never runs a command; the hook is not called.
 - **Speech.** Spoken commands must work in English and German; matching them is the extension's job.
@@ -535,8 +535,8 @@ dictionary -> press enter -> protect -> voice commands -> cleanup -> translation
   dictation to this hook.
 - **Order.** Several extensions run in entry-point order and each sees the previous one's *protected* text; their
   `restore` calls run in reverse order. An extension that does not override `protect` is not called and costs nothing.
-- **Budget.** `on_command`, `protect`, `restore` and `on_dictation` share the 3 seconds of one dictation
-  (`HOOK_TIMEOUT_S`). Time spent in cleanup and translation between `protect` and `restore` is not charged. Keep all
+- **Budget.** `on_command`, `protect`, `restore` and `on_dictation` share the budget of one dictation (3 seconds, 6 without
+  an NVIDIA GPU: `dictation_hook_timeout_s()`). Time spent in cleanup and translation between `protect` and `restore` is not charged. Keep all
   of them quick.
 - **Learning.** A dictation whose text `restore` changed is not offered to "learn from edits".
 - **Speech.** Matching spoken phrases must work in English and German; that is the extension's job.
@@ -603,6 +603,39 @@ placeholders for a stored snippet verbatim.
 - **Unchanged without it.** With no extension the result is pasted exactly as the model gave it. The saved recording
   and `Paste last` use the text that was pasted.
 - **Speech.** The hook sees text, not speech; anything it matches in the result must work in English and German.
+- Added without an `API_VERSION` change.
+
+## Calling the language model
+
+An extension that needs the local language model calls `nexusvox.llm.complete(config.llm, system, user)` and gets the reply
+text (or `LlmError`). Both functions below take an optional fourth argument, `options`, for per-call settings:
+
+```python
+from nexusvox.llm import LlmOptions, complete, complete_reply
+
+text = complete(config.llm, system, user, LlmOptions(max_tokens=64, num_ctx=2048))
+reply = complete_reply(config.llm, system, user, LlmOptions(max_tokens=64))
+if reply.truncated:  # the server stopped at the cap: `reply.text` is only the beginning of an answer
+    ...
+```
+
+- **`max_tokens`** caps the reply. Ollama gets it as `num_predict`; an OpenAI-protocol server gets `max_tokens`. A
+  server that answers HTTP 400 saying `max_tokens` is not supported (newer OpenAI models) is asked once more with
+  `max_completion_tokens`; the model (address and name) is remembered for the session once that retry works. A 400
+  about the value ("too large", "exceeds the context length") is an error and is not retried. If a server then
+  refuses `max_completion_tokens`, the next try goes back to `max_tokens`.
+- **`num_ctx`** sets the context size. Only Ollama reads it (`num_ctx`); an OpenAI-protocol server fixes the context
+  when it loads the model, so the field is not sent. **Ollama reloads a loaded model when a request asks for another
+  context size than the one it is loaded with**, and the core's own requests (warm-up, cleanup, polish) send none: a
+  per-call `num_ctx` that differs from the server default makes the model switch back and forth, and on a CPU PC a load
+  takes longer than the hook and cleanup timeouts. Leave `num_ctx` unset unless the extension owns the model it asks.
+- **Both are optional** (positive whole numbers, else `ValueError`). With no options, or an `LlmOptions()` with nothing
+  set, the request is the same as before options existed. The retry for a server that refuses the no-thinking field
+  carries the options too.
+- **Cut off.** `complete` returns the text only. `complete_reply` returns an `LlmReply` whose `truncated` is True when the
+  server reported that it stopped at its length limit (`done_reason` / `finish_reason` `"length"`); a caller that needs the
+  whole answer falls back to its input then. A reply that the cap stopped inside the model's own `<think>` block is no
+  answer: both functions raise `LlmError` for it.
 - Added without an `API_VERSION` change.
 
 ## Snippet matching helpers

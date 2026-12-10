@@ -53,6 +53,45 @@ _FENCE_RE = re.compile(r"^```[\w-]*\n(.*)\n```$", re.DOTALL)
 _THINK_RE = re.compile(r"^<think>.*?</think>", re.DOTALL)
 # Servers that answered the request for no thinking (`chat_template_kwargs`) with a client error: not asked again.
 _NO_THINKING_REJECTED: set[str] = set()
+# Models (`model_key`: address and name, since a gateway serves many) that refused `max_tokens` and want
+# `max_completion_tokens` instead (newer OpenAI models): asked that way once a retry has worked.
+_MAX_COMPLETION_TOKENS: set[tuple[str, str]] = set()
+# What an error says when a server does not take a field at all, as against a value it dislikes ("max_tokens is too
+# large", "exceeds the context length").
+_UNSUPPORTED_RE = re.compile(
+    r"unsupported|not supported|unknown|unrecognized|not permitted|not allowed|unexpected", re.I
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class LlmOptions:
+    """Per-call options for `complete`: what a caller may ask of the model beyond the prompt.
+
+    *max_tokens* caps the reply (Ollama `num_predict`, OpenAI-protocol `max_tokens`); *num_ctx* sets the context
+    size (Ollama only: an OpenAI-protocol server fixes it when it loads the model, so it is not sent). None leaves
+    the server's own default; an `LlmOptions()` with nothing set sends the same request as no options at all.
+
+    Mind `num_ctx`: Ollama reloads a loaded model when a request asks for another context size than the one it is
+    loaded with, and the core's own requests (warm-up, cleanup, polish) send none. A model that alternates between
+    two sizes is reloaded on every switch, which on a slow PC outlasts the hook and cleanup timeouts.
+    """
+
+    max_tokens: int | None = None
+    num_ctx: int | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("max_tokens", "num_ctx"):
+            value = getattr(self, name)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+                raise ValueError(f"{name} must be a positive whole number or None, not {value!r}")
+
+
+@dataclasses.dataclass(frozen=True)
+class LlmReply:
+    """The model's answer and whether the server cut it off at the reply cap (`LlmOptions.max_tokens`)."""
+
+    text: str
+    truncated: bool = False
 
 
 class LlmError(Exception):
@@ -116,6 +155,20 @@ def _request(config: LlmConfig, system: str, user: str) -> tuple[str, dict]:
     }
 
 
+def _with_options(config: LlmConfig, body: dict, options: LlmOptions | None, completion_tokens: bool = False) -> dict:
+    """*body* (from `_request`) with the per-call *options* added. Applied here and not inside `_request`, whose
+    three arguments stay as they are: the Pro extension wraps it. No options, or none set: *body* unchanged."""
+    if options is None:
+        return body
+    if config.protocol == "openai":
+        if options.max_tokens is not None:
+            body["max_completion_tokens" if completion_tokens else "max_tokens"] = options.max_tokens
+        return body
+    wanted = {"num_predict": options.max_tokens, "num_ctx": options.num_ctx}
+    body["options"] = {**body["options"], **{key: value for key, value in wanted.items() if value is not None}}
+    return body
+
+
 def _keep_alive_value(keep_alive: str) -> str | int | float:
     """Ollama reads a bare number as seconds (`-1`: never unload, `0`: unload now) but rejects the string "-1"
     (a duration needs a unit), so a numeric setting goes out as a number and "10m" stays a string. A TOML float
@@ -161,20 +214,29 @@ def background() -> Iterator[None]:
         _local.background = previous  # a nested block must not switch the outer one off
 
 
-def complete(config: LlmConfig, system: str, user: str) -> str:
+def complete(config: LlmConfig, system: str, user: str, options: LlmOptions | None = None) -> str:
     """The model's reply to one system + user message pair. Raises `LlmError`.
 
+    *options* are per-call settings (reply cap, context size); None sends the request the server defaults decide.
+    A caller that must know whether the reply was cut off at the cap uses `complete_reply`.
     Inside `background()` the request first waits (up to `BACKGROUND_WAIT_S`) until no live request runs.
     """
+    return complete_reply(config, system, user, options).text
+
+
+def complete_reply(config: LlmConfig, system: str, user: str, options: LlmOptions | None = None) -> LlmReply:
+    """Like `complete`, but returns an `LlmReply`: the text and `truncated`, True when the server stopped the reply
+    at its length limit (the cap in *options*, or its own). A truncated text is a usable beginning, not the whole
+    answer: a caller that needs all of it falls back to its input. Raises `LlmError`."""
     global _live_requests
     if getattr(_local, "background", False):
         with _live_lock:
             _live_lock.wait_for(lambda: _live_requests == 0, timeout=BACKGROUND_WAIT_S)
-        return _send(config, system, user)
+        return _send(config, system, user, options)
     with _live_lock:
         _live_requests += 1
     try:
-        return _send(config, system, user)
+        return _send(config, system, user, options)
     finally:
         with _live_lock:
             _live_requests -= 1
@@ -216,16 +278,25 @@ def _post(request: urllib.request.Request, timeout_s: float) -> dict:
     return outcome["reply"]
 
 
-def _rejects_thinking_flag(exc: urllib.error.HTTPError) -> bool:
-    """Whether an HTTP error says the server does not accept `chat_template_kwargs`. Only a 400/422 that names the
-    field counts: a too long prompt or a wrong model name answers 400 as well and says nothing of the sort."""
+def _rejected_field(exc: urllib.error.HTTPError, body: dict) -> str | None:
+    """Which optional field of *body* an HTTP error says the server does not accept, or None.
+
+    Only a 400/422 that names the field counts (the reply cap: 400 only, and only when the error says the field is
+    not supported at all): a too long prompt, a cap that is too large or a wrong model name answers 400 as well and
+    says nothing of the sort. The error body is read once, here."""
     if exc.code not in (400, 422):
-        return False
+        return None
     try:
         detail = exc.read(4096).decode("utf-8", "replace")
     except (OSError, http.client.HTTPException):
-        return False
-    return "chat_template_kwargs" in detail
+        return None
+    if "chat_template_kwargs" in body and "chat_template_kwargs" in detail:
+        return "chat_template_kwargs"
+    if exc.code == 400 and _UNSUPPORTED_RE.search(detail):
+        for field in ("max_tokens", "max_completion_tokens"):
+            if field in body and field in detail:
+                return field
+    return None
 
 
 def _log_request(config: LlmConfig, started: float, outcome: str) -> None:
@@ -248,10 +319,10 @@ def _log_request(config: LlmConfig, started: float, outcome: str) -> None:
     )
 
 
-def _send(config: LlmConfig, system: str, user: str) -> str:
+def _send(config: LlmConfig, system: str, user: str, options: LlmOptions | None = None) -> LlmReply:
     started = time.monotonic()
     if config.protocol != "ollama" or _keep_alive_value(config.keep_alive) == 0:
-        return _exchange(config, system, user, started)
+        return _exchange(config, system, user, started, options)
     # A keep-loaded request: counted in `_in_flight` from before its probe until it ended, so a release that lands
     # meanwhile is queued and sent once the last such request of the model is done (it would pin the model again).
     key = model_key(config)
@@ -259,7 +330,7 @@ def _send(config: LlmConfig, system: str, user: str) -> str:
         _in_flight[key] = _in_flight.get(key, 0) + 1
     try:
         _note_pinned(config)
-        return _exchange(config, system, user, started)
+        return _exchange(config, system, user, started, options)
     finally:
         with _reload_lock:
             left = _in_flight.pop(key) - 1
@@ -272,28 +343,42 @@ def _send(config: LlmConfig, system: str, user: str) -> str:
             unload(config)
 
 
-def _exchange(config: LlmConfig, system: str, user: str, started: float) -> str:
+def _exchange(config: LlmConfig, system: str, user: str, started: float, options: LlmOptions | None = None) -> LlmReply:
     headers = _headers(config)
-    deadline = time.monotonic() + config.timeout_s  # one deadline for the request and a retry together
+    deadline = time.monotonic() + config.timeout_s  # one deadline for the request and its retries together
     try:
-        url, body = _request(config, system, user)
-        try:
-            reply = _post(urllib.request.Request(url, json.dumps(body).encode("utf-8"), headers), config.timeout_s)
-        except urllib.error.HTTPError as exc:
-            if config.protocol != "openai" or "chat_template_kwargs" not in body or not _rejects_thinking_flag(exc):
-                raise
-            # A strict server refuses the field it does not know: ask again without it, and remember.
-            exc.close()
-            _NO_THINKING_REJECTED.add(config.url.rstrip("/"))
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"no answer within {config.timeout_s:g} s") from exc
-            url, body = _request(config, system, user)
-            reply = _post(urllib.request.Request(url, json.dumps(body).encode("utf-8"), headers), remaining)
+        retries = 0
+        key = model_key(config)
+        completion_tokens = key in _MAX_COMPLETION_TOKENS
+        while True:
+            url, body = _request(config, system, user)  # three arguments: the Pro extension wraps this
+            body = _with_options(config, body, options, completion_tokens)
+            timeout_s = deadline - time.monotonic() if retries else config.timeout_s
+            try:
+                reply = _post(urllib.request.Request(url, json.dumps(body).encode("utf-8"), headers), timeout_s)
+                break
+            except urllib.error.HTTPError as exc:
+                rejected = _rejected_field(exc, body) if config.protocol == "openai" else None
+                if rejected is None or retries >= 2:
+                    raise
+                # A strict server refuses a field it does not know: ask again without it (or, for the reply cap,
+                # under the other name), and remember.
+                exc.close()
+                if rejected == "chat_template_kwargs":
+                    _NO_THINKING_REJECTED.add(config.url.rstrip("/"))
+                else:  # the reply cap goes out under the other name; the choice is kept only once a request works
+                    completion_tokens = rejected == "max_tokens"
+                    _MAX_COMPLETION_TOKENS.discard(key)
+                retries += 1
+                if deadline - time.monotonic() <= 0:
+                    raise TimeoutError(f"no answer within {config.timeout_s:g} s") from exc
+        if options is not None and options.max_tokens is not None and completion_tokens:
+            _MAX_COMPLETION_TOKENS.add(key)
         if config.protocol == "openai":
-            text = reply["choices"][0]["message"]["content"]
+            choice = reply["choices"][0]
+            text, cut = choice["message"]["content"], choice.get("finish_reason") == "length"
         else:
-            text = reply["message"]["content"]
+            text, cut = reply["message"]["content"], reply.get("done_reason") == "length"
     except (
         urllib.error.URLError,
         http.client.HTTPException,
@@ -303,6 +388,7 @@ def _exchange(config: LlmConfig, system: str, user: str, started: float) -> str:
         KeyError,
         IndexError,
         TypeError,
+        AttributeError,
     ) as exc:
         timed_out = isinstance(exc, TimeoutError) or isinstance(getattr(exc, "reason", None), TimeoutError)
         _log_request(config, started, "timeout" if timed_out else f"error: {_short_reason(exc)}")
@@ -311,11 +397,16 @@ def _exchange(config: LlmConfig, system: str, user: str, started: float) -> str:
     if config.protocol == "openai" and isinstance(text, str):
         answer = _THINK_RE.sub("", text.strip())  # thinking that came anyway is not part of the answer
         stripped, text = answer != text.strip(), answer
+        if cut and text.lstrip().startswith("<think>"):
+            # The cap stopped the reply inside its thinking: that is no answer, and `complete` drops the flag.
+            _log_request(config, started, "error: the reply ended inside the model's thinking")
+            raise LlmError("the reply ended inside the model's thinking")
     if not isinstance(text, str) or not text.strip():
         _log_request(config, started, "error: the model returned no text")
         raise LlmError("the model returned no text")
-    _log_request(config, started, "ok, thinking stripped" if stripped else "ok")
-    return text.strip()
+    outcome = "ok, thinking stripped" if stripped else "ok"
+    _log_request(config, started, f"{outcome}, cut off at the reply limit" if cut else outcome)
+    return LlmReply(text.strip(), cut)
 
 
 def clean_reply(reply: str) -> str:

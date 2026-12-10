@@ -47,6 +47,9 @@ DISABLE_ENV_VAR = "NEXUSVOX_NO_EXTENSIONS"
 PRO_EXTENSION_NAME = "nexusvox-pro"
 # How long a dictation or selection hook may take before its result is dropped and the text stays as it was.
 HOOK_TIMEOUT_S = 3.0
+# The same limit for the dictation hooks on a PC without an NVIDIA GPU, where the local language model is slow
+# (`dictation_hook_timeout_s`). Every other caller keeps `HOOK_TIMEOUT_S`.
+HOOK_TIMEOUT_CPU_S = 6.0
 # A selection command may wait for a local language model; nobody types meanwhile and the core polish allows longer.
 SELECTION_COMMAND_TIMEOUT_S = 15.0
 # Extra time per text for `display_text`, which is called for every cue of a subtitle export.
@@ -388,6 +391,18 @@ def _start_call(fn: Callable[..., Any], *args: Any) -> tuple[threading.Thread, l
     return worker, outcome
 
 
+def dictation_hook_timeout_s() -> float:
+    """The limit for the hooks of one dictation (`on_command`, `protect`, `restore`, `on_dictation`):
+    `HOOK_TIMEOUT_CPU_S` without a CUDA GPU, `HOOK_TIMEOUT_S` with one.
+
+    The GPU check may probe the hardware (a "no" is cached for 30 s), so call this from a worker thread, not from
+    the event loop. An extension reads the limit that applies from here.
+    """
+    from . import config  # lazy: a patch of `nexusvox.config.cuda_available` has to reach this call
+
+    return HOOK_TIMEOUT_S if config.cuda_available() else HOOK_TIMEOUT_CPU_S
+
+
 def _valid_id(value: object) -> bool:
     return isinstance(value, str) and _ID_PATTERN.fullmatch(value) is not None
 
@@ -693,6 +708,13 @@ class ExtensionRegistry:
     def has_command_hook(self) -> bool:
         """True when any loaded extension overrides `on_command`; with none, asking costs nothing."""
         return any(type(e).on_command is not Extension.on_command for e in self.extensions)
+
+    def has_dictation_hooks(self) -> bool:
+        """True when any loaded extension overrides a hook of the dictation path (`on_command`, `protect`,
+        `on_dictation`): only then does the dictation's hook budget matter."""
+        return any(
+            self._overrides_hook(e, hook) for e in self.extensions for hook in ("on_command", "protect", "on_dictation")
+        )
 
     def has_protect_hook(self) -> bool:
         """True when any loaded extension overrides `protect`; with none, asking costs nothing."""

@@ -197,6 +197,7 @@ header h1 {
   transition: background 0.15s;
 }
 
+.tab[hidden] { display: none; } /* `display: flex` above would otherwise beat `hidden` (the Review tab) */
 .tab:hover { color: var(--text); background: var(--surface2); }
 .tab.active { color: var(--text); background: var(--accent-glow); }
 .tab.active::before { background: var(--accent-light); }

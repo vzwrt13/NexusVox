@@ -17,5 +17,6 @@ class AudioConfig:
 class DatabaseConfig:
     path: str = "nexusvox.db"
     audio_dir: str = "audio"
-    # Keep a WAV of every recording next to the database (the Review tab needs it).
-    store_audio: bool = True
+    # Keep a WAV of every dictation next to the database (the Review tab needs it). Off for a new installation (the
+    # template says so); `load_config` reads a file without this key as on, so an update never changes it.
+    store_audio: bool = False

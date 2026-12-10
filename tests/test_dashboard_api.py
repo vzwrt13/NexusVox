@@ -868,16 +868,16 @@ def test_set_hotkey_binding_rejects_unusable(flask_client):
 
 
 def test_set_store_audio(flask_client):
-    assert flask_client.get("/api/settings").get_json()["store_audio"] is True
+    assert flask_client.get("/api/settings").get_json()["store_audio"] is False  # a new installation keeps none
     resp = flask_client.post(
         "/api/settings/store-audio",
-        data=json.dumps({"enabled": False}),
+        data=json.dumps({"enabled": True}),
         content_type="application/json",
     )
 
     assert resp.status_code == 200
-    assert resp.get_json()["store_audio"] is False
-    assert flask_client.get("/api/settings").get_json()["store_audio"] is False
+    assert resp.get_json()["store_audio"] is True
+    assert flask_client.get("/api/settings").get_json()["store_audio"] is True
 
 
 def test_get_voice_commands_includes_structural(flask_client):

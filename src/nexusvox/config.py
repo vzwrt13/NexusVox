@@ -600,6 +600,8 @@ def load_config(path: Path | None = None) -> Config:
         database=DatabaseConfig(
             path=resolve_data_path(db_data.get("path", "nexusvox.db")),
             audio_dir=db_data.get("audio_dir", "audio"),
+            # A missing key is on: an installation older than the new default keeps what it did. The template, which
+            # a new installation starts from, says false.
             store_audio=_strict_flag(db_data, "store_audio", "database", True),
         ),
         os_commands=OSCommandsConfig(

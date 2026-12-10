@@ -1,8 +1,8 @@
 """Recordings that could not be transcribed, kept until they were transcribed again or discarded.
 
-With `[database].store_audio` on they are WAV files in the `failed` folder of the audio directory, so they outlive a
-restart. With it off nothing is written to disk: they stay in memory until the app ends. Only the newest
-`MAX_TAKES` are kept.
+They are WAV files in the `failed` folder of the audio directory, so they outlive a restart, whatever
+`[database].store_audio` says: a dictation that failed is kept until it was transcribed or discarded. Only a disk that
+refuses the file leaves one in memory until the app ends. Only the newest `MAX_TAKES` are kept.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ class FailedTakes:
         return Path(self._config.path).resolve().parent / self._config.audio_dir / FOLDER
 
     def keep(self, pcm: bytes | bytearray, sample_rate: int) -> FailedTake:
-        """Keep a recording, on disk as `store_audio` allows. A disk that refuses it leaves it in memory."""
+        """Keep a recording on disk (`store_audio` does not matter). A disk that refuses it leaves it in memory."""
         take = self._add(pcm, sample_rate)
         for old in self.takes()[MAX_TAKES:]:
             try:
@@ -70,12 +70,11 @@ class FailedTakes:
     def _add(self, pcm: bytes | bytearray, sample_rate: int) -> FailedTake:
         take_id = f"{time.time_ns() // 1_000_000:013d}-{secrets.token_hex(4)}"
         duration_ms = len(pcm) // 2 * 1000 // sample_rate
-        if self._config.store_audio:
-            try:
-                self._write(take_id, pcm, sample_rate)
-                return FailedTake(take_id, duration_ms, stored=True)
-            except OSError:
-                logger.exception("Could not write the recording to disk; keeping it in memory until the app ends")
+        try:
+            self._write(take_id, pcm, sample_rate)
+            return FailedTake(take_id, duration_ms, stored=True)
+        except OSError:
+            logger.exception("Could not write the recording to disk; keeping it in memory until the app ends")
         with self._lock:
             self._in_memory[take_id] = (bytes(pcm), sample_rate)
         return FailedTake(take_id, duration_ms, stored=False)

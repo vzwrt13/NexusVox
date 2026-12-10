@@ -5,6 +5,11 @@ const translateToggle = document.getElementById("translate-toggle");
 const hotkeyModeSelect = document.getElementById("hotkey-mode-select");
 const micGuardToggle = document.getElementById("mic-guard-toggle");
 const storeAudioToggle = document.getElementById("store-audio-toggle");
+const reviewTabButton = document.getElementById("review-tab-button");
+const storedAudioSummary = document.getElementById("stored-audio-summary");
+const storedAudioResult = document.getElementById("stored-audio-result");
+const storedAudioActions = document.getElementById("stored-audio-actions");
+const storedAudioDelete = document.getElementById("stored-audio-delete");
 const logFullTextToggle = document.getElementById("log-full-text-toggle");
 const showPipToggle = document.getElementById("show-pip-toggle");
 const openLogFolderButton = document.getElementById("open-log-folder");
@@ -224,7 +229,100 @@ async function loadTranslatorStatus() {
   }
 }
 micGuardToggle.addEventListener("change", () => postSetting("/api/settings/mic-guard", { enabled: micGuardToggle.checked }));
-storeAudioToggle.addEventListener("change", () => postSetting("/api/settings/store-audio", { enabled: storeAudioToggle.checked }));
+// The Review tab plays stored audio, so it shows while storing is on or some audio is left (the server says which).
+function applyReviewTab(show) {
+  reviewTabButton.hidden = !show;
+  // The tab being open while it goes away would leave an empty page: Home instead.
+  if (!show && reviewTabButton.classList.contains("active")) activateTab("home");
+}
+
+storeAudioToggle.addEventListener("change", async () => {
+  try {
+    const r = await postSetting("/api/settings/store-audio", { enabled: storeAudioToggle.checked });
+    const s = await r.json();
+    if (!r.ok || s.error) throw new Error(s.error || "HTTP " + r.status);
+    rememberSettings(s);
+    applyReviewTab(s.review_tab);
+  } catch (err) {
+    console.error("Store audio could not be saved:", err);
+    showNotice(storeAudioToggle, "down", "Could not save this setting.");
+    storeAudioToggle.checked = !storeAudioToggle.checked;
+  }
+});
+
+// ── Delete stored dictation audio ────────────────────────────────────
+function showStoredAudio(stored) {
+  if (stored.unreachable) {
+    storedAudioSummary.textContent = "The audio folder cannot be reached (is its drive connected?).";
+    storedAudioDelete.disabled = true;
+    return;
+  }
+  const files = stored.files || 0;
+  const gone = stored.missing || 0; // dictations that still name a file that is no longer there
+  let text = files
+    ? `${files} ${files === 1 ? "file" : "files"}, ${formatFileSize(stored.bytes || 0)} stored.`
+    : "No dictation audio is stored.";
+  if (gone) text += ` ${gone} ${gone === 1 ? "dictation names" : "dictations name"} an audio file that is gone; deleting clears that.`;
+  storedAudioSummary.textContent = text;
+  storedAudioDelete.disabled = !files && !gone;
+}
+
+async function loadStoredAudio() {
+  try {
+    showStoredAudio(await api("/api/settings/stored-audio"));
+  } catch (err) {
+    console.error("The stored audio could not be counted:", err);
+    storedAudioSummary.textContent = "The stored audio could not be counted.";
+    storedAudioDelete.disabled = true;
+  }
+}
+
+function resetStoredAudioActions() {
+  storedAudioActions.replaceChildren(storedAudioDelete);
+  loadStoredAudio();
+}
+
+// The confirmation sits next to the button, never in a browser dialog.
+storedAudioDelete.addEventListener("click", () => {
+  storedAudioResult.hidden = true;
+  const ask = Object.assign(document.createElement("span"), {
+    className: "upload-delete-ask",
+    textContent: "Delete this audio? This cannot be undone.",
+  });
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "btn btn-ghost btn-sm upload-delete-btn";
+  confirm.textContent = "Delete";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-sm";
+  cancel.textContent = "Cancel";
+  cancel.addEventListener("click", resetStoredAudioActions);
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = cancel.disabled = true;
+    let text;
+    try {
+      const r = await postSetting("/api/settings/stored-audio/delete", {});
+      const body = await r.json();
+      if (body.error && body.deleted === undefined) {
+        text = body.error; // a refusal says why (the audio folder is out of reach)
+      } else {
+        text = body.failed
+          ? `${body.failed} ${body.failed === 1 ? "file" : "files"} could not be deleted.`
+          : `Deleted ${body.deleted} ${body.deleted === 1 ? "file" : "files"} (${formatFileSize(body.bytes)}).`;
+        applyReviewTab(storeAudioToggle.checked || body.files > 0);
+      }
+    } catch (err) {
+      console.error("The stored audio could not be deleted:", err);
+      text = "The stored audio could not be deleted.";
+    }
+    resetStoredAudioActions();
+    storedAudioResult.textContent = text;
+    storedAudioResult.hidden = false;
+  });
+  storedAudioActions.replaceChildren(ask, confirm, cancel);
+  confirm.focus();
+});
 logFullTextToggle.addEventListener("change", () => postSetting("/api/settings/log-full-text", { enabled: logFullTextToggle.checked }));
 showPipToggle.addEventListener("change", async () => {
   const on = showPipToggle.checked;
@@ -573,10 +671,22 @@ async function saveMicrophone(select) {
 
 microphoneSelects[0].addEventListener("change", () => saveMicrophone(microphoneSelects[0]));
 
+// Settles when the page start has read `/api/settings` and decided on the Review tab, or failed to (never rejects).
+let markSettingsRead = () => {};
+const settingsRead = new Promise((resolve) => { markSettingsRead = resolve; });
+
 async function loadSettings() {
   pollUpdate(); // a download started before the page was reloaded keeps running on the server: show it again
-  const s = await api("/api/settings");
+  let s;
+  try {
+    s = await api("/api/settings");
+  } catch (err) {
+    markSettingsRead();
+    throw err;
+  }
   lastSettings = s;
+  applyReviewTab(s.review_tab);
+  markSettingsRead();
   translateToggle.checked = s.translate_enabled;
   hotkeyModeSelect.value = s.hotkey_mode;
   renderHotkey(s);

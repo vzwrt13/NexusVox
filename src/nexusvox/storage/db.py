@@ -221,6 +221,28 @@ class Database:
                 row.audio_path = audio_path
                 session.commit()
 
+    def has_dictation_audio(self) -> bool:
+        """Whether any dictation still points to a stored audio file."""
+        with self._session_factory() as session:
+            return session.query(Transcription.id).filter(Transcription.audio_path.isnot(None)).first() is not None
+
+    def dictation_audio_paths(self) -> list[tuple[int, str]]:
+        """``(id, audio_path)`` of every dictation that points to a stored audio file."""
+        with self._session_factory() as session:
+            rows = session.query(Transcription.id, Transcription.audio_path).filter(
+                Transcription.audio_path.isnot(None)
+            )
+            return [(row[0], row[1]) for row in rows]
+
+    def clear_audio_paths(self, ids: list[int]) -> None:
+        """Forget the audio file of these dictations; the rows (text, review, correction) stay."""
+        with self._session_factory() as session:
+            for start in range(0, len(ids), 500):  # SQLite caps the variables of one statement
+                session.query(Transcription).filter(Transcription.id.in_(ids[start : start + 500])).update(
+                    {Transcription.audio_path: None}, synchronize_session=False
+                )
+            session.commit()
+
     def get_last_transcription_id(self) -> int | None:
         """Return the id of the most recent transcription."""
         with self._session_factory() as session:

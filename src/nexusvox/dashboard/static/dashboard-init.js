@@ -32,9 +32,16 @@ document.addEventListener("keydown", (e) => { if (!e.altKey) guardHistory(); }, 
 
 document.addEventListener("DOMContentLoaded", () => {
   featuresReady = loadFeatures();
-  // Before the tab loaders: extensions and the hash live in core, so a tab file that failed cannot take them along.
-  Promise.all([featuresReady, loadExtensions()]).then(restoreTabFromHash).finally(markHistoryReady);
-  settingsReady = loadSettings();
+  // Before the tab loaders: extensions and the hash live in core, so a tab file that failed cannot take them along
+  // (the settings script is one of them: without it nothing below may throw before the tabs are restored).
+  settingsReady = typeof loadSettings === "function" ? loadSettings() : Promise.resolve();
+  // Only a link to the Review tab waits for `/api/settings` (it decides whether that tab shows), for two seconds at
+  // most; every other page starts at once, so a slow or locked database leaves no tab empty.
+  const reviewKnown =
+    window.location.hash.startsWith("#review") && typeof settingsRead !== "undefined"
+      ? Promise.race([settingsRead, new Promise((resolve) => setTimeout(resolve, 2000))])
+      : Promise.resolve();
+  Promise.all([featuresReady, loadExtensions(), reviewKnown]).then(restoreTabFromHash).finally(markHistoryReady);
   loadMeetingSettings();
   openSetupOnFreshInstall();
 });

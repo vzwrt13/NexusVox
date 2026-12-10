@@ -712,16 +712,33 @@ def test_validate_hotkey():
     assert validate_hotkey(["meta"], "a") is not None
 
 
-def test_store_audio_defaults_on_and_roundtrips(tmp_path):
+def test_store_audio_roundtrips(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text('[database]\npath = "x.db"\n')
-    assert load_config(path).database.store_audio is True
     path.write_text('[database]\npath = "x.db"\nstore_audio = false\n')
     cfg = load_config(path)
     assert cfg.database.store_audio is False
     save_config(cfg, path)
     assert "store_audio = false" in path.read_text()
     assert load_config(path).database.store_audio is False
+
+
+def test_a_new_installation_stores_no_dictation_audio(tmp_path):
+    path = tmp_path / "config.toml"  # no file: the first run copies the template
+    cfg = load_config(path)
+    assert path.exists() and cfg.database.store_audio is False
+    assert DatabaseConfig().store_audio is False
+    assert cfg.meeting.store_audio is True  # meetings have their own switch and stay as they were
+
+
+def test_an_older_config_without_the_key_keeps_storing_audio(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text('[database]\npath = "x.db"\n')
+    assert load_config(path).database.store_audio is True
+    path.write_text('[general]\nlog_level = "INFO"\n')  # no [database] section at all
+    cfg = load_config(path)
+    assert cfg.database.store_audio is True
+    save_config(cfg, path)  # saving writes the value down, so a later load cannot read it differently
+    assert "store_audio = true" in path.read_text()
 
 
 def test_os_control_defaults_load_and_roundtrip(tmp_path):

@@ -281,16 +281,14 @@ storedAudioDelete.addEventListener("click", () => {
     className: "upload-delete-ask",
     textContent: "Delete this audio? This cannot be undone.",
   });
-  const confirm = Object.assign(document.createElement("button"), {
-    type: "button",
-    className: "btn btn-ghost btn-sm upload-delete-btn",
-    textContent: "Delete",
-  });
-  const cancel = Object.assign(document.createElement("button"), {
-    type: "button",
-    className: "btn btn-ghost btn-sm",
-    textContent: "Cancel",
-  });
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.className = "btn btn-ghost btn-sm upload-delete-btn";
+  confirm.textContent = "Delete";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "btn btn-ghost btn-sm";
+  cancel.textContent = "Cancel";
   cancel.addEventListener("click", resetStoredAudioActions);
   confirm.addEventListener("click", async () => {
     confirm.disabled = cancel.disabled = true;

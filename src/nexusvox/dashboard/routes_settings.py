@@ -209,6 +209,15 @@ def register(app: Flask, api: DashboardAPI) -> None:
         data = _json_object()
         return jsonify(api.set_store_audio(_switch(data, True)))
 
+    @app.route("/api/settings/stored-audio")
+    def get_stored_audio():
+        return jsonify(api.get_stored_audio())
+
+    @app.route("/api/settings/stored-audio/delete", methods=["POST"])
+    def delete_stored_audio():
+        resp = api.delete_stored_audio()
+        return jsonify(resp), (500 if "error" in resp else 200)
+
     @app.route("/api/settings/translate", methods=["POST"])
     def set_translate():
         data = _json_object()

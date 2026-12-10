@@ -21,7 +21,7 @@
       <button class="tab" data-tab="analytics">Analytics</button>
       <button class="tab" data-tab="edit" data-feature="flag_command" hidden>Edit</button>
       <button class="tab" data-tab="recordings">Recordings</button>
-      <button class="tab" data-tab="review">Review</button>
+      <button class="tab" id="review-tab-button" data-tab="review" hidden>Review</button>
       <button class="tab tab-dev" data-tab="dev" data-feature="dev_tab" hidden>Dev</button>
     </nav>
     <nav class="tabs tabs-footer">
@@ -221,7 +221,7 @@
               <div id="dict-list" class="dict-list vocab-scroll"></div>
             </div>
           </div>
-          <p class="settings-hint">Tip: correcting a recording in the Review tab suggests entries automatically.</p>
+          <p class="settings-hint">Tip: with Store Audio Recordings on, correcting a recording in the Review tab suggests entries automatically.</p>
 
           <div class="setting-row" style="margin-top: 16px;">
             <div class="setting-info">
@@ -562,12 +562,24 @@
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3>Store Audio Recordings</h3>
-            <p>Keeps a WAV file of every recording next to the database (<code>audio/</code>) so you can play it back in the Review tab. Off: only the transcript is saved, nothing is written to disk for the audio. Recordings already stored stay.</p>
+            <p>Keeps a WAV file of every dictation next to the database (<code>audio/</code>, about 115 MB per hour of dictation) so you can play it back in the Review tab, which shows only while this is on or stored audio is left. Off: only the transcript is saved. Audio already stored stays until you delete it below.</p>
           </div>
           <label class="toggle">
             <input type="checkbox" id="store-audio-toggle">
             <span class="toggle-slider"></span>
           </label>
+        </div>
+
+        <div class="setting-row" style="margin-top: 16px;">
+          <div class="setting-info">
+            <h3>Delete stored dictation audio</h3>
+            <p id="stored-audio-summary" role="status">Checking the stored audio...</p>
+            <p>Deletes only the audio files of your dictations. Texts, history, meetings, uploads and flagged corrections stay.</p>
+            <p id="stored-audio-result" class="settings-hint" role="status" hidden></p>
+          </div>
+          <div class="log-actions" id="stored-audio-actions">
+            <button type="button" class="btn btn-ghost" id="stored-audio-delete" disabled>Delete stored audio</button>
+          </div>
         </div>
 
         <div class="setting-row" style="margin-top: 16px;">

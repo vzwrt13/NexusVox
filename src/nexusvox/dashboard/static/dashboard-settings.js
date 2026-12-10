@@ -5,6 +5,11 @@ const translateToggle = document.getElementById("translate-toggle");
 const hotkeyModeSelect = document.getElementById("hotkey-mode-select");
 const micGuardToggle = document.getElementById("mic-guard-toggle");
 const storeAudioToggle = document.getElementById("store-audio-toggle");
+const reviewTabButton = document.getElementById("review-tab-button");
+const storedAudioSummary = document.getElementById("stored-audio-summary");
+const storedAudioResult = document.getElementById("stored-audio-result");
+const storedAudioActions = document.getElementById("stored-audio-actions");
+const storedAudioDelete = document.getElementById("stored-audio-delete");
 const logFullTextToggle = document.getElementById("log-full-text-toggle");
 const showPipToggle = document.getElementById("show-pip-toggle");
 const openLogFolderButton = document.getElementById("open-log-folder");
@@ -224,7 +229,91 @@ async function loadTranslatorStatus() {
   }
 }
 micGuardToggle.addEventListener("change", () => postSetting("/api/settings/mic-guard", { enabled: micGuardToggle.checked }));
-storeAudioToggle.addEventListener("change", () => postSetting("/api/settings/store-audio", { enabled: storeAudioToggle.checked }));
+// The Review tab plays stored audio, so it shows while storing is on or some audio is left (the server says which).
+function applyReviewTab(show) {
+  reviewTabButton.hidden = !show;
+  // The tab being open while it goes away would leave an empty page: Home instead.
+  if (!show && reviewTabButton.classList.contains("active")) activateTab("home");
+}
+
+storeAudioToggle.addEventListener("change", async () => {
+  try {
+    const r = await postSetting("/api/settings/store-audio", { enabled: storeAudioToggle.checked });
+    const s = await r.json();
+    if (!r.ok || s.error) throw new Error(s.error || "HTTP " + r.status);
+    rememberSettings(s);
+    applyReviewTab(s.review_tab);
+  } catch (err) {
+    console.error("Store audio could not be saved:", err);
+    showNotice(storeAudioToggle, "down", "Could not save this setting.");
+    storeAudioToggle.checked = !storeAudioToggle.checked;
+  }
+});
+
+// ── Delete stored dictation audio ────────────────────────────────────
+function showStoredAudio(stored) {
+  const files = stored.files || 0;
+  storedAudioSummary.textContent = files
+    ? `${files} ${files === 1 ? "file" : "files"}, ${formatFileSize(stored.bytes || 0)} stored.`
+    : "No dictation audio is stored.";
+  storedAudioDelete.disabled = !files;
+}
+
+async function loadStoredAudio() {
+  try {
+    showStoredAudio(await api("/api/settings/stored-audio"));
+  } catch (err) {
+    console.error("The stored audio could not be counted:", err);
+    storedAudioSummary.textContent = "The stored audio could not be counted.";
+    storedAudioDelete.disabled = true;
+  }
+}
+
+function resetStoredAudioActions() {
+  storedAudioActions.replaceChildren(storedAudioDelete);
+  loadStoredAudio();
+}
+
+// The confirmation sits next to the button, never in a browser dialog.
+storedAudioDelete.addEventListener("click", () => {
+  storedAudioResult.hidden = true;
+  const ask = Object.assign(document.createElement("span"), {
+    className: "upload-delete-ask",
+    textContent: "Delete this audio? This cannot be undone.",
+  });
+  const confirm = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "btn btn-ghost btn-sm upload-delete-btn",
+    textContent: "Delete",
+  });
+  const cancel = Object.assign(document.createElement("button"), {
+    type: "button",
+    className: "btn btn-ghost btn-sm",
+    textContent: "Cancel",
+  });
+  cancel.addEventListener("click", resetStoredAudioActions);
+  confirm.addEventListener("click", async () => {
+    confirm.disabled = cancel.disabled = true;
+    let text;
+    try {
+      const r = await postSetting("/api/settings/stored-audio/delete", {});
+      const body = await r.json();
+      if (body.error && body.deleted === undefined) throw new Error(body.error);
+      text = body.failed
+        ? `${body.failed} ${body.failed === 1 ? "file" : "files"} could not be deleted.`
+        : `Deleted ${body.deleted} ${body.deleted === 1 ? "file" : "files"} (${formatFileSize(body.bytes)}).`;
+      applyReviewTab(storeAudioToggle.checked || body.files > 0);
+    } catch (err) {
+      console.error("The stored audio could not be deleted:", err);
+      text = "The stored audio could not be deleted.";
+    }
+    resetStoredAudioActions();
+    storedAudioResult.textContent = text;
+    storedAudioResult.hidden = false;
+  });
+  storedAudioActions.replaceChildren(ask, confirm, cancel);
+  confirm.focus();
+});
 logFullTextToggle.addEventListener("change", () => postSetting("/api/settings/log-full-text", { enabled: logFullTextToggle.checked }));
 showPipToggle.addEventListener("change", async () => {
   const on = showPipToggle.checked;
@@ -597,6 +686,7 @@ async function loadSettings() {
   loadLlmStatus();
   micGuardToggle.checked = s.mic_guard_enabled;
   storeAudioToggle.checked = s.store_audio;
+  applyReviewTab(s.review_tab);
   logFullTextToggle.checked = s.log_full_text;
   showPipToggle.checked = s.show_pip;
   setShowPip(s.show_pip);

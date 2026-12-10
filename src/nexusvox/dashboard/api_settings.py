@@ -99,6 +99,8 @@ class SettingsMixin(DashboardState):
             "feedback_mode": self._config.feedback.mode,
             "feedback_modes": list(FEEDBACK_MODES),
             "store_audio": self._config.database.store_audio,
+            # The Review tab needs audio to play: it shows while storing is on or some dictation audio is left.
+            "review_tab": self._config.database.store_audio or self._has_dictation_audio(),
             "log_full_text": self._config.log_full_text,
             "show_pip": self._config.show_pip,
             "app_version": __version__,
@@ -634,6 +636,61 @@ class SettingsMixin(DashboardState):
         self._config.database.store_audio = enabled
         save_config(self._config)
         return self.get_settings()
+
+    def _has_dictation_audio(self) -> bool:
+        try:
+            return self._db is not None and self._db.has_dictation_audio()
+        except Exception:  # a database that cannot be read must not take the whole settings page down
+            logger.exception("Could not check for stored dictation audio")
+            return True  # keep the tab: hiding it would hide audio that may be there
+
+    def get_stored_audio(self) -> dict:
+        """How many dictation audio files are stored and how much space they take (files that are gone count 0)."""
+        if self._db is None:
+            return {"files": 0, "bytes": 0}
+        files = size = 0
+        root = self._db_dir()
+        for _, relative in self._db.dictation_audio_paths():
+            try:
+                size += (root / relative).stat().st_size
+                files += 1
+            except OSError:
+                continue
+        return {"files": files, "bytes": size}
+
+    def delete_stored_audio(self) -> dict:
+        """Delete the audio of every dictation. Texts, history, meetings, uploads and corrections stay.
+
+        Only files that a dictation row names, inside the database folder, are removed (never the kept recordings
+        of a failed take). A row whose file is gone, or was deleted here, stops pointing to it; one whose file
+        could not be deleted keeps its path, so nothing points to a missing file and no file is left unnamed.
+        """
+        if self._db is None:
+            return {"ok": False, "error": "DB not available"}
+        root = self._db_dir()
+        cleared: list[int] = []
+        files = size = failed = 0
+        for tid, relative in self._db.dictation_audio_paths():
+            path = (root / relative).resolve()
+            if not path.is_relative_to(root):
+                logger.warning("Left a stored audio path outside the data folder alone (row %d)", tid)
+                failed += 1
+                continue
+            try:
+                try:
+                    file_size = path.stat().st_size
+                except FileNotFoundError:
+                    file_size = None
+                if file_size is not None:
+                    path.unlink()
+                    files += 1
+                    size += file_size
+                cleared.append(tid)
+            except OSError:
+                logger.exception("Could not delete the stored audio of dictation %d", tid)
+                failed += 1
+        self._db.clear_audio_paths(cleared)
+        return {"ok": failed == 0, "deleted": files, "bytes": size, "failed": failed, **self.get_stored_audio()}
 
     def set_translate_enabled(self, enabled: bool) -> dict:
         self._config.translator.enabled = enabled

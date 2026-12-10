@@ -24,7 +24,7 @@ The ctypes `INPUT` struct union **must** include `MOUSEINPUT` (not just `KEYBDIN
 
 ## Audio Persistence
 
-Each recording saved as 16kHz mono WAV in the configurable `audio/` directory alongside the database, unless `[database].store_audio` is false (`App._store_audio` checks the flag per recording, so the dashboard toggle is live; the transcript row is saved either way with `audio_path` NULL, which the Review queue already filters out). Enables batch review with playback in the dashboard Review/Edit tabs.
+Each recording saved as 16kHz mono WAV in the configurable `audio/` directory alongside the database, unless `[database].store_audio` is false (`App._store_audio` checks the flag per recording, so the dashboard toggle is live; the transcript row is saved either way with `audio_path` NULL, which the Review queue already filters out). Enables batch review with playback in the dashboard Review/Edit tabs. The flag is off in the config template, so a new installation keeps no dictation audio (about 115 MB per hour); `load_config` still reads a file without the key as on, so an update changes nothing and deletes nothing. *Settings > Privacy > Delete stored dictation audio* (`DashboardAPI.delete_stored_audio`) removes the files that dictation rows name (inside the database folder only), sets those rows' `audio_path` to NULL and leaves texts, flags, corrections, meetings, uploads and the `failed` folder alone. A file that cannot be deleted keeps its row's path.
 
 ## Failed Transcriptions
 

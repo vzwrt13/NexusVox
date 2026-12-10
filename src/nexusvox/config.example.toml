@@ -124,10 +124,13 @@ model_name = "custom-server"
 path = "nexusvox.db"
 # Directory for saved audio recordings (relative to database path)
 audio_dir = "audio"
-# Keep a WAV file of every recording (needed for playback in the Review tab).
+# Keep a WAV file of every dictation (about 115 MB per hour of dictation), so the Review tab can play it back.
+# Off for a new installation: only the transcript is saved, and the Review tab stays hidden until this is on.
+# A config.toml without this key counts as on (an installation from before this default keeps what it did).
 # Also switchable in the dashboard Settings tab. Transcripts are saved either way.
-# Off: a dictation that could not be transcribed is kept in memory only, until NexusVox ends.
-store_audio = true
+# Off: a dictation that could not be transcribed is kept in memory only, until it was transcribed again
+# or NexusVox ends.
+store_audio = false
 
 [experimental]
 # Features that are not part of v1. Each is hidden and cannot be triggered while it is false;

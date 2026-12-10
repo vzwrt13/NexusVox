@@ -259,6 +259,7 @@ function activateTab(name, { keepScroll = false } = {}) {
   if (name === "settings") {
     loadMeetingSettings();
     loadMicrophones();
+    loadStoredAudio();
     // Defined in dashboard-extension-ui.js; the tab and the hash must work even when that file did not run.
     if (typeof openShownSettingsExtensions === "function") openShownSettingsExtensions();
   }

@@ -170,8 +170,10 @@ model_name = "custom-server"
 path = "nexusvox.db"
 # Directory for saved audio recordings (relative to database path)
 audio_dir = "audio"
-# Keep a WAV file of every recording (needed for playback in the Review tab)
-store_audio = true
+# Keep a WAV file of every dictation (about 115 MB per hour) so the Review tab can play it back.
+# Off for a new installation: only the transcript is saved and the Review tab stays hidden.
+# A config.toml from before this default, without the key, counts as on.
+store_audio = false
 
 [voice_commands]
 # Enable voice command text formatting substitutions

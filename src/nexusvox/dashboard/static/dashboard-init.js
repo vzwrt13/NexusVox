@@ -33,8 +33,9 @@ document.addEventListener("keydown", (e) => { if (!e.altKey) guardHistory(); }, 
 document.addEventListener("DOMContentLoaded", () => {
   featuresReady = loadFeatures();
   // Before the tab loaders: extensions and the hash live in core, so a tab file that failed cannot take them along.
-  Promise.all([featuresReady, loadExtensions()]).then(restoreTabFromHash).finally(markHistoryReady);
+  // The settings decide whether the Review tab shows, so a link to it waits for them (a failed load leaves it hidden).
   settingsReady = loadSettings();
+  Promise.all([featuresReady, loadExtensions(), settingsReady.catch(() => {})]).then(restoreTabFromHash).finally(markHistoryReady);
   loadMeetingSettings();
   openSetupOnFreshInstall();
 });

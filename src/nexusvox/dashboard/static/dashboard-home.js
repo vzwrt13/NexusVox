@@ -14,8 +14,15 @@ const HOME_TIPS = [
 ];
 let homeTipIndex = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000) % HOME_TIPS.length;
 
+// The tip about Review stays out while the tab is hidden (nothing stored to review).
+function homeTips() {
+  const reviewHidden = document.getElementById("review-tab-button").hidden;
+  return reviewHidden ? HOME_TIPS.filter((tip) => !tip.startsWith("Review ")) : HOME_TIPS;
+}
+
 function showHomeTip() {
-  document.getElementById("home-tip-text").textContent = HOME_TIPS[homeTipIndex];
+  const tips = homeTips();
+  document.getElementById("home-tip-text").textContent = tips[homeTipIndex % tips.length];
 }
 
 function nextHomeTip() {

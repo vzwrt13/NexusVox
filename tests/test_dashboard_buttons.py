@@ -162,8 +162,11 @@ def test_every_text_field_shares_one_zero_specificity_style():
     ):
         rule = re.search(r"(?m)^:where\(:is\(.*\)" + re.escape(state) + r"\s*\{([^}]*)\}", _CSS)
         assert rule and declaration in rule.group(1), state
-    # The global focus ring skips the fields, which draw their own violet border and glow.
-    assert re.search(r"(?m)^:focus-visible:not\(:where\(", _CSS)
+    # The focus ring of the page stays on the fields: the zero-specificity border and glow can lose to an
+    # extension's own class, the outline must not (and it survives forced colours).
+    assert re.search(r"(?m)^:focus-visible\s*\{[^}]*outline: 2px solid", _CSS)
+    focus = re.search(r"(?m)^:where\(:is\(.*\):focus\)\s*\{([^}]*)\}", _CSS).group(1)
+    assert "outline" not in focus
 
 
 def test_the_text_field_classes_only_add_layout():

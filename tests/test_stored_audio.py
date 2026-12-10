@@ -1,7 +1,10 @@
 """Stored dictation audio: the Review tab shows only while there is something to review, and the audio can be
 deleted without touching texts, history, meetings, uploads or flagged corrections."""
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -17,8 +20,9 @@ from nexusvox.storage.models import FileTranscription, Transcription
 def make_client(tmp_path, db, session_factory, no_config_save):
     """`make_client(store_audio=...)`: a dashboard client whose data folder is the test's own temp folder."""
 
-    def make(store_audio: bool):
-        config = Config(database=DatabaseConfig(path=str(tmp_path / "test.db"), store_audio=store_audio))
+    def make(store_audio: bool, audio_dir: str = "audio"):
+        database = DatabaseConfig(path=str(tmp_path / "test.db"), store_audio=store_audio, audio_dir=audio_dir)
+        config = Config(database=database)
         app = _create_app(DashboardAPI(session_factory, config, db=db))
         app.config["TESTING"] = True
         return app.test_client()
@@ -63,6 +67,8 @@ def test_the_page_starts_with_the_review_tab_hidden_and_says_what_the_setting_is
     html = (STATIC / "index.html").read_text(encoding="utf-8")
 
     assert re.search(r'<button[^>]*id="review-tab-button"[^>]*\bhidden\b', html)
+    # `.tab { display: flex }` would otherwise beat the attribute and leave the tab in the sidebar
+    assert re.search(r"^\.tab\[hidden\]\s*\{\s*display:\s*none;", (STATIC / "style.css").read_text("utf-8"), re.M)
     assert "Review tab, which shows only while this is on or stored audio is left" in html
 
 
@@ -70,7 +76,8 @@ def test_a_link_to_the_hidden_review_tab_waits_for_the_settings_and_then_leads_h
     init = (STATIC / "dashboard-init.js").read_text(encoding="utf-8")
     core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
 
-    assert "settingsReady.catch" in init  # the tab hash is read after the settings decided on the tab
+    # the tab hash is read once `/api/settings` decided on the tab, not after every list the settings load fetches
+    assert "settingsRead]" in init and "settingsReady.catch" not in init
     assert "if (!btn || !panel || btn.hidden) return false;" in core  # a hidden tab is not opened ...
     assert 'activateTab("home")' in core  # ... and the hash restore falls back to Home
 
@@ -81,7 +88,8 @@ def test_the_count_is_files_and_size_of_what_exists(make_client, db, tmp_path):
     gone, wav = _store(db, tmp_path, "gone", 999)
     wav.unlink()
 
-    assert make_client(False).get("/api/settings/stored-audio").get_json() == {"files": 2, "bytes": 350}
+    # the dictation whose file is gone is counted apart: the deletion clears its name
+    assert make_client(False).get("/api/settings/stored-audio").get_json() == {"files": 2, "bytes": 350, "missing": 1}
 
 
 def test_deleting_removes_only_dictation_audio(make_client, db, session_factory, tmp_path):
@@ -169,3 +177,93 @@ def test_a_path_outside_the_data_folder_is_never_deleted(make_client, db, sessio
 
     assert outside.read_bytes() == b"not ours" and body["failed"] == 1
     assert _audio_path(session_factory, record.id) is not None
+
+
+def test_dictations_naming_files_that_are_gone_can_be_cleared(make_client, db, session_factory, tmp_path):
+    first, first_wav = _store(db, tmp_path, "first")
+    second, second_wav = _store(db, tmp_path, "second")
+    first_wav.unlink()
+    second_wav.unlink()  # a user emptied the audio folder by hand
+    client = make_client(False)
+
+    assert client.get("/api/settings").get_json()["review_tab"] is True  # the rows still name audio
+    assert client.get("/api/settings/stored-audio").get_json() == {"files": 0, "bytes": 0, "missing": 2}
+
+    body = client.post("/api/settings/stored-audio/delete").get_json()
+
+    assert body["ok"] is True and body["deleted"] == 0 and body["missing"] == 0
+    assert [_audio_path(session_factory, tid) for tid in (first, second)] == [None, None]
+    assert client.get("/api/settings").get_json()["review_tab"] is False
+
+
+def test_the_delete_button_is_on_while_a_dictation_names_a_missing_file():
+    settings = (STATIC / "dashboard-settings.js").read_text(encoding="utf-8")
+
+    assert "storedAudioDelete.disabled = !files && !gone;" in settings
+
+
+def test_audio_in_a_folder_outside_the_database_folder_is_deleted(make_client, db, session_factory, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    record = db.save_transcription("far away", "en", 500)
+    wav = outside / f"{record.id}_1.wav"
+    wav.write_bytes(b"x" * 40)
+    db.update_audio_path(record.id, str(wav))  # an absolute `audio_dir` stores absolute paths
+    client = make_client(False, audio_dir=str(outside))
+
+    assert client.get("/api/settings/stored-audio").get_json()["files"] == 1
+    body = client.post("/api/settings/stored-audio/delete").get_json()
+
+    assert body["ok"] is True and body["deleted"] == 1 and not wav.exists()
+    assert _audio_path(session_factory, record.id) is None
+
+
+def test_a_kept_failed_take_is_never_dictation_audio(make_client, db, session_factory, tmp_path):
+    record = db.save_transcription("odd", "en", 500)
+    take = tmp_path / "audio" / "failed" / "1700000000000-deadbeef.wav"
+    take.parent.mkdir(parents=True)
+    take.write_bytes(b"kept take")
+    db.update_audio_path(record.id, "audio/failed/" + take.name)
+
+    body = make_client(False).post("/api/settings/stored-audio/delete").get_json()
+
+    assert take.read_bytes() == b"kept take" and body["failed"] == 1
+
+
+def test_a_failed_save_leaves_the_live_setting_as_it_was(make_client, db, patch_api):
+    def refuse(config, path=None):
+        raise PermissionError("config.toml is locked")
+
+    patch_api("save_config", refuse)
+    client = make_client(False)
+
+    with pytest.raises(PermissionError):
+        client.post("/api/settings/store-audio", json={"enabled": True})
+
+    # dictations read the live value, so a switch that shows off must mean off
+    assert client.get("/api/settings").get_json()["store_audio"] is False
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node")
+def test_next_tip_always_moves_to_another_tip_while_the_review_tab_is_hidden():
+    source = (STATIC / "dashboard-home.js").read_text(encoding="utf-8")
+    tips = re.search(r"^const HOME_TIPS = \[.*?\n\];", source, re.S | re.M).group(0)
+    functions = "".join(
+        re.search(rf"^function {name}\(.*?^}}\n", source, re.S | re.M).group(0)
+        for name in ("homeTips", "showHomeTip", "nextHomeTip")
+    )
+    script = f"""
+      const el = {{ hidden: true, textContent: "" }};
+      const document = {{ getElementById: () => el }};
+      {tips}
+      {functions}
+      let homeTipIndex = HOME_TIPS.length - 1;
+      const shown = [];
+      for (let i = 0; i < 20; i++) {{ nextHomeTip(); shown.push(el.textContent); }}
+      console.log(JSON.stringify(shown));
+    """
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True)
+    shown = json.loads(out.stdout)
+
+    assert all(a != b for a, b in zip(shown, shown[1:], strict=False))
+    assert not any(tip.startswith("Review ") for tip in shown)

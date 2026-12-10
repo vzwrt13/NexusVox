@@ -11,6 +11,7 @@ import urllib.parse
 import webbrowser
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from .. import __version__
 from ..config import (
@@ -48,6 +49,7 @@ from ..llm import model_status as llm_model_status
 from ..llm import start_ollama as llm_start_ollama
 from ..llm import unload as llm_unload
 from ..llm import warm_up as llm_warm_up
+from ..storage.failed_takes import FOLDER as FAILED_TAKES_FOLDER
 from ..system.diagnostics import build_diagnostics
 from ..system.feedback_form import build_feedback_url
 from ..system.feedback_send import FeedbackError, app_feedback_url, build_report, render_preview, send_report
@@ -633,8 +635,13 @@ class SettingsMixin(DashboardState):
 
     def set_store_audio(self, enabled: bool) -> dict:
         """Checked by the app on every recording, so this is live."""
+        previous = self._config.database.store_audio
         self._config.database.store_audio = enabled
-        save_config(self._config)
+        try:
+            save_config(self._config)
+        except Exception:
+            self._config.database.store_audio = previous  # dictations read the live value: the switch must match it
+            raise
         return self.get_settings()
 
     def _has_dictation_audio(self) -> bool:
@@ -644,36 +651,60 @@ class SettingsMixin(DashboardState):
             logger.exception("Could not check for stored dictation audio")
             return True  # keep the tab: hiding it would hide audio that may be there
 
-    def get_stored_audio(self) -> dict:
-        """How many dictation audio files are stored and how much space they take (files that are gone count 0)."""
-        if self._db is None:
-            return {"files": 0, "bytes": 0}
-        files = size = 0
+    def _audio_roots(self) -> list[Path]:
+        """The folders a dictation's audio file may be deleted from: the database folder and the audio folder.
+
+        The audio folder is its own root because `audio_dir` can be absolute or a junction to another drive, which
+        puts the files outside the database folder.
+        """
         root = self._db_dir()
-        for _, relative in self._db.dictation_audio_paths():
+        return [root, (root / self._config.database.audio_dir).resolve()]
+
+    def _dictation_audio(self) -> list[tuple[int, Path, bool]]:
+        """``(id, resolved path, may be deleted)`` for every dictation that names an audio file."""
+        if self._db is None:
+            return []
+        roots = self._audio_roots()
+        kept_takes = roots[1] / FAILED_TAKES_FOLDER  # the safety net's recordings are not dictation audio
+        found = []
+        for tid, relative in self._db.dictation_audio_paths():
+            path = (roots[0] / relative).resolve()
+            allowed = any(path.is_relative_to(root) for root in roots) and not path.is_relative_to(kept_takes)
+            found.append((tid, path, allowed))
+        return found
+
+    def get_stored_audio(self) -> dict:
+        """The dictation audio files that exist (`files`, `bytes`) and the dictations that name a file that is gone
+        (`missing`); a deletion clears those names too."""
+        files = size = missing = 0
+        for _, path, allowed in self._dictation_audio():
             try:
-                size += (root / relative).stat().st_size
-                files += 1
+                file_size = path.stat().st_size
             except OSError:
+                missing += 1
                 continue
-        return {"files": files, "bytes": size}
+            if allowed:
+                files += 1
+                size += file_size
+        return {"files": files, "bytes": size, "missing": missing}
 
     def delete_stored_audio(self) -> dict:
         """Delete the audio of every dictation. Texts, history, meetings, uploads and corrections stay.
 
-        Only files that a dictation row names, inside the database folder, are removed (never the kept recordings
-        of a failed take). A row whose file is gone, or was deleted here, stops pointing to it; one whose file
-        could not be deleted keeps its path, so nothing points to a missing file and no file is left unnamed.
+        Only files that a dictation row names, inside the database or audio folder, are removed (never the kept
+        recordings of a failed take). A row whose file is gone, or was deleted here, stops pointing to it; one whose
+        file could not be deleted keeps its path, so nothing points to a missing file and no file is left unnamed.
         """
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
-        root = self._db_dir()
         cleared: list[int] = []
         files = size = failed = 0
-        for tid, relative in self._db.dictation_audio_paths():
-            path = (root / relative).resolve()
-            if not path.is_relative_to(root):
-                logger.warning("Left a stored audio path outside the data folder alone (row %d)", tid)
+        for tid, path, allowed in self._dictation_audio():
+            if not allowed:
+                if not path.exists():
+                    cleared.append(tid)  # nothing to delete: only the name of a file that is gone goes
+                    continue
+                logger.warning("Left a stored audio path outside the data folders alone (row %d)", tid)
                 failed += 1
                 continue
             try:

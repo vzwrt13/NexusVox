@@ -253,10 +253,13 @@ storeAudioToggle.addEventListener("change", async () => {
 // ── Delete stored dictation audio ────────────────────────────────────
 function showStoredAudio(stored) {
   const files = stored.files || 0;
-  storedAudioSummary.textContent = files
+  const gone = stored.missing || 0; // dictations that still name a file that is no longer there
+  let text = files
     ? `${files} ${files === 1 ? "file" : "files"}, ${formatFileSize(stored.bytes || 0)} stored.`
     : "No dictation audio is stored.";
-  storedAudioDelete.disabled = !files;
+  if (gone) text += ` ${gone} ${gone === 1 ? "dictation names" : "dictations name"} an audio file that is gone; deleting clears that.`;
+  storedAudioSummary.textContent = text;
+  storedAudioDelete.disabled = !files && !gone;
 }
 
 async function loadStoredAudio() {
@@ -660,10 +663,22 @@ async function saveMicrophone(select) {
 
 microphoneSelects[0].addEventListener("change", () => saveMicrophone(microphoneSelects[0]));
 
+// Settles when the page start has read `/api/settings` and decided on the Review tab, or failed to (never rejects).
+let markSettingsRead = () => {};
+const settingsRead = new Promise((resolve) => { markSettingsRead = resolve; });
+
 async function loadSettings() {
   pollUpdate(); // a download started before the page was reloaded keeps running on the server: show it again
-  const s = await api("/api/settings");
+  let s;
+  try {
+    s = await api("/api/settings");
+  } catch (err) {
+    markSettingsRead();
+    throw err;
+  }
   lastSettings = s;
+  applyReviewTab(s.review_tab);
+  markSettingsRead();
   translateToggle.checked = s.translate_enabled;
   hotkeyModeSelect.value = s.hotkey_mode;
   renderHotkey(s);
@@ -684,7 +699,6 @@ async function loadSettings() {
   loadLlmStatus();
   micGuardToggle.checked = s.mic_guard_enabled;
   storeAudioToggle.checked = s.store_audio;
-  applyReviewTab(s.review_tab);
   logFullTextToggle.checked = s.log_full_text;
   showPipToggle.checked = s.show_pip;
   setShowPip(s.show_pip);

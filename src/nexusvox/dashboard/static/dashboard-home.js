@@ -26,7 +26,7 @@ function showHomeTip() {
 }
 
 function nextHomeTip() {
-  homeTipIndex = (homeTipIndex + 1) % HOME_TIPS.length;
+  homeTipIndex = (homeTipIndex + 1) % homeTips().length;
   showHomeTip();
 }
 

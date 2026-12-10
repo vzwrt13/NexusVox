@@ -17,7 +17,15 @@ from typing import Literal
 
 from ..config import MODEL_REGISTRY, InferenceConfig
 from .diarization import diarization_timeout, format_transcript, label_words, speaker_detection_models
-from .transcriber import BaseTranscriber, SpeakerTurn, TranscriptionResult, Word, create_transcriber, pcm16_to_wav_bytes
+from .transcriber import (
+    BaseTranscriber,
+    SpeakerTurn,
+    TranscriptionResult,
+    TranscriptionTimedOut,
+    Word,
+    create_transcriber,
+    pcm16_to_wav_bytes,
+)
 
 logger = logging.getLogger("nexusvox.file_transcribe")
 
@@ -180,7 +188,8 @@ async def transcribe_file(
     diarize: bool = False,
     on_progress: Callable[..., None] | None = None,
     explain_no_speakers: bool = True,
-    cut: Literal["speech", "pauses"] | None = None,
+    cut: Literal["speech", "pauses", "short"] | None = None,
+    whole: bool = False,
 ) -> TranscriptionResult:
     """Transcribe WAV chunks via the shared transcriber factory and join results.
 
@@ -197,8 +206,13 @@ async def transcribe_file(
 
     `cut` (meetings) changes what one model call gets, see `speech_cut`: "speech" transcribes only detected speech
     (the microphone), "pauses" cuts all of the audio at pauses into pieces of at most 20 s for the Parakeet server
-    and changes nothing for other engines. Word times stay on the file's timeline. Speaker detection always gets
+    and changes nothing for other engines. "short" (a dictation transcribed again) is "pauses", except that the
+    in-process Parakeet gets detected speech in pieces, so a dictation made meanwhile waits for one piece only.
+    Word times stay on the file's timeline. Speaker detection always gets
     the whole file.
+
+    With `whole` only the complete text counts: a chunk that times out raises `TranscriptionTimedOut` at once, instead
+    of a note in the result, and each chunk gets the engine's own timeout (`take_timeout`), as a dictation does.
 
     `on_progress(stage, current, total)` is called as the work moves on: `"transcribing"` as chunk
     `current` of `total` starts (with `cut`: as a piece that ends in chunk `current` is sent), `"diarizing"` when only
@@ -230,6 +244,8 @@ async def transcribe_file(
     if wants_words:
         transcriber.word_timestamps = True
     wants_speakers = diarize and wants_words and bool(entry.get("diarization")) and transcriber.supports_diarization
+    if cut == "short":
+        cut = "speech" if getattr(transcriber, "cuts_long_audio", False) else "pauses"
     # The in-process Parakeet cuts long audio itself; Whisper and a custom server take it as it is.
     if cut == "pauses" and (
         entry.get("inprocess_engine") != "parakeet-onnx" or getattr(transcriber, "cuts_long_audio", False)
@@ -271,7 +287,9 @@ async def transcribe_file(
                     await transcriber.connect()
                     for offset in range(0, len(piece), _SEND_CHUNK_BYTES):
                         await transcriber.send_audio_chunk(piece[offset : offset + _SEND_CHUNK_BYTES])
-                    result = await transcriber.finish(timeout=120.0)
+                    result = await transcriber.finish(timeout=None if whole else 120.0)
+                if whole and not result.done:
+                    raise TranscriptionTimedOut("The transcription timed out")
                 texts.append(result.text)
 
                 # The chunk the piece starts in; with `cut` that can be an earlier one than the one just read.

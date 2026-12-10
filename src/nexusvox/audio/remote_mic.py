@@ -68,7 +68,8 @@ class RemoteMicServer:
     `on_start` returns False when NexusVox is busy (a cycle is running or the hotkey is
     held), and the phone gets `busy`. `on_stop` ends the recording; a phone that drops
     mid-recording ends it too, so a killed app never leaves NexusVox waiting. `on_cancel`
-    ends it without transcribing (the phone's button turned out to be dragged).
+    ends it without transcribing (the phone's button turned out to be dragged). `on_busy` is
+    told of a refused start, so the app can let go of a recording that waits long for its text.
     """
 
     def __init__(
@@ -78,12 +79,14 @@ class RemoteMicServer:
         on_start: Callable[[], bool],
         on_stop: Callable[[], None],
         on_cancel: Callable[[], None],
+        on_busy: Callable[[], object] | None = None,
     ) -> None:
         self._config = config
         self._source = source
         self._on_start = on_start
         self._on_stop = on_stop
         self._on_cancel = on_cancel
+        self._on_busy = on_busy
         self._server: Server | None = None
         self._owner: ServerConnection | None = None
         self._streaming = False
@@ -179,11 +182,12 @@ class RemoteMicServer:
             self._stop(connection)
 
     async def _start(self, connection: ServerConnection) -> None:
-        if self._owner is not None:
-            await self._send(connection, {"type": "busy"})
-            return
-        self._source.reset()
-        if not self._on_start():
+        # The owner may be waiting for its text: a reset would not touch that recording, but it must not start twice.
+        if self._owner is None:
+            self._source.reset()
+        if self._owner is not None or not self._on_start():
+            if self._on_busy is not None:
+                self._on_busy()
             await self._send(connection, {"type": "busy"})
             return
         self._owner = connection

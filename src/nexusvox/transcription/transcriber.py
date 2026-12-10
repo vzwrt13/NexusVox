@@ -99,6 +99,10 @@ def diarization_url(server_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, "/v1/audio/diarization", "", ""))
 
 
+class TranscriptionTimedOut(RuntimeError):
+    """The engine gave no result in time. Not the same as a result without words: that is silence."""
+
+
 class TranscriptionResult:
     """Accumulates streaming transcription tokens."""
 

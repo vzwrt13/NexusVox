@@ -103,10 +103,13 @@ class ModelSwitching:
         In-process (Parakeet or Whisper on CPU) and custom-server switches skip Docker entirely;
         GPU-backed switches stop the old container, start the new one, and wait for health.
         The switch holds `_transcriber_lock` throughout, as a dictation cycle does for its take: a switch is
-        refused during a dictation, and a press during a switch records nothing (`_take_during_switch`).
+        refused during a dictation (one that has waited long for its text is abandoned instead), and a press during
+        a switch records nothing (`_take_during_switch`).
         """
         if model_id not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model: {model_id}")
+        if model_id != self._config.inference.model:
+            await self._free_transcriber()  # a take stuck on a hung engine must not keep the user from a working one
         if self._switch_in_progress():
             raise RuntimeError("Model switch already in progress")
 

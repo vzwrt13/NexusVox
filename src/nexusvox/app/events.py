@@ -22,6 +22,8 @@ class InputEvents:
 
     def _on_hotkey_activate(self) -> None:
         """Called from hotkey thread when push-to-talk starts."""
+        if self._waits_too_long() and self._loop is not None:
+            self._loop.call_soon_threadsafe(self._abandon_long_wait)
         if self._remote_recording:
             # A phone is recording. Drop this press's intent, so its release (or, in
             # toggle mode, the next press) does not queue a stale stop that would skip

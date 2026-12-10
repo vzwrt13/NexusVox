@@ -1,7 +1,8 @@
 """Recordings that could not be transcribed, kept until they were transcribed again or discarded.
 
 With `[database].store_audio` on they are WAV files in the `failed` folder of the audio directory, so they outlive a
-restart. With it off nothing is written to disk: they stay in memory until the app ends.
+restart. With it off nothing is written to disk: they stay in memory until the app ends. Only the newest
+`MAX_TAKES` are kept.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 FOLDER = "failed"
+# More than anyone goes through by hand; a server that stays down must not fill the disk.
+MAX_TAKES = 50
 # "<milliseconds since 1970>-<random hex>". Checked on every id from outside: it becomes a file name.
 _ID_RE = re.compile(r"\d{13}-[0-9a-f]{8}")
 
@@ -55,6 +58,16 @@ class FailedTakes:
 
     def keep(self, pcm: bytes | bytearray, sample_rate: int) -> FailedTake:
         """Keep a recording, on disk as `store_audio` allows. A disk that refuses it leaves it in memory."""
+        take = self._add(pcm, sample_rate)
+        for old in self.takes()[MAX_TAKES:]:
+            try:
+                self.remove(old.id)
+                logger.warning("Removed the oldest kept recording: there are more than %d", MAX_TAKES)
+            except OSError:
+                logger.exception("Could not remove the oldest kept recording")
+        return take
+
+    def _add(self, pcm: bytes | bytearray, sample_rate: int) -> FailedTake:
         take_id = f"{time.time_ns() // 1_000_000:013d}-{secrets.token_hex(4)}"
         duration_ms = len(pcm) // 2 * 1000 // sample_rate
         if self._config.store_audio:

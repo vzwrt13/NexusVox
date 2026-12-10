@@ -17,13 +17,13 @@ from ..storage.failed_takes import FailedTakes
 from ..transcription.file_transcribe import MAX_CHUNK_MS, TARGET_RATE, transcribe_file
 from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.speech_cut import cut_ranges
-from ..transcription.transcriber import pcm16_to_wav_bytes
+from ..transcription.transcriber import TranscriptionTimedOut, pcm16_to_wav_bytes
 from .common import logger
 from .feedback import _play
 
 
-class TranscriptionTimedOut(RuntimeError):
-    """The engine gave no result in time. Not the same as a result without words: that is silence."""
+class TranscriptionAbandoned(RuntimeError):
+    """The user stopped waiting for a transcription that takes long, by a new press or a model switch."""
 
 
 def chunks_at_pauses(pcm: bytes) -> list[bytes]:
@@ -74,14 +74,23 @@ class FailedDictations:
         return True
 
     async def _report_failed_take(self, pcm: bytes | bytearray, exc: Exception, *, remote: bool, keep: bool) -> None:
-        """Keep the recording (unless *keep* is off: a command, which cannot be run later) and tell the user."""
+        """Keep the recording and tell the user. *keep* is off for what is not a dictation: a command or an
+        instruction for selected text, which cannot be run later."""
         kept = keep and await asyncio.get_running_loop().run_in_executor(None, self._keep_failed_take, pcm)
-        timed_out = isinstance(exc, TranscriptionTimedOut)
-        message = "The transcription took too long." if timed_out else "The transcription failed."
+        abandoned = isinstance(exc, TranscriptionAbandoned)
+        if abandoned:
+            message = "The transcription was stopped before it was done."
+        elif isinstance(exc, TranscriptionTimedOut):
+            message = "The transcription took too long."
+        else:
+            message = "The transcription failed."
         if kept:
             message += " Your recording is kept: transcribe it again on the dashboard's Home tab."
         if remote:
             self._remote_error = message
+        if abandoned:
+            pass  # the user did it, and may already be speaking into the next recording
+        elif remote:
             _play(beep_error)
         else:
             self._cue(beep_error, ERROR)
@@ -140,10 +149,12 @@ class FailedDictations:
         pcm = self._failed_takes.pcm(take_id) if self._failed_takes is not None else None
         if pcm is None:
             return {"ok": False, "error": "This recording is no longer there"}
-        inference = self._config.inference
         # A transcriber of its own: the app's one belongs to the next dictation.
-        result = asyncio.run(transcribe_file(chunks_at_pauses(pcm), inference, cut="pauses"))
-        if result.notes:
+        try:
+            result = asyncio.run(
+                transcribe_file(chunks_at_pauses(pcm), self._config.inference, cut="short", whole=True)
+            )
+        except TranscriptionTimedOut:
             return {"ok": False, "error": "The transcription took too long again. The recording is still kept."}
         raw_text = result.text.strip()
         if not raw_text:

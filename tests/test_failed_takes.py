@@ -23,14 +23,15 @@ from nexusvox.transcribers.local_whisper import LocalWhisperTranscriber
 from nexusvox.transcription.transcriber import (
     OpenAIHttpTranscriber,
     TranscriptionResult,
+    TranscriptionTimedOut,
     VoxtralRealtimeTranscriber,
 )
 
 try:
     from nexusvox.app.core import NexusVoxApp
-    from nexusvox.app.cycle import _limit_text
-    from nexusvox.app.failed_takes import TranscriptionTimedOut, chunks_at_pauses
-    from nexusvox.dictation.hotkey import COMMAND
+    from nexusvox.app.cycle import ABANDON_AFTER_S, _limit_text
+    from nexusvox.app.failed_takes import chunks_at_pauses
+    from nexusvox.dictation.hotkey import COMMAND, POLISH
 except Exception:  # Windows-only imports (pynput hook, tray, SendInput) on other platforms
     NexusVoxApp = None
 
@@ -201,6 +202,17 @@ def test_an_id_from_outside_never_leaves_the_folder(tmp_path):
     assert secret.exists()
 
 
+def test_only_the_newest_are_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr("nexusvox.storage.failed_takes.MAX_TAKES", 2)
+    store = _store(tmp_path)
+    ids = []
+    for _ in range(4):
+        ids.append(store.keep(PCM, 16_000).id)
+        time.sleep(0.005)
+    assert [take.id for take in store.takes()] == ids[:1:-1]
+    assert len(list(store.folder.iterdir())) == 2
+
+
 def test_the_newest_comes_first_and_a_broken_file_is_skipped(tmp_path):
     store = _store(tmp_path)
     first = store.keep(PCM, 16_000)
@@ -320,8 +332,10 @@ def test_a_connection_that_drops_while_streaming_keeps_the_whole_recording(monke
 
 
 @needs_app
-@pytest.mark.parametrize("stop", [(None, True, None), (COMMAND if NexusVoxApp else "", False, None)])
-def test_a_dropped_recording_or_a_command_is_not_kept(monkeypatch, tmp_path, stop):
+@pytest.mark.parametrize(
+    "stop", [(None, True, None)] + ([(COMMAND, False, None), (POLISH, False, None)] if NexusVoxApp else [])
+)
+def test_a_dropped_recording_a_command_or_a_polish_instruction_is_not_kept(monkeypatch, tmp_path, stop):
     app, _ = _app(monkeypatch, tmp_path)
     app._audio.start.side_effect = None
     app._stop_info = stop
@@ -350,6 +364,147 @@ def test_quitting_during_the_transcription_keeps_the_recording(monkeypatch, tmp_
 
     asyncio.run(scenario())
     assert len(FailedTakes(app._config.database).takes()) == 1  # there after the restart
+
+
+@needs_app
+def test_quitting_does_not_keep_a_polish_instruction(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    app._audio.start.side_effect = None
+    app._stop_info = (POLISH, False, None)
+    app._transcriber.finish.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        _cycle(app, stop_after=0.05)
+    assert app.get_failed_takes() == []
+
+
+@needs_app
+def test_an_accidental_tap_leaves_nothing_behind_while_the_server_is_down(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    app._audio.chunks = lambda: _chunks(PCM[:8192])  # one block of the microphone, a quarter of a second
+    app._transcriber.finish.side_effect = ConnectionRefusedError("down")
+    _cycle(app)
+    assert app.get_failed_takes() == []
+    app._tray.notify.assert_not_called()
+
+
+# -- Giving up on a text that does not come -----------------------------------------------------------
+
+
+def _waiting(monkeypatch, tmp_path, act, *, remote=False, waited_s=None):
+    """A cycle whose engine hangs; `act(app)` runs once it waits, as if it had for `waited_s`."""
+    app, cues = _app(monkeypatch, tmp_path)
+    _phone(app)
+    app._remote_recording = remote
+    app._transcriber_lock = asyncio.Lock()
+
+    async def forever():
+        await asyncio.sleep(60)
+
+    app._transcriber.finish.side_effect = forever
+
+    async def scenario():
+        app._loop = asyncio.get_running_loop()
+        app._record_stop_event = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.05, app._record_stop_event.set)
+        task = asyncio.create_task(app._run_cycle(remote=remote))
+        while not app._transcriber.finish.await_count:
+            await asyncio.sleep(0.01)
+        cues.clear()
+        app._waiting_since -= ABANDON_AFTER_S if waited_s is None else waited_s
+        result = act(app)
+        if asyncio.iscoroutine(result):
+            await result
+        done, _ = await asyncio.wait({task}, timeout=0.3)
+        ended = bool(done)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        assert app._waiting_since is None
+        return ended
+
+    return app, cues, scenario
+
+
+def _press(app):
+    app._hotkey.active = True
+    app._on_hotkey_activate()
+
+
+@needs_app
+def test_a_press_after_a_long_wait_gives_up_keeps_the_recording_and_starts_the_next(monkeypatch, tmp_path):
+    app, cues, scenario = _waiting(monkeypatch, tmp_path, _press)
+    assert asyncio.run(scenario()) is True
+    (take,) = app.get_failed_takes()
+    assert app._failed_takes.pcm(take["id"]) == PCM
+    assert "stopped" in _message(app) and "kept" in _message(app)
+    assert cues == []  # no error chime into the recording that starts now
+    assert app._record_start_event.is_set()
+    assert not app._transcriber_lock.locked()
+
+
+@needs_app
+def test_a_press_soon_after_the_recording_queues_as_always(monkeypatch, tmp_path):
+    app, _, scenario = _waiting(monkeypatch, tmp_path, _press, waited_s=ABANDON_AFTER_S - 5)
+    assert asyncio.run(scenario()) is False
+    assert app._record_start_event.is_set()
+
+
+@needs_app
+def test_a_press_gives_up_on_a_phone_take_too_and_the_phone_learns_why(monkeypatch, tmp_path):
+    app, _, scenario = _waiting(monkeypatch, tmp_path, _press, remote=True)
+    assert asyncio.run(scenario()) is True
+    assert len(app.get_failed_takes()) == 1
+    assert "stopped" in app._remote_error
+    assert not app._record_start_event.is_set()  # the press itself records nothing, as during any phone take
+
+
+@needs_app
+def test_a_model_switch_takes_the_transcriber_from_a_hung_engine(monkeypatch, tmp_path):
+    seen = []
+
+    async def switch(app):
+        app._switch_status = "idle"
+        app._switch_note = app._switch_error = app._switch_reset = None
+        app._device = "cpu"
+        app._warms_up = lambda: False
+        app._build_transcriber = lambda: MagicMock(needs_docker=False)
+        app._transcriber.needs_docker = False
+        patch_app(monkeypatch, "save_config", lambda cfg: None)
+        app._config.inference.model, app._config.inference.device = "parakeet-tdt-0.6b", "cpu"
+        await app.switch_model("whisper-large-v3-turbo")
+        seen.append(app._config.inference.model)
+
+    app, _, scenario = _waiting(monkeypatch, tmp_path, switch)
+    assert asyncio.run(scenario()) is True
+    assert seen == ["whisper-large-v3-turbo"]
+    assert len(app.get_failed_takes()) == 1
+
+
+@needs_app
+def test_the_user_is_told_how_to_stop_a_long_wait(monkeypatch, tmp_path):
+    monkeypatch.setattr("nexusvox.app.cycle.ABANDON_AFTER_S", 0.02)
+
+    async def wait(app):
+        await asyncio.sleep(0.1)
+
+    app, _, scenario = _waiting(monkeypatch, tmp_path, wait)
+    assert asyncio.run(scenario()) is False
+    assert "Press the hotkey" in _message(app)
+
+
+async def test_a_refused_phone_start_is_passed_on_also_while_its_own_text_is_awaited():
+    from nexusvox.audio.remote_mic import RemoteAudioSource, RemoteMicServer
+    from nexusvox.config import RemoteMicConfig
+
+    busy = MagicMock()
+    start = MagicMock(return_value=True)
+    server = RemoteMicServer(RemoteMicConfig(), RemoteAudioSource(), start, MagicMock(), MagicMock(), on_busy=busy)
+    phone = MagicMock(send=AsyncMock())
+    await server._start(phone)
+    busy.assert_not_called()
+    await server._start(phone)
+    busy.assert_called_once()
+    start.assert_called_once()
+    assert "busy" in phone.send.await_args.args[0]
 
 
 @needs_app
@@ -444,20 +599,103 @@ def test_without_store_audio_the_recording_is_gone_once_it_was_transcribed(monke
     assert app.get_failed_takes() == [] and list(tmp_path.iterdir()) == []
 
 
-def _incomplete():
-    result = _result("half of it")
-    result.notes = ["Chunk 2 of 2 timed out; its text may be incomplete or missing."]
-    return result
-
-
 @needs_app
-@pytest.mark.parametrize("make", [_incomplete, lambda: _result(""), lambda: RuntimeError("still down")])
+@pytest.mark.parametrize(
+    "make", [lambda: TranscriptionTimedOut("late"), lambda: _result(""), lambda: RuntimeError("still down")]
+)
 def test_a_try_without_the_whole_text_keeps_the_recording(monkeypatch, tmp_path, make):
     app, answer = _retry(monkeypatch, tmp_path, make())
     assert answer["ok"] is False and answer["error"]
     (take,) = app.get_failed_takes()
     assert take["retrying"] is False
     app._db.save_transcription.assert_not_called()
+
+
+@needs_app
+def test_a_retry_wants_the_whole_text_in_short_pieces(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path)
+    asked = {}
+
+    async def transcribe(chunks, inference, **kwargs):
+        asked.update(kwargs)
+        return _result("")
+
+    patch_app(monkeypatch, "transcribe_file", transcribe)
+    app.retry_failed_take(app._failed_takes.keep(PCM, 16_000).id)
+    assert asked == {"cut": "short", "whole": True}
+
+
+class _Chunked:
+    """A transcriber for `transcribe_file` that notes each request's timeout and answers `done` as told."""
+
+    supports_word_timestamps = False
+
+    def __init__(self, cuts_long_audio: bool, done: bool) -> None:
+        self.cuts_long_audio, self.done, self.timeouts = cuts_long_audio, done, []
+        self.connect = self.prepare = self.disconnect = self.send_audio_chunk = AsyncMock()
+
+    async def finish(self, timeout=30.0):
+        self.timeouts.append(timeout)
+        return _result("text" if self.done else None)
+
+
+async def _transcribe(monkeypatch, transcriber, **kwargs):
+    from nexusvox.transcription import file_transcribe
+    from nexusvox.transcription.transcriber import pcm16_to_wav_bytes
+
+    monkeypatch.setattr(file_transcribe, "create_transcriber", lambda *a, **k: transcriber)
+    chunks = [pcm16_to_wav_bytes(PCM)] * 3
+    return await file_transcribe.transcribe_file(chunks, InferenceConfig(model="whisper-large-v3-turbo"), **kwargs)
+
+
+async def test_a_chunk_of_a_retry_gets_the_engines_own_timeout(monkeypatch):
+    transcriber = _Chunked(False, done=True)
+    assert (await _transcribe(monkeypatch, transcriber, whole=True)).text == "text text text"
+    assert transcriber.timeouts == [None] * 3  # `take_timeout`
+    uploads = _Chunked(False, done=True)
+    await _transcribe(monkeypatch, uploads)
+    assert uploads.timeouts == [120.0] * 3
+
+
+async def test_a_retry_stops_at_the_first_chunk_that_times_out(monkeypatch):
+    transcriber = _Chunked(False, done=False)
+    with pytest.raises(TranscriptionTimedOut):
+        await _transcribe(monkeypatch, transcriber, whole=True)
+    assert len(transcriber.timeouts) == 1
+
+
+@pytest.mark.parametrize(("in_process", "speech_only"), [(True, [True]), (False, [False])])
+async def test_the_pieces_of_a_retry_are_short_on_either_parakeet(monkeypatch, in_process, speech_only):
+    from nexusvox.transcription import file_transcribe, speech_cut
+
+    made = []
+
+    class Cutter(speech_cut.TrackCutter):
+        def __init__(self, *, speech_only):
+            made.append(speech_only)
+            super().__init__(speech_only=False)  # no Silero here
+
+    monkeypatch.setattr(speech_cut, "TrackCutter", Cutter)
+    transcriber = _Chunked(in_process, done=True)
+    monkeypatch.setattr(file_transcribe, "create_transcriber", lambda *a, **k: transcriber)
+    chunk = file_transcribe.pcm16_to_wav_bytes(PCM * 50)
+    await file_transcribe.transcribe_file([chunk], InferenceConfig(model="parakeet-tdt-0.6b"), cut="short", whole=True)
+    assert made == speech_only
+    assert len(transcriber.timeouts) >= 3  # 50 s in pieces of at most 20 s
+
+
+async def test_a_dictation_behind_another_job_gets_its_whole_timeout(monkeypatch):
+    class Model:
+        def recognize(self, samples, *, sample_rate):
+            return "text"
+
+    monkeypatch.setattr(LocalParakeetTranscriber, "_get_model", classmethod(lambda cls, *a: Model()))
+    transcriber = _parakeet()
+    transcriber.take_timeout = lambda n: 0.2
+    LocalParakeetTranscriber._executor.submit(time.sleep, 0.5)  # a retry's chunk
+    await transcriber.connect()
+    await transcriber.send_audio_chunk(PCM)
+    assert (await transcriber.finish()).text == "text"
 
 
 @needs_app

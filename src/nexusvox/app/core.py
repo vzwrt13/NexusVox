@@ -277,6 +277,7 @@ class NexusVoxApp(
                 self._on_remote_start,
                 self._on_remote_stop,
                 self._on_remote_cancel,
+                on_busy=self._abandon_long_wait,
             )
             self._spawn(self._remote_mic.run())
 

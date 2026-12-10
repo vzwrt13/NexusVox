@@ -51,6 +51,8 @@ _LATE_CUT_BONUS = 0.002
 # The first load may be a 670 MB download. It does not share the transcription timeout (it would lose the first
 # dictation), but it is bounded too: a stalled download must not hold a dictation, and the app with it, for good.
 MODEL_LOAD_TIMEOUT_S = 300.0
+# How long a dictation may queue behind another job (an upload, a kept recording) before its own timeout starts.
+QUEUE_TIMEOUT_S = 300.0
 # Less than this is silence for all practical purposes and trips the feature extractor.
 _MIN_SAMPLES = SAMPLE_RATE // 10
 # One encoder frame: a 10 ms feature step times the model's subsampling factor of 8.
@@ -376,6 +378,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
             raise RuntimeError("Not connected")
 
         pcm = bytes(self._audio_buffer)
+        dictation = timeout is None
         if timeout is None:
             timeout = self.take_timeout(len(pcm))
         samples = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype=np.int16).astype(np.float32) / 32768.0
@@ -384,6 +387,14 @@ class LocalParakeetTranscriber(BaseTranscriber):
         result = TranscriptionResult()
         loop = asyncio.get_event_loop()
         cancelled = threading.Event()
+        started = asyncio.Event()
+
+        def job() -> tuple[str, list[Word]]:
+            if cancelled.is_set():
+                return "", []  # nobody waits any more, and the loop may be gone
+            loop.call_soon_threadsafe(started.set)
+            return self._recognize(samples, cancelled)
+
         try:
             if len(samples) >= _MIN_SAMPLES:
                 # The (first) model load or download is not transcription: it gets no part of the timeout, or the
@@ -392,9 +403,10 @@ class LocalParakeetTranscriber(BaseTranscriber):
                     loop.run_in_executor(None, self._get_model, self._onnx_model, self._quantization),
                     timeout=max(timeout, MODEL_LOAD_TIMEOUT_S),
                 )
-            text, words = await asyncio.wait_for(
-                loop.run_in_executor(self._executor, self._recognize, samples, cancelled), timeout=timeout
-            )
+            work = loop.run_in_executor(self._executor, job)
+            if dictation:  # the wait behind another job is not its own time; a caller's timeout is for everything
+                await asyncio.wait_for(started.wait(), timeout=QUEUE_TIMEOUT_S)
+            text, words = await asyncio.wait_for(work, timeout=timeout)
             result.finalize(text=text)
             result.words = words
             logger.info("Transcription done: %s", Text(result.text))

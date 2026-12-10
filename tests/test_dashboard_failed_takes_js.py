@@ -12,7 +12,7 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is
 RUNNER = r"""
 const fs = require("fs"), path = require("path"), vm = require("vm");
 class El {
-  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.hidden = false; this.handlers = {}; }
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.textContent = ""; this.hidden = false; this.handlers = {}; }
   append(...kids) { this.children.push(...kids); }
   replaceChildren(...kids) { this.children = kids; }
   setAttribute(k, v) { this.attrs[k] = v; }
@@ -44,6 +44,12 @@ const texts = () => list.children.length;
   closers()[0].handlers.click();
   await new Promise((r) => setImmediate(r));
   out.afterLast = [texts(), card.hidden];
+  // The server cannot answer, and the same recording was transcribed twice: the older text closes, no fetch needed.
+  page.fetch = () => Promise.reject(new Error("down"));
+  vm.runInContext("failedTakesDone.push({ id: 'c', text: 'new' }, { id: 'c', text: 'old' }); failedTakesShown = ''", page);
+  vm.runInContext("renderFailedTakes([])", page);
+  closers()[1].handlers.click();
+  out.twice = [texts(), list.all().some((e) => e.textContent === "new"), list.all().some((e) => e.textContent === "old")];
   console.log(JSON.stringify(out));
 })();
 """
@@ -57,3 +63,4 @@ def test_closing_a_transcribed_text_removes_it_and_the_card_goes_with_the_last()
     assert out["start"] == [2, False, 2]
     assert out["afterOne"] == [1, False, 1]
     assert out["afterLast"] == [0, True]
+    assert out["twice"] == [1, True, False]

@@ -2,6 +2,7 @@
 
 const failedTakesErrors = new Map(); // id -> why the last try gave no text
 const failedTakesDone = []; // { id, text } of the ones that gave their text since the page was opened, newest first
+let failedTakesLast = []; // the recordings the server listed last
 let failedTakesShown = ""; // what the card shows now: the same list again is not drawn again
 let failedTakesTimer = null;
 
@@ -57,7 +58,7 @@ function failedTakeDoneRow(done) {
       setStatus(status, "down", "Could not copy the text");
     }
   });
-  const close = failedTakeButton("\u2715", () => closeFailedTakeDone(done.id));
+  const close = failedTakeButton("\u2715", () => closeFailedTakeDone(done));
   close.classList.add("failed-take-close");
   close.setAttribute("aria-label", "Close");
   close.title = "Close";
@@ -69,14 +70,16 @@ function failedTakeDoneRow(done) {
 }
 
 // Closing removes the text from the card only; the dictation stays in the history.
-function closeFailedTakeDone(id) {
-  const at = failedTakesDone.findIndex((done) => done.id === id);
+// The entry itself is closed, not its id: a recording that could not be removed can be transcribed twice.
+// It redraws from the last list without asking the server, so it works when the server cannot answer.
+function closeFailedTakeDone(done) {
+  const at = failedTakesDone.indexOf(done);
   if (at >= 0) failedTakesDone.splice(at, 1);
-  failedTakesShown = "";
-  return loadFailedTakes();
+  renderFailedTakes(failedTakesLast);
 }
 
 function renderFailedTakes(takes) {
+  failedTakesLast = takes;
   const shown = JSON.stringify([takes, [...failedTakesErrors], failedTakesDone]);
   if (shown === failedTakesShown) return;
   failedTakesShown = shown;

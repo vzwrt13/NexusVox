@@ -187,3 +187,31 @@ def test_dictionary_halves_never_share_a_sentence(tmp_path: Path) -> None:
 
     assert result["replacements_made"] == 0  # "kovlum" is only learnable from a sentence that is then not evaluated
     assert result["wer_with_dictionary"] == result["wer_without_dictionary"]
+
+
+# ---- the other Parakeet benchmarks ----------------------------------------------------------------
+
+
+def test_the_cpu_benchmarks_load_the_model_the_engine_names(monkeypatch):
+    """They call the engine's private loader, so a change of it must not leave them behind."""
+    import numpy as np
+
+    from nexusvox.config import InferenceConfig
+    from nexusvox.transcribers.local_parakeet import LocalParakeetTranscriber
+
+    class Model:
+        def recognize(self, samples, *, sample_rate):
+            return "spoken"
+
+    loaded: list[tuple] = []
+    monkeypatch.setattr(
+        LocalParakeetTranscriber, "_get_model", classmethod(lambda cls, *args: loaded.append(args) or Model())
+    )
+
+    _load("parakeet_long_bench").CpuBackend()
+    _load("parakeet_cpu_bench").CpuBackend(None).load()
+    drift = _load("parakeet_language_drift").Parakeet.__new__(sys.modules["parakeet_language_drift"].Parakeet)
+    drift.url, drift.client = None, LocalParakeetTranscriber(InferenceConfig(device="cpu"))
+    assert drift._piece(np.zeros(16_000, dtype=np.int16), 20) == "spoken"
+
+    assert loaded == [("parakeet-tdt-0.6b",)] * 3

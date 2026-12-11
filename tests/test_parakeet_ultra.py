@@ -5,12 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import re
+import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from dashboard_js import STATIC
 
 from nexusvox.config import (
     DEFAULT_MODEL,
@@ -152,6 +157,28 @@ def test_ultra_is_offered_in_the_model_list(flask_client):
     assert models[ULTRA]["name"] == "Parakeet Ultra"
     assert models[ULTRA]["downloaded"] in (True, False)  # it runs on this PC, also when v3 runs in a container
     assert models[ULTRA]["size"] == "~670 MB"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
+def test_the_model_overview_offers_no_gpu_for_ultra(flask_client):
+    models = {m["id"]: m for m in flask_client.get("/api/models").get_json()}
+    assert [m["inprocess_only"] for m in (models[ULTRA], models[V3])] == [True, False]
+
+    source = (STATIC / "dashboard-settings-models.js").read_text(encoding="utf-8")
+    render = re.search(r"^function renderModelOverview\(.*?^}\n", source, re.S | re.M).group(0)
+    script = f"""
+        const modelSpecs = {json.dumps(models)}, grid = {{}}, escapeHtml = String;
+        const document = {{ getElementById: () => grid }};
+        {render}
+        const shown = (id) => {{ renderModelOverview(id); return grid.innerHTML; }};
+        console.log(JSON.stringify([shown("{ULTRA}"), shown("{V3}")]));
+    """
+    out = subprocess.run(
+        ["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30
+    )
+    ultra, v3 = json.loads(out.stdout)
+    assert ">CPU in-process<" in ultra and "Docker" not in ultra
+    assert ">CPU in-process · GPU via Docker<" in v3
 
 
 # ── Pinned download ─────────────────────────────────────────────────────────────────────────────
@@ -687,7 +714,16 @@ def test_a_switch_to_ultra_during_a_dictation_is_refused(monkeypatch):
 # ── Older versions ──────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("url", "kept"), [(WHISPER_URL, V3_URL), (V3_URL, V3_URL), ("http://gpu-box:8002/v1", None)])
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        (WHISPER_URL, V3_URL),
+        (WHISPER_URL.replace("127.0.0.1", "localhost"), V3_URL),  # saved before the URLs became 127.0.0.1
+        (V3_URL, V3_URL),
+        ("http://gpu-box:8002/v1", None),
+        ("http://gpu-box:8003/v1/audio/transcriptions", None),
+    ],
+)
 def test_a_switch_to_ultra_leaves_a_server_url_an_older_version_can_use(monkeypatch, url, kept):
     app = _app(monkeypatch, MagicMock(needs_docker=False, disconnect=AsyncMock()), model=WHISPER)
     app._config.inference.server_url = url

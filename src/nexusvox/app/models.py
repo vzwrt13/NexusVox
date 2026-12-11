@@ -7,6 +7,7 @@ import time
 from dataclasses import replace
 
 from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, model_needs_docker, save_config
+from ..config_sections.inference import loopback_url
 from ..system import docker_ctl
 from ..system.paths import DOCKER_UNAVAILABLE_MSG, is_frozen
 from ..transcription import model_download
@@ -198,8 +199,9 @@ class ModelSwitching:
                 self._config.inference.model = model_id
                 if new_needs_docker:
                     self._config.inference.server_url = str(new_info["default_url"])
-                elif new_info.get("inprocess_only") and old_url in _CONTAINER_URLS:
+                elif new_info.get("inprocess_only") and loopback_url(old_url) in _CONTAINER_URLS:
                     # An older version does not know this model and starts v3 at the URL it finds: not at Whisper's.
+                    # A config saved before the URLs became 127.0.0.1 says localhost.
                     self._config.inference.server_url = _DEFAULT_SERVER_URL
                 if cpu_reason:
                     self._switch_note = f"{cpu_reason}, using the CPU"

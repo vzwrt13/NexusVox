@@ -61,23 +61,23 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
     "parakeet-tdt-0.6b-ultra": {
         # v3 post-trained by Moondream: same architecture and languages, other weights (docs/parakeet-ultra.md).
         "hf_name": "moondream/parakeet-ultra",
-        # No server has it, so there is no URL its audio could be sent to: every device setting runs it in-process
-        # on the CPU (`inprocess_only`).
-        "default_url": "",
+        # v3's port: one of the two containers runs at a time, and `answers_as` tells which one it is.
+        "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Parakeet Ultra",
-        "docker_profile": "",
-        "health_url": "",
+        "docker_profile": "parakeet-ultra",
+        # The container is a bonus on a GPU PC: it must be built first, and without it Ultra runs on the CPU.
+        "docker_optional": True,
+        "health_url": "http://127.0.0.1:8002/health",
         "word_timestamps": True,
-        "description": "Parakeet v3 post-trained by Moondream — fewer mistakes, the same 25 European languages, "
-        "runs on the CPU",
+        "diarization": True,  # in its container only
+        "description": "Parakeet v3 post-trained by Moondream — fewer mistakes, the same 25 European languages",
         "parameters": "600M",
         "architecture": "FastConformer-TDT",
         "languages": "25 European languages with auto-detection",
         "streaming": "false",
-        "vram_gb": "CPU ~670 MB download",
+        "vram_gb": "GPU ~2 GB · CPU ~670 MB download",
         "inprocess_supported": True,
-        "inprocess_only": True,
         "inprocess_engine": "parakeet-onnx",
         "onnx_model": "nemo-conformer-tdt",
         "onnx_quantization": "int8",
@@ -142,11 +142,31 @@ CUSTOM_PROTOCOLS = {"http": "openai_http", "realtime": "realtime_ws"}
 
 
 def model_needs_docker(model_id: str, device: str) -> bool:
-    """Whether `model_id` runs in a Docker container on the resolved `device`."""
+    """Whether `model_id` runs in a Docker container on the resolved `device`, and only there."""
     info = MODEL_REGISTRY.get(model_id, {})
-    if info.get("custom") or info.get("inprocess_only"):
+    if info.get("custom") or info.get("docker_optional"):
         return False
     return not (info.get("inprocess_supported") and device == "cpu")
+
+
+def model_may_use_docker(model_id: str, device: str) -> bool:
+    """Whether `model_id` uses its container on the resolved `device` when it runs, and the CPU when it does not."""
+    return bool(MODEL_REGISTRY.get(model_id, {}).get("docker_optional")) and device == "cuda"
+
+
+def answers_as(model_id: str, reply: object) -> bool:
+    """Whether a server that sent `reply` (the JSON of `/health` or of a transcription) runs `model_id`.
+
+    Parakeet v3 and Ultra share a port. Ultra's server names its model; a reply that names none, or one the app does
+    not know, is not Ultra's: an image built before there was a choice says nothing and runs v3.
+    """
+    info = MODEL_REGISTRY[model_id]
+    if info.get("custom"):  # whatever the user runs there
+        return True
+    named = reply.get("model") if isinstance(reply, dict) else None
+    if info.get("docker_optional"):
+        return named == info["hf_name"]
+    return not any(named == other["hf_name"] for other in MODEL_REGISTRY.values() if other.get("docker_optional"))
 
 
 @dataclass

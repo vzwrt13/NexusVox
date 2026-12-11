@@ -1,5 +1,6 @@
-"""Parakeet Ultra on the CPU next to v3: the registry entry, the pinned and checked download, two models in one
-engine, every device setting, switching, and what is stored. Nothing here downloads or loads a real model."""
+"""Parakeet Ultra next to v3: the registry entry, the pinned and checked download, two models in one
+engine, every device setting, switching, and what is stored. Its container: `test_parakeet_ultra_gpu.py`. Nothing here
+downloads or loads a real model."""
 
 from __future__ import annotations
 
@@ -136,8 +137,8 @@ def test_ultra_is_in_the_registry_and_v3_stays_the_default():
     entry = MODEL_REGISTRY[ULTRA]
     assert DEFAULT_MODEL == V3 and InferenceConfig().model == V3
     assert entry["hf_name"] == "moondream/parakeet-ultra"
-    assert entry["word_timestamps"] is True and not entry.get("diarization")
-    assert not entry["default_url"] and not entry["docker_profile"]  # no server its audio could go to
+    assert entry["word_timestamps"] is True and entry["diarization"] is True
+    assert (entry["default_url"], entry["docker_profile"]) == (V3_URL, "parakeet-ultra")  # v3's port, its own container
 
 
 def test_the_download_is_pinned_to_a_commit_and_to_checksums():
@@ -160,10 +161,8 @@ def test_ultra_is_offered_in_the_model_list(flask_client):
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
-def test_the_model_overview_offers_no_gpu_for_ultra(flask_client):
+def test_the_model_overview_offers_both_ways_to_run(flask_client):
     models = {m["id"]: m for m in flask_client.get("/api/models").get_json()}
-    assert [m["inprocess_only"] for m in (models[ULTRA], models[V3])] == [True, False]
-
     source = (STATIC / "dashboard-settings-models.js").read_text(encoding="utf-8")
     render = re.search(r"^function renderModelOverview\(.*?^}\n", source, re.S | re.M).group(0)
     script = f"""
@@ -176,9 +175,8 @@ def test_the_model_overview_offers_no_gpu_for_ultra(flask_client):
     out = subprocess.run(
         ["node", "-e", script], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30
     )
-    ultra, v3 = json.loads(out.stdout)
-    assert ">CPU in-process<" in ultra and "Docker" not in ultra
-    assert ">CPU in-process · GPU via Docker<" in v3
+    for shown in json.loads(out.stdout):
+        assert ">CPU in-process · GPU via Docker<" in shown
 
 
 # ── Pinned download ─────────────────────────────────────────────────────────────────────────────
@@ -475,23 +473,26 @@ def test_the_auto_engine_gives_its_cpu_copy_back(hub, onnx):
 
 @pytest.mark.parametrize("auto_fallback", [True, False])
 @pytest.mark.parametrize("device", ["auto", "cuda", "cpu"])
-def test_ultra_runs_in_process_with_every_device_setting(monkeypatch, device, auto_fallback):
+def test_ultra_has_its_cpu_copy_with_every_device_setting(monkeypatch, device, auto_fallback):
+    """Never the plain server client: without the container Ultra runs on the CPU, with "cuda" too."""
     resolved = lambda asked: "cuda" if asked in ("auto", "cuda") else "cpu"  # noqa: E731  a PC with an NVIDIA GPU
     monkeypatch.setattr("nexusvox.transcription.transcriber.resolve_device", resolved)
     config = InferenceConfig(model=ULTRA, device=device, server_url=V3_URL)
 
     t = create_transcriber(config, device=resolved(device), auto_fallback=auto_fallback)
 
-    assert type(t) is LocalParakeetTranscriber
-    assert (t.device, t.needs_docker, t.local_model) == ("cpu", False, ULTRA)
+    assert type(t) is (LocalParakeetTranscriber if device == "cpu" else AutoParakeetTranscriber)
+    assert (t.needs_docker, t.local_model) == (False, ULTRA)
     assert not model_needs_docker(ULTRA, resolved(device))
 
 
 @pytest.mark.parametrize("device", ["auto", "cuda"])
 async def test_ultras_audio_never_reaches_the_v3_server(monkeypatch, device):
-    """A meeting or an upload: no request to port 8002, and no health probe of it either."""
+    """A meeting or an upload while v3's container is up: its health check is asked, nothing else."""
     import io
     import wave
+
+    import httpx
 
     from nexusvox.transcription.file_transcribe import transcribe_file
 
@@ -500,7 +501,9 @@ async def test_ultras_audio_never_reaches_the_v3_server(monkeypatch, device):
     model.with_timestamps.return_value.recognize.return_value = MagicMock(text="spoken", tokens=[], timestamps=[])
     monkeypatch.setattr("nexusvox.transcription.transcriber.resolve_device", lambda d: "cpu" if d == "cpu" else "cuda")
     monkeypatch.setattr(OpenAIHttpTranscriber, "connect", AsyncMock(side_effect=AssertionError("the server was used")))
-    monkeypatch.setattr("nexusvox.transcribers.auto_parakeet.probe_server", lambda *a: pytest.fail("probed"))
+    v3_is_up = httpx.Response(200, json={"status": "ok"})
+    monkeypatch.setattr(httpx, "get", lambda url, timeout: v3_is_up)
+    monkeypatch.setattr(AutoParakeetTranscriber, "_preload_cpu", lambda self: None)
     monkeypatch.setattr(LocalParakeetTranscriber, "_get_model", classmethod(lambda cls, *a: model))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
@@ -538,7 +541,7 @@ def test_v3_still_uses_the_server_on_a_gpu_pc(monkeypatch):
 @pytest.mark.parametrize("what", ["upload", "meeting"])
 def test_a_job_that_wants_speakers_runs_on_the_v3_container(monkeypatch, what):
     monkeypatch.setattr(speaker_fallback, "cuda_available", lambda: True)
-    monkeypatch.setattr(speaker_fallback, "probe_server", lambda url: url.startswith("http://127.0.0.1:8002/"))
+    monkeypatch.setattr(speaker_fallback, "probe_server", lambda url, *, model_id: model_id == V3)
     config = InferenceConfig(model=ULTRA, device="auto")
     with speaker_fallback.speaker_detection_job(config, wanted=True, what=what) as job:
         assert (job.config.model, job.config.device, job.config.server_url) == (V3, "cuda", V3_URL)
@@ -548,6 +551,7 @@ def test_a_job_that_wants_speakers_runs_on_the_v3_container(monkeypatch, what):
 
 def test_without_the_container_a_job_stays_on_ultra(monkeypatch):
     monkeypatch.setattr(speaker_fallback, "cuda_available", lambda: False)
+    monkeypatch.setattr(speaker_fallback, "resolve_device", lambda requested: "cpu")
     config = InferenceConfig(model=ULTRA, device="auto")
     with speaker_fallback.speaker_detection_job(config, wanted=True, what="upload") as job:
         assert job.config is config and job.failed
@@ -631,19 +635,10 @@ def test_the_switch_to_ultra_works_with_docker_out_of_reach(monkeypatch, ask_bef
     asyncio.run(app.switch_model(ULTRA))
 
     assert (app._switch_status, app._switch_error) == ("ready", None)
-    assert type(app._transcriber) is LocalParakeetTranscriber and app._config.inference.model == ULTRA
+    assert not app._transcriber.needs_docker and app._config.inference.model == ULTRA
     docker.stop_profile.assert_not_called()
-
-
-def test_with_docker_running_the_old_container_is_stopped(monkeypatch):
-    docker = MagicMock()
-    docker.unavailable_reason.return_value = None
-    old = MagicMock(needs_docker=True, disconnect=AsyncMock())
-    app = _app(monkeypatch, old, docker=docker)
-    asyncio.run(app.switch_model(ULTRA))
-    assert app._switch_status == "ready"
-    docker.stop_profile.assert_called_once_with("parakeet")
     docker.start_profile.assert_not_called()
+    assert "note" not in app.get_switch_status()  # a PC that never had the container is told nothing about it
 
 
 def test_a_switch_frees_the_old_model_and_keeps_the_new_one(hub, onnx, monkeypatch):
@@ -725,7 +720,8 @@ def test_a_switch_to_ultra_during_a_dictation_is_refused(monkeypatch):
     ],
 )
 def test_a_switch_to_ultra_leaves_a_server_url_an_older_version_can_use(monkeypatch, url, kept):
-    app = _app(monkeypatch, MagicMock(needs_docker=False, disconnect=AsyncMock()), model=WHISPER)
+    old = MagicMock(needs_docker=False, disconnect=AsyncMock())
+    app = _app(monkeypatch, old, model=WHISPER, docker=_docker_out_of_reach())
     app._config.inference.server_url = url
     asyncio.run(app.switch_model(ULTRA))
     assert app._config.inference.server_url == (kept or url)

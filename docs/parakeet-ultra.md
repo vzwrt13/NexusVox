@@ -2,8 +2,8 @@
 
 Measured 2026-12-10 (issue #449) to decide whether Parakeet Ultra can ship in 1.0 (2026-12-16). The measurement changed
 nothing in the app. **Since then** Ultra can be picked under Settings > Models and runs on the CPU (items 1, 2, 3 and 7
-of [What shipping needs](#what-shipping-needs), issue #464; how it works: [internals/transcription.md](internals/transcription.md)).
-The GPU container and the default model are unchanged.
+of [What shipping needs](#what-shipping-needs), issue #464) and, from source, in a GPU container of its own (items 4
+and 5, issue #466). How it works: [internals/transcription.md](internals/transcription.md). The default model is unchanged.
 
 **Verdict: ship Ultra as a selectable model on 2026-12-16, not as the default.** On FLEURS it makes fewer mistakes than
 v3 in German and English, on CPU and on GPU, at the same speed and the same size, and it behaves like v3 in the other
@@ -176,8 +176,8 @@ behaves on meetings, music or noisy rooms.
   open and independent of the model, and it would not fix very quiet speech (see above).
 - **Very quiet speech.** Both models fail on about half of the very quiet English clips; Ultra does not change that.
 - **Digits.** Ultra writes more digits than v3; text pipelines and users who liked v3's spelled-out numbers will notice.
-- **Disk.** GPU: the Hugging Face volume holds the v3 `.nemo`, the Ultra safetensors and the converted `.nemo`: 3.8 GB
-  more (1.3 GB weights, 2.5 GB converted `.nemo`). The image is already large.
+- **Disk.** GPU: the Hugging Face volume holds the v3 `.nemo` and the converted `.nemo`: 2.5 GB more (the 1.3 GB of
+  weights are deleted after the conversion). The image is already large.
 
 ## Reproduce
 

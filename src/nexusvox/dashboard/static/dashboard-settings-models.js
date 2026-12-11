@@ -987,8 +987,6 @@ function renderModelOverview(modelId) {
   let runtimeLabel;
   if (m.custom) {
     runtimeLabel = "External server (no Docker)";
-  } else if (m.inprocess_only) {
-    runtimeLabel = "CPU in-process";
   } else if (m.inprocess_supported) {
     runtimeLabel = "CPU in-process · GPU via Docker";
   } else {

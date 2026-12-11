@@ -1,12 +1,14 @@
 """Speaker detection for a meeting or an upload, whatever model dictation uses.
 
-Only Parakeet v3 on its GPU container detects speakers. A job that wants them while another model is active
-(Parakeet Ultra, Whisper, a custom server) runs its speaker-detected audio on Parakeet v3 instead:
+Only Parakeet on its GPU container detects speakers: v3, or Ultra while Ultra's container runs. A job that wants them
+while another model is active (Ultra on the CPU, Whisper, a custom server) runs its speaker-detected audio on Parakeet
+v3 instead:
 `speaker_detection_job` picks the config for it, starts the Parakeet container when it is not running (and stops it
 again afterwards, only when it started it), and returns a short notice for the user. Dictation never sees any of this:
 it keeps the active model, and the job's config is a copy.
 
-When the container cannot be had (no NVIDIA GPU, Docker missing, not enough VRAM) the job keeps
+When the container cannot be had (no NVIDIA GPU, Docker missing, not enough VRAM, Ultra's container on the port both
+share, which is never taken from it) the job keeps
 the user's own model: Parakeet on the CPU cannot detect speakers either, so switching would only change the
 language coverage. The reason is logged and shown in the notice, and the transcript has no speaker labels.
 
@@ -61,11 +63,18 @@ def can_use_gpu_server(config: InferenceConfig) -> bool:
 
 
 def runs_with_speaker_detection(config: InferenceConfig) -> bool:
-    """Whether the engine that will run `config` detects speakers. With device "auto" that is the GPU server only
-    while it answers (blocking probe), else the CPU engine."""
+    """Whether the engine that will run `config` detects speakers. With device "auto", and for a model whose container
+    is optional, that is the GPU server only while it answers (blocking probe), else the CPU engine."""
     if not can_use_gpu_server(config):
         return False
-    return config.device != "auto" or probe_server(health_url_for(config))
+    if config.device != "auto" and not MODEL_REGISTRY[config.model].get("docker_optional"):
+        return True
+    return _server_answers(config)
+
+
+def _server_answers(config: InferenceConfig) -> bool:
+    """Whether the server of `config` is up and runs its model (blocking probe)."""
+    return probe_server(health_url_for(config), model_id=config.model)
 
 
 def _gpu_config(config: InferenceConfig) -> InferenceConfig:
@@ -78,7 +87,7 @@ def _gpu_config(config: InferenceConfig) -> InferenceConfig:
 def fallback_available(config: InferenceConfig) -> bool:
     """Whether a job of a model without speaker detection can get it from Parakeet: always offered from source (the
     container is started for the job), in the installed app only while one already answers (blocking probe)."""
-    return not is_frozen() or (cuda_available() and probe_server(health_url_for(_gpu_config(config))))
+    return not is_frozen() or (cuda_available() and _server_answers(_gpu_config(config)))
 
 
 def installed_app_notice(pro_licensed: bool | None) -> str:
@@ -102,6 +111,14 @@ def _stop(profile: str) -> None:
         docker_ctl.stop_profile(profile)
     except Exception as exc:
         logger.warning("Could not stop the Parakeet container the job started: %s", exc)
+
+
+def _port_holder() -> str:
+    """The name of a model whose running container holds the port of Parakeet v3's; empty when it is free. Blocking."""
+    for info in MODEL_REGISTRY.values():
+        if info.get("docker_optional") and docker_ctl.is_running(str(info["docker_profile"])):
+            return str(info["display_name"])
+    return ""
 
 
 def _start(config: InferenceConfig, profile: str, started: list[bool]) -> bool:
@@ -154,7 +171,13 @@ def speaker_detection_job(
             reason = "no NVIDIA GPU"
         else:
             try:
-                ready = probe_server(health_url_for(gpu)) or (not installed and _start(gpu, profile, started))
+                ready = _server_answers(gpu)
+                if not ready and not installed:
+                    holder = _port_holder()
+                    if holder:
+                        reason = f"the {holder} container is running instead"
+                    else:
+                        ready = _start(gpu, profile, started)
             except Exception as exc:
                 reason = str(exc) or type(exc).__name__
         if not ready:
@@ -169,10 +192,10 @@ def speaker_detection_job(
     finally:
         if started:
             # No probe here: the server answers because this job started it. Only a switch of the dictation model
-            # to Parakeet on the GPU makes the container dictation's; dictation that was on Parakeet already (the
+            # to Parakeet v3 on the GPU makes the container dictation's; dictation that was on Parakeet already (the
             # server down, device auto) did not want it, so it goes again.
             now = active_model() if active_model is not None else config.model
-            switched = now != config.model and can_use_gpu_server(replace(config, model=now))
+            switched = now == DEFAULT_MODEL != config.model and can_use_gpu_server(replace(config, model=now))
             if switched:
                 logger.info("Dictation switched to Parakeet during the job: its container stays up")
             else:

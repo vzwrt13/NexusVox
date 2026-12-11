@@ -1634,7 +1634,7 @@ def test_get_device_active_is_unknown_without_a_running_app(session_factory):
 
 def test_the_installed_app_offers_no_speaker_fallback_without_a_container(flask_client, monkeypatch):
     monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
-    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url: False)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url, **kw: False)
     monkeypatch.setattr("nexusvox.dashboard.api_models.MODEL_REGISTRY", {})  # no model has the flag
 
     data = flask_client.get("/api/models/current").get_json()

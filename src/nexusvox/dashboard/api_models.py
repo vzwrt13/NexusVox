@@ -68,8 +68,6 @@ class ModelsMixin(DashboardState):
                 "vram_gb": info.get("vram_gb", "—"),
                 "hf_name": info["hf_name"],
                 "inprocess_supported": bool(info.get("inprocess_supported", False)),
-                # No container has it: it runs on the CPU whatever the device setting says.
-                "inprocess_only": bool(info.get("inprocess_only", False)),
                 # `downloaded` (None: not applicable or unknown) and `size` of the in-process copy.
                 **self._download_state(model_id, resolved),
             }
@@ -78,11 +76,14 @@ class ModelsMixin(DashboardState):
 
     def get_current_model(self) -> dict:
         model = self._config.inference.model
-        flagged = bool(MODEL_REGISTRY.get(model, {}).get("diarization"))
+        info = MODEL_REGISTRY.get(model, {})
+        optional = bool(info.get("docker_optional"))
         # Whether the engine that is running can do it: Parakeet's speaker detection is part of its Docker
         # container, so the in-process CPU engine cannot. Without a running app, assume the container.
         transcriber = self._get_transcriber() if self._get_transcriber else None
-        engine_can = transcriber.supports_diarization if transcriber else True
+        engine_can = transcriber.supports_diarization if transcriber else not optional
+        # A model whose container is optional (Ultra) counts as one that has no speaker detection until it runs.
+        flagged = bool(info.get("diarization")) and (engine_can or not optional)
         hint = transcriber.no_diarization_reason if flagged and not engine_can else ""
         fallback = not flagged and fallback_available(self._config.inference)
         if not flagged and not fallback:  # the installed app without a running container
@@ -119,14 +120,21 @@ class ModelsMixin(DashboardState):
 
     # ---- Download of the speech model ---------------------------------------
 
-    def _server_answers(self, url: str) -> bool:
-        """`probe_server`, asked once per `SERVER_PROBE_TTL_S` and server."""
+    def _server_answers(self, url: str, model_id: str) -> bool:
+        """`probe_server`, asked once per `SERVER_PROBE_TTL_S`, server and model."""
         cached = self._server_probe
-        if cached and cached[0] == url and time.monotonic() - cached[1] < SERVER_PROBE_TTL_S:
+        if cached and cached[0] == (url, model_id) and time.monotonic() - cached[1] < SERVER_PROBE_TTL_S:
             return cached[2]
-        answers = probe_server(url)
-        self._server_probe = (url, time.monotonic(), answers)
+        answers = probe_server(url, model_id=model_id)
+        self._server_probe = ((url, model_id), time.monotonic(), answers)
         return answers
+
+    def _on_optional_container(self) -> bool:
+        """Whether a model that runs with or without its container (Parakeet Ultra) is on it right now."""
+        if not MODEL_REGISTRY.get(self._config.inference.model, {}).get("docker_optional"):
+            return False
+        transcriber = self._get_transcriber() if self._get_transcriber else None
+        return transcriber is not None and transcriber.needs_docker
 
     def _local_model(self) -> str | None:
         """The model this PC loads in-process and may have to download: the running engine's, or the config's."""
@@ -154,12 +162,12 @@ class ModelsMixin(DashboardState):
         info = MODEL_REGISTRY.get(model_id, {})
         resolved = resolve_device(inference.device)
         local = self._local_model()
-        backup = bool(local) and model_needs_docker(model_id, resolved)
+        backup = bool(local) and (model_needs_docker(model_id, resolved) or self._on_optional_container())
         if info.get("custom"):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
-        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference)):
+        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference), model_id):
             runs, backup = ("local" if local else "no_server"), False
         result: dict = {
             "hardware": "gpu" if cuda_available() else "cpu",

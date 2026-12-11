@@ -12,6 +12,10 @@ configured server (`[inference].server_url`, same host and port) with a short ti
 A server that has just become reachable is usually cold (its first request loads the model, ~17 s), so the
 GPU engine is only chosen after a background warm-up request has succeeded; until then takes go to the CPU.
 
+Parakeet Ultra gets this engine with device "cuda" too, because its container is optional (`docker_optional`): it
+shares v3's port, so the probe also asks which model the server runs, and a server that does not run this engine's
+model counts as not there. Each model has its own CPU copy and its own warm state; neither ever stands in for the other.
+
 A GPU cycle that fails (connection error, server error, a hung server that returned nothing) is marked
 unreachable and its audio is replayed through the CPU engine, so the take is not lost.
 """
@@ -27,7 +31,8 @@ from dataclasses import replace
 from typing import BinaryIO
 from urllib.parse import urlsplit, urlunsplit
 
-from ..config import MODEL_REGISTRY, InferenceConfig
+from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig
+from ..config_sections.inference import answers_as
 from ..transcription import model_download
 from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.transcriber import (
@@ -57,8 +62,8 @@ CPU = "cpu"
 
 
 class _ServerState:
-    """What every transcriber of this process knows about one server: shared, because every upload and meeting job
-    builds a transcriber of its own and must not start cold on a server that has been up for hours, nor start a
+    """What every transcriber of this process knows about one model's server: shared, because every upload and meeting
+    job builds a transcriber of its own and must not start cold on a server that has been up for hours, nor start a
     second warm-up while the dictation's is running."""
 
     def __init__(self) -> None:
@@ -68,23 +73,25 @@ class _ServerState:
         self.thread: threading.Thread | None = None
 
 
-_servers: dict[str, _ServerState] = {}
+# By health URL and model: what is known about v3's server says nothing about Ultra's on the same port.
+_ServerKey = tuple[str, str]
+_servers: dict[_ServerKey, _ServerState] = {}
 _servers_lock = threading.Lock()
 
 
-def _state(health_url: str) -> _ServerState:
+def _state(server: _ServerKey) -> _ServerState:
     """The shared state of a server; the caller holds `_servers_lock`."""
-    return _servers.setdefault(health_url, _ServerState())
+    return _servers.setdefault(server, _ServerState())
 
 
-def _is_warm(health_url: str) -> bool:
+def _is_warm(server: _ServerKey) -> bool:
     with _servers_lock:
-        return _state(health_url).warm
+        return _state(server).warm
 
 
-def _set_warm(health_url: str, warm: bool) -> None:
+def _set_warm(server: _ServerKey, warm: bool) -> None:
     with _servers_lock:
-        _state(health_url).warm = warm
+        _state(server).warm = warm
 
 
 async def warm_up_server(config: InferenceConfig) -> bool:
@@ -128,26 +135,34 @@ def health_url_for(config: InferenceConfig) -> str:
     return urlunsplit((scheme, netloc, urlsplit(registry_url).path or "/health", "", ""))
 
 
-def probe_server(health_url: str, timeout: float = PROBE_TIMEOUT_S) -> bool:
-    """Whether the server's health endpoint answers 2xx within `timeout`. Never raises."""
+def probe_server(health_url: str, timeout: float = PROBE_TIMEOUT_S, *, model_id: str) -> bool:
+    """Whether the server's health endpoint answers 2xx within `timeout`, and as `model_id`. Never raises."""
     if not health_url:
         return False
     try:
         import httpx
 
-        return httpx.get(health_url, timeout=timeout).is_success
+        response = httpx.get(health_url, timeout=timeout)
+        if not response.is_success:
+            return False
+        try:
+            reply = response.json()
+        except ValueError:  # no JSON: it names no model
+            reply = None
+        return answers_as(model_id, reply)
     except Exception:
         return False
 
 
-def _monitor(ref: weakref.ReferenceType[AutoParakeetTranscriber], health_url: str) -> None:
+def _monitor(ref: weakref.ReferenceType[AutoParakeetTranscriber], server: _ServerKey) -> None:
     """Probe until the transcriber is gone (weak reference, so a switched-away model ends its monitor)."""
+    health_url, model_id = server
     while True:
         time.sleep(PROBE_TTL_S)
         owner = ref()
         if owner is None:
             return
-        owner._apply(probe_server(health_url))
+        owner._apply(probe_server(health_url, model_id=model_id))
         del owner
 
 
@@ -162,6 +177,11 @@ class AutoParakeetTranscriber(BaseTranscriber):
         # and a monitor still probing would load that model instead of their own.
         config = replace(config)
         self._health_url = health_url_for(config)
+        self._server: _ServerKey = (self._health_url, config.model)
+        info = MODEL_REGISTRY[config.model]
+        # The CPU copy is what this model runs on, and its container the bonus; for v3 it is the other way round.
+        self._container_optional = bool(info.get("docker_optional"))
+        self._name = "Parakeet" if config.model == DEFAULT_MODEL else str(info["display_name"])  # in the log
         self._config = config
         self._gpu: BaseTranscriber = OpenAIHttpTranscriber(config)
         self._cpu = cpu
@@ -199,7 +219,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
         Before the first probe it follows the shared state: the GPU only for a server that has been warmed up.
         """
         if self._probed_at is None:
-            return self._usable(GPU if _is_warm(self._health_url) else CPU)
+            return self._usable(GPU if _is_warm(self._server) else CPU)
         return self._usable(self._engine)
 
     def _cpu_missing(self) -> bool:
@@ -209,17 +229,25 @@ class AutoParakeetTranscriber(BaseTranscriber):
     def _usable(self, engine: str) -> str:
         """`engine`, or the GPU when it is the CPU and its copy is missing: a Docker user who never downloaded the
         backup keeps dictating to the server (a cold one answers slowly, a down one fails like a plain client),
-        and is never asked for a download they do not need."""
-        return GPU if engine == CPU and self._cpu_missing() else engine
+        and is never asked for a download they do not need. A model whose container is optional goes there only
+        while it answers: else its user needs the CPU copy."""
+        if engine == GPU or not self._cpu_missing() or (self._container_optional and not self._reachable):
+            return engine
+        return GPU
 
     def model_missing(self) -> bool:
-        """Never: the CPU copy is an optional backup here, the Docker server does the work."""
-        return False
+        """Never for v3: the CPU copy is an optional backup, the Docker server does the work. True for a model whose
+        container is optional when it has neither of the two."""
+        return self._container_optional and self._current_engine() == CPU and self._cpu_missing()
 
     @property
     def _warming(self) -> bool:
         with _servers_lock:
-            return _state(self._health_url).warming
+            return _state(self._server).warming
+
+    def _probe(self) -> bool:
+        health_url, model_id = self._server
+        return probe_server(health_url, model_id=model_id)
 
     def _stale(self) -> bool:
         return self._probed_at is None or time.monotonic() - self._probed_at >= PROBE_TTL_S
@@ -232,19 +260,20 @@ class AutoParakeetTranscriber(BaseTranscriber):
         request on a server that may be fine (a busy one): this instance goes to the CPU, the shared state stays.
         """
         start_warm = False
+        server = f"{self._name} server"
         with _servers_lock:
-            state = _state(self._health_url)
+            state = _state(self._server)
             self._probed_at = time.monotonic()
             self._reachable = reachable
             if not reachable:
                 if outage:
                     state.warm = False
                     state.generation += 1
-                engine, note = CPU, "Parakeet server not reachable, transcribing on the CPU (no speakers)"
+                engine, note = CPU, f"{server} not reachable, transcribing on the CPU (no speakers)"
             elif state.warm:
-                engine, note = GPU, "Parakeet server warmed up, transcribing on the GPU"
+                engine, note = GPU, f"{server} warmed up, transcribing on the GPU"
             else:
-                engine, note = CPU, "Parakeet server reachable but cold, transcribing on the CPU until it is warmed up"
+                engine, note = CPU, f"{server} reachable but cold, transcribing on the CPU until it is warmed up"
                 if not state.warming:
                     state.warming = True
                     start_warm = True
@@ -277,7 +306,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
         except Exception:
             logger.warning("Parakeet server warm-up failed; staying on the CPU", exc_info=True)
         with _servers_lock:
-            state = _state(self._health_url)
+            state = _state(self._server)
             state.warming = False
             current = generation == state.generation  # the server was not seen down meanwhile
             if ok and current:
@@ -319,7 +348,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
             return
         self._monitor_started = True
         threading.Thread(
-            target=_monitor, args=(weakref.ref(self), self._health_url), name="auto-engine-monitor", daemon=True
+            target=_monitor, args=(weakref.ref(self), self._server), name="auto-engine-monitor", daemon=True
         ).start()
 
     async def prepare(self) -> None:
@@ -328,7 +357,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
         With a monitor running its answer is current; otherwise an answer older than the TTL is refreshed.
         """
         if self._probed_at is None or (not self._monitor_started and self._stale()):
-            reachable = await asyncio.get_running_loop().run_in_executor(None, probe_server, self._health_url)
+            reachable = await asyncio.get_running_loop().run_in_executor(None, self._probe)
             self._apply(reachable)
         engine = self._usable(self._engine)
         self.model = self._gpu.model if engine == GPU else self._cpu_transcriber().model
@@ -343,10 +372,10 @@ class AutoParakeetTranscriber(BaseTranscriber):
         if self._engine == GPU or not self._reachable:
             return
         with _servers_lock:
-            thread = _state(self._health_url).thread
+            thread = _state(self._server).thread
         if thread is not None:
             await asyncio.get_running_loop().run_in_executor(None, thread.join, timeout)
-        if _is_warm(self._health_url):
+        if _is_warm(self._server):
             self._apply(True)
             await self.prepare()
 
@@ -414,9 +443,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
             await self.prepare()
         elif self._stale() and not self._monitor_started:
             # No monitor: refresh in the background, this cycle goes with the last answer.
-            threading.Thread(
-                target=lambda: self._apply(probe_server(self._health_url)), name="auto-engine-probe", daemon=True
-            ).start()
+            threading.Thread(target=lambda: self._apply(self._probe()), name="auto-engine-probe", daemon=True).start()
         self._cycle = self._usable(self._engine)
         self._pcm = bytearray()
         self.model = self._gpu.model if self._cycle == GPU else self._cpu_transcriber().model
@@ -496,13 +523,13 @@ class AutoParakeetTranscriber(BaseTranscriber):
         """
         try:
             with _servers_lock:
-                state = _state(self._health_url)
+                state = _state(self._server)
                 if not state.warming:
                     state.warm = False  # a (re)started engine: the container may have been restarted, warm it again
             await self.prepare()
             self._start_monitor()
             with _servers_lock:
-                thread = _state(self._health_url).thread
+                thread = _state(self._server).thread
             if thread is not None:
                 await asyncio.get_running_loop().run_in_executor(None, thread.join)
         except Exception:

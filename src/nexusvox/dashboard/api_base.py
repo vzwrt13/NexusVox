@@ -47,7 +47,7 @@ class DashboardState:
     _file_jobs: FileJobs
     _level_meter: LevelMeter
     _download_cache: dict[str, tuple[float, dict]]
-    _server_probe: tuple[str, float, bool] | None
+    _server_probe: tuple[tuple[str, str], float, bool] | None
     _llm_server_cache: dict[tuple[str, str, str], tuple[float, dict]]
     extensions: ExtensionRegistry
     _meeting: MeetingSession

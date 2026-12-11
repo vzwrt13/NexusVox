@@ -1446,7 +1446,7 @@ def test_transcribing_the_folder_being_recorded_is_refused_whatever_the_file_tim
 def test_the_installed_app_shows_at_most_one_speaker_note(meeting_api, tmp_path, monkeypatch, licensed, expected):
     api, _ = meeting_api
     monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
-    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url: False)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.probe_server", lambda url, **kw: False)
     api._config.inference.device = "cpu"  # the engine cannot detect speakers
     if licensed is not None:
 

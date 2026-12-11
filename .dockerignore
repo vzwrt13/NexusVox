@@ -1,0 +1,5 @@
+# The build context of the Parakeet images is the repository root (docker/docker-compose.yml): only these files go in.
+*
+!docker/parakeet_server.py
+!docker/parakeet_ultra.py
+!scripts/parakeet_ultra_convert.py

@@ -29,14 +29,10 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is
 
 @pytest.fixture(autouse=True)
 def _clean_parakeet():
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
     LocalWhisperTranscriber._model_cache.clear()
     yield
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
     LocalWhisperTranscriber._model_cache.clear()
 
 
@@ -110,7 +106,7 @@ def test_a_download_that_fails_offline_says_so_and_takes_the_permission_back(ask
     md.start(PARAKEET, offline)
     job = _wait_for(md, PARAKEET)
 
-    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True}
+    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True, "temporary": True}
     assert md.missing(PARAKEET)  # only the next click (Retry) downloads again
 
 
@@ -125,7 +121,8 @@ def test_retry_after_a_failure_downloads_again(ask_before_download, monkeypatch)
             raise OSError("disk full")
 
     md.start(PARAKEET, flaky)
-    assert _wait_for(md, PARAKEET) == {"state": "error", "error": "The download failed: disk full", "offline": False}
+    job = _wait_for(md, PARAKEET)
+    assert (job["state"], job["error"], job["offline"]) == ("error", "The download failed: disk full", False)
     md.start(PARAKEET, flaky)  # Retry
     assert _wait_for(md, PARAKEET)["state"] == "ready"
     assert len(attempts) == 2
@@ -160,6 +157,65 @@ def test_offline_is_told_from_the_exception_chain(exc):
         assert is_offline(exc)
     else:
         assert is_offline(exc) == (type(exc) is not OSError)
+
+
+def _http_error(status: int) -> Exception:
+    class HTTPError(OSError):
+        response = type("Response", (), {"status_code": status})()
+
+    return HTTPError(f"{status} Client Error, please log in with a token")
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410, 407, 429, 500, 503])
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_a_server_that_answers_without_the_file_is_not_offline(ask_before_download, status, wrapped):
+    """huggingface_hub wraps a refused repository in the error it also raises without a connection."""
+    md = ask_before_download
+
+    class LocalEntryNotFoundError(FileNotFoundError):
+        pass
+
+    def load():
+        if not wrapped:
+            raise _http_error(status)
+        raise LocalEntryNotFoundError("please check your connection") from _http_error(status)
+
+    md.start(PARAKEET, load)
+    job = _wait_for(md, PARAKEET)
+    assert (job["state"], job["offline"]) == ("error", False)
+    gone = status in (401, 403, 404, 410)
+    assert job["temporary"] is not gone
+    assert job["error"] == "The download failed: Hugging Face " + (
+        f"does not have the model's files available (error {status})."
+        if gone
+        else f"cannot deliver the model's files right now (error {status}). Try again later."
+    )
+
+
+def test_a_proxys_own_page_is_no_reason_to_call_the_files_gone(ask_before_download):
+    md = ask_before_download
+
+    class FileMetadataError(OSError):  # huggingface_hub's, matched by name
+        pass
+
+    md.start(PARAKEET, lambda: (_ for _ in ()).throw(FileMetadataError("no ETag")))
+    job = _wait_for(md, PARAKEET)
+    assert (job["offline"], job["temporary"]) == (False, True)
+
+
+def test_the_real_huggingface_errors_are_told_apart():
+    import httpx
+    from huggingface_hub.errors import LocalEntryNotFoundError, RepositoryNotFoundError
+
+    from nexusvox.transcription.model_download import is_offline
+
+    request = httpx.Request("GET", "https://huggingface.co/x/y")
+    gone = RepositoryNotFoundError("gone", response=httpx.Response(404, request=request))
+    assert not is_offline(gone)
+    for cause, offline in ((gone, False), (httpx.ConnectError("no route"), True)):
+        error = LocalEntryNotFoundError("not cached")
+        error.__cause__ = cause
+        assert is_offline(error) is offline
 
 
 def test_progress_counts_the_bytes_in_the_cache(monkeypatch, tmp_path):
@@ -282,7 +338,7 @@ def test_the_server_probe_is_reused_between_polls(db, session_factory, monkeypat
     patch_api("cuda_available", lambda: True)
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: True)
     probes: list[str] = []
-    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: bool(probes.append(url)))
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url, **kw: bool(probes.append(url)))
     monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
     api = _api(db, session_factory, _Engine(), model=PARAKEET, device="cuda")
 
@@ -313,7 +369,7 @@ def test_where_the_model_runs_on_a_gpu_pc(
 ):
     patch_api("cuda_available", lambda: True)
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: frozen)
-    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: answers)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url, **kw: answers)
     monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
 
     api = _api(db, session_factory, _Engine(local_model=local), model=PARAKEET, device="cuda")
@@ -331,9 +387,9 @@ def test_parakeet_does_not_download_without_consent(ask_before_download, monkeyp
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", onnx)
 
     with pytest.raises(ModelNotDownloaded):
-        LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
+        LocalParakeetTranscriber._get_model(PARAKEET)
     assert onnx.loads == []
-    assert LocalParakeetTranscriber.load_status()["state"] == "idle"  # no download shown that never runs
+    assert _parakeet().load_status()["state"] == "idle"  # no download shown that never runs
 
 
 @pytest.mark.asyncio
@@ -355,13 +411,16 @@ def test_parakeet_downloads_after_the_click(ask_before_download, monkeypatch):
     _on_disk(monkeypatch, md, False)
     onnx = _OnnxAsr()
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", onnx)
+    fetched: list[str] = []
+    monkeypatch.setattr("nexusvox.system.hub_files.download_latest", lambda repo, *args: fetched.append(repo))
     t = _parakeet()
 
     md.start(t.local_model, t.download_model)
 
     assert _wait_for(md, PARAKEET)["state"] == "ready"
+    assert fetched == ["istupakov/parakeet-tdt-0.6b-v3-onnx"]
     assert onnx.loads == ["nemo-parakeet-tdt-0.6b-v3"]
-    assert LocalParakeetTranscriber.load_status()["state"] == "ready"
+    assert _parakeet().load_status()["state"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -387,6 +446,51 @@ async def test_whisper_does_not_download_without_consent(ask_before_download, mo
     await asyncio.sleep(0.05)
     assert loads == [] and not t.connected
     assert t.local_model == WHISPER
+
+
+def test_whispers_download_fetches_its_files_with_their_progress_then_loads_them(monkeypatch, tmp_path):
+    """faster-whisper's own download left the page at "3 MB so far": the files now come through `hub_files`, which
+    counts them, and faster-whisper loads them from the cache."""
+    import nexusvox.system.hub_files as hub_files
+    from nexusvox.transcription import model_download as md
+
+    seen: list = []
+
+    def download_latest(repo, names, cache, transfer):
+        transfer.begin()
+        transfer.expect(1_620_000_000, 0)
+        transfer.enter("downloading")
+        transfer.add(810_000_000)
+        seen.append((repo, tuple(names), cache, md.figures(WHISPER)))
+        return cache
+
+    monkeypatch.setattr(hub_files, "download_latest", download_latest)
+    monkeypatch.setattr(md, "hf_hub_cache", lambda: tmp_path)
+    loads: list[tuple] = []
+    monkeypatch.setattr(LocalWhisperTranscriber, "_get_model", classmethod(lambda cls, *a: loads.append(a)))
+    t = LocalWhisperTranscriber(InferenceConfig(model=WHISPER), device="cpu", compute_type="int8")
+
+    assert md.start(WHISPER, t.download_model)
+    deadline = time.monotonic() + 2
+    while md.job(WHISPER)["state"] == "downloading" and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert md.job(WHISPER)["state"] == "ready"
+    repo, names, cache, figures = seen[0]
+    assert repo == "deepdml/faster-whisper-large-v3-turbo-ct2" and cache == tmp_path
+    # Everything faster-whisper's loader asks for (its `download_model` patterns), so it fetches nothing itself.
+    assert set(names) == {"config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.json"}
+    assert (figures["progress"], figures["downloaded_mb"], figures["total_mb"]) == (50, 810, 1620)
+    assert loads == [("deepdml/faster-whisper-large-v3-turbo-ct2", "cpu", "int8")]  # loaded after the files arrived
+    assert md.figures(WHISPER)["phase"] == "loading"
+
+
+def test_whisper_fetches_nothing_outside_a_download_the_user_started(monkeypatch):
+    import nexusvox.system.hub_files as hub_files
+    from nexusvox.transcription import model_download as md
+
+    monkeypatch.setattr(hub_files, "download_latest", lambda *a: pytest.fail("downloaded unasked"))
+    assert md.fetch_files(WHISPER) is False
 
 
 def test_the_auto_engine_does_not_preload_a_missing_cpu_copy(ask_before_download, monkeypatch, caplog):
@@ -491,17 +595,23 @@ def test_a_press_without_the_model_hints_at_the_download_and_records_nothing(mon
     app._offline_stop.assert_awaited_once_with(100.0)  # the error cue; paste-last and a polish tap still work
     app._loop.run_in_executor.assert_called_once_with(None, app._open_dashboard_logged, tab)
     assert MISSING_MESSAGE in caplog.text
+    # The press says it in the card's own words, with the model's name.
+    app._tray.notify.assert_called_once_with(
+        "Parakeet v3 is not downloaded yet. Download it under Settings > Models, then dictation works."
+    )
 
 
 def test_repeated_presses_open_the_dashboard_once_a_minute(monkeypatch):
     app = _press_app(monkeypatch, setup_done=True)
 
     for _ in range(3):
-        app._hint_model_download()
-    assert app._loop.run_in_executor.call_count == 1
+        app._hint_model_download(WHISPER)
+    assert app._loop.run_in_executor.call_count == app._tray.notify.call_count == 1
+    assert app._tray.notify.call_args.args[0].startswith("Whisper Large V3 Turbo is not downloaded yet.")
     app._model_hint_at -= 61
     app._hint_model_download()
-    assert app._loop.run_in_executor.call_count == 2
+    assert app._loop.run_in_executor.call_count == app._tray.notify.call_count == 2
+    assert app._tray.notify.call_args.args[0].startswith("The speech model is not downloaded yet.")
 
 
 # ── Dashboard ───────────────────────────────────────────────────────────────────────────────────
@@ -545,8 +655,9 @@ def test_the_box_shows_hardware_model_and_size_before_anything_downloads(
 
     assert got == {
         "hardware": "cpu",
+        "docker_possible": False,
         "model": PARAKEET,
-        "name": "Parakeet TDT 0.6B",
+        "name": "Parakeet v3",
         "size": "~670 MB",
         "runs": "local",
         "backup": False,
@@ -554,6 +665,7 @@ def test_the_box_shows_hardware_model_and_size_before_anything_downloads(
         "progress": None,
         "error": None,
         "offline": False,
+        "way_out": None,
     }
     assert engine.loads == 0
 
@@ -638,10 +750,12 @@ MODELS_JS = (STATIC / "dashboard-settings-models.js").read_text(encoding="utf-8"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 
 
-def test_settings_models_holds_the_same_box():
+def test_settings_models_has_no_box_of_its_own_its_cards_say_the_same():
     card = HTML[HTML.index('id="settings-card-models"') : HTML.index('id="llm-model-title"')]
-    assert 'id="model-download"' in card
-    assert 'mountModelDownload(document.getElementById("model-download")' in MODELS_JS
+    assert 'id="model-download"' not in card and 'id="model-cards"' in card
+    assert 'mountModelDownload(document.getElementById("model-download")' not in MODELS_JS
+    setup = (STATIC / "dashboard-setup.js").read_text(encoding="utf-8")
+    assert 'mountModelDownload(document.getElementById("setup-model-download")' in setup  # the setup keeps its box
 
 
 def _run_box_js(body: str):
@@ -649,7 +763,14 @@ def _run_box_js(body: str):
 
     helpers = "".join(
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelRuntime", "describeModelDownload")
+        for name in (
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
+            "describeModelRuntime",
+            "describeModelDownload",
+        )
     )
     out = subprocess.run(
         ["node", "-e", f"{helpers}\n{body}"], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30
@@ -659,7 +780,7 @@ def _run_box_js(body: str):
 
 @needs_node
 def test_the_box_names_the_size_and_says_nothing_downloads_before_the_click():
-    d = '{ name: "Parakeet TDT 0.6B", size: "~670 MB", runs: "local", backup: false, state: "missing" }'
+    d = '{ name: "Parakeet v3", size: "~670 MB", runs: "local", backup: false, state: "missing" }'
     got = _run_box_js(
         f"const d = {d}; console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d)]))"
     )
@@ -695,9 +816,9 @@ def test_the_box_shows_megabytes_and_never_zero_percent():
     assert got == [
         "Downloading Parakeet...",
         "Downloading Parakeet... 4 MB so far",
-        "Downloading Parakeet... 42% (281 MB)",
+        "Downloading Parakeet... 42% · 281 MB",
     ]
-    assert "if (!d.progress) bar.removeAttribute" in MODELS_JS
+    assert "if (!progress) bar.removeAttribute" in MODELS_JS
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert ".model-download-progress:indeterminate" in css and "@keyframes progress-slide" in css
 
@@ -720,11 +841,23 @@ def test_the_installed_app_texts_mention_no_docker(runs):
 @needs_node
 def test_a_source_checkout_keeps_the_docker_texts():
     got = _run_box_js(
-        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing" };'
+        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing", '
+        "docker_possible: true };"
         "console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
     )
     assert "runs in its Docker container on the GPU" in got[0]
     assert "dictation needs the Docker container" in got[1]
+
+
+@needs_node
+def test_the_installed_app_with_a_gpu_server_names_no_docker_either():
+    got = _run_box_js(
+        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing", '
+        "docker_possible: false };"
+        "console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
+    )
+    assert "GPU server" in got[0] and "GPU server" in got[1]
+    assert not any(word in text for text in got for word in ("Docker", "container"))
 
 
 @needs_node
@@ -765,7 +898,7 @@ def test_a_download_that_broke_off_after_the_probe_file_is_still_missing(
     with pytest.raises(ModelNotDownloaded):
         asyncio.run(_parakeet().connect())  # a press does not fetch the rest unasked
     with pytest.raises(ModelNotDownloaded):
-        LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
+        LocalParakeetTranscriber._get_model(PARAKEET)
     assert onnx.loads == []
 
 

@@ -1,9 +1,10 @@
-"""In-process Parakeet TDT 0.6B v3 for CPU (ONNX, int8) through onnx-asr.
+"""In-process Parakeet TDT 0.6B for CPU (ONNX, int8) through onnx-asr: v3, or Ultra (`[inference].model`).
 
-The CPU counterpart of the Docker NeMo container: same model, no GPU and no Docker. Loads the
-model once and caches it at the class level. The int8 ONNX build (~670 MB) is downloaded from
-Hugging Face once the user has started the download in the dashboard (`model_download`); until then a
-load raises `ModelNotDownloaded`. `load_status` reports the download and the load to the dashboard.
+The CPU counterpart of the Docker NeMo container: no GPU and no Docker. Each model is loaded once and shared by
+every transcriber of it (`_LoadedModel`), until the app switches to another model (`release_model`). The int8 ONNX
+build (~670 MB) is downloaded from Hugging Face once the user has started the download in the dashboard
+(`model_download`); until then a load raises `ModelNotDownloaded`. `load_status` reports the download and the load
+to the dashboard.
 
 One model call handles roughly 20 s of audio well, so longer audio (long dictations, file uploads) is
 cut at speech pauses into segments of at most `MAX_DIRECT_S` (`speech_cut.cut_ranges`) and each segment goes
@@ -13,9 +14,11 @@ through the same plain model call a short dictation uses; the segments' text and
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import re
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -23,12 +26,11 @@ import numpy as np
 from ..config import MODEL_REGISTRY, InferenceConfig, model_download_state
 from ..system.logsetup import Text
 from ..transcription import model_download
+from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.transcriber import SPEAKERS_NEED_GPU, BaseTranscriber, TranscriptionResult, Word
 
 logger = logging.getLogger(__name__)
 
-# The registry entry of this engine: its download is what the user is asked about.
-MODEL_ID = "parakeet-tdt-0.6b"
 SAMPLE_RATE = 16_000
 # Audio up to this long goes to the model in one call; longer audio is cut at pauses into segments
 # that never exceed the same length.
@@ -194,8 +196,24 @@ def _best_cut(
     return lo + int(np.argmin(level[lo:hi]))  # no pause at all: the quietest spot
 
 
+class _LoadedModel:
+    """What this process knows about one model: shared by every transcriber of it."""
+
+    def __init__(self) -> None:
+        # Held for the whole download and load. One per model, so loading a model never waits for another's download.
+        self.lock = threading.Lock()
+        self.model: object | None = None
+        self.status: dict[str, str | None] = {"state": "idle", "error": None}
+        # True while a background load runs, so connect() queues one at a time.
+        self.preloading = False
+        # False once the app switched to another model: a load that ends after that is not kept in memory.
+        self.kept = True
+        # The transcribers that keep a reference to the loaded model; a delete lets go of it (Windows holds the files).
+        self.holders: weakref.WeakSet[LocalParakeetTranscriber] = weakref.WeakSet()
+
+
 class LocalParakeetTranscriber(BaseTranscriber):
-    """Transcribe with Parakeet TDT 0.6B v3 (ONNX int8) in-process. No HTTP, no Docker, no GPU."""
+    """Transcribe with Parakeet TDT 0.6B (ONNX int8) in-process. No HTTP, no Docker, no GPU."""
 
     needs_docker = False
     device = "cpu"
@@ -205,83 +223,171 @@ class LocalParakeetTranscriber(BaseTranscriber):
     cuts_long_audio = True
     no_diarization_reason = SPEAKERS_NEED_GPU
 
-    _model_cache: dict[tuple[str, str], object] = {}
-    _cache_lock = threading.Lock()
+    _models: dict[str, _LoadedModel] = {}  # by registry id
     # onnx-asr's decoding is plain Python over the ONNX sessions: one recognition at a time keeps a
     # dictation and an upload from fighting over the CPU cores. A single worker serialises them and
     # keeps them off the loop's default pool, which docker_ctl and Whisper use too.
     _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="parakeet")
-    _status: dict[str, str | None] = {"state": "idle", "error": None}
-    # True while a background load runs, so connect() queues one at a time.
-    _preloading = False
     _state_lock = threading.Lock()
 
     def __init__(self, config: InferenceConfig, *, retry_failed_load: bool = True) -> None:
-        registry = MODEL_REGISTRY[config.model]
-        self._onnx_model = str(registry["onnx_model"])
-        self._quantization = str(registry["onnx_quantization"])
         self._audio_buffer = bytearray()
         self._connected = False
-        self.model = str(registry["hf_name"])
-        self.local_model = MODEL_ID
+        self._claimed = False  # counted in `_LoadedModel.users`
+        self.model = str(MODEL_REGISTRY[config.model]["hf_name"])
+        self.local_model = config.model
+        # The model of this instance once it was needed: a job that still runs on a model the app switched away
+        # from (an upload, a meeting) keeps it, instead of loading it again for every piece of audio.
+        self._model: object | None = None
         # A new transcriber (start, model switch) gets a fresh try after an earlier failed load. A background
         # preloader (`retry_failed_load=False`) does not: it is built on every flip to the CPU, and a failed
         # download would be retried each time instead of once per press.
         if retry_failed_load:
             with self._state_lock:
-                if self._status["state"] == "error":
-                    self._set_status("idle")
+                if self._entry(self.local_model).status["state"] == "error":
+                    self._set_status(self.local_model, "idle")
 
     # ---- Model loading ------------------------------------------------------
 
     @classmethod
-    def load_status(cls) -> dict[str, str | None]:
+    def _entry(cls, model_id: str) -> _LoadedModel:
+        return cls._models.setdefault(model_id, _LoadedModel())
+
+    def load_status(self) -> dict[str, str | None]:
         """`state` is idle, downloading, loading, ready or error; `error` says why after a failed load.
 
-        Takes no lock: `_cache_lock` is held for the whole download, and the dashboard polls this meanwhile.
+        Takes no lock: a model's lock is held for the whole download, and the dashboard polls this meanwhile.
         """
-        return dict(cls._status)
+        return dict(self._entry(self.local_model).status)
 
     @classmethod
-    def _set_status(cls, state: str, error: str | None = None) -> None:
-        cls._status = {"state": state, "error": error}
+    def _set_status(cls, model_id: str, state: str, error: str | None = None) -> None:
+        cls._entry(model_id).status = {"state": state, "error": error}
 
     @staticmethod
-    def _is_downloaded() -> bool:
-        # The registry names the repo and the file that proves the download (the same check the dashboard uses).
-        downloaded = model_download_state(MODEL_ID)["downloaded"]
+    def _is_downloaded(model_id: str) -> bool:
+        # The registry says what proves the download (the same check the dashboard uses).
+        downloaded = model_download_state(model_id)["downloaded"]
         return downloaded is not False  # cannot tell: report "loading" rather than a download that may not happen
 
     @classmethod
-    def _get_model(cls, onnx_model: str, quantization: str):
-        """Load or reuse the cached onnx-asr model; downloads it first once the user has started the download.
+    def _get_model(cls, model_id: str):
+        """Load or reuse the shared onnx-asr model; downloads it first once the user has started the download.
 
         A model that is not on disk and whose download the user has not started raises `ModelNotDownloaded`.
         """
-        key = (onnx_model, quantization)
-        with cls._cache_lock:
-            if key in cls._model_cache:
-                return cls._model_cache[key]
-            model_download.require(MODEL_ID)  # not on disk (or a broken download) and not started by the user
-            cls._set_status("loading" if cls._is_downloaded() else "downloading")
+        entry = cls._entry(model_id)
+        with entry.lock:
+            if entry.model is not None:
+                return entry.model
+            model_download.require(model_id)  # not on disk (or a broken download) and not started by the user
+            cls._set_status(model_id, "loading" if cls._is_downloaded(model_id) else "downloading")
             try:
-                import onnx_asr
-
-                logger.info(
-                    "%s Parakeet model %s (%s)...",
-                    "Loading" if cls._status["state"] == "loading" else "Downloading and loading (~670 MB)",
-                    onnx_model,
-                    quantization,
-                )
-                cls._model_cache[key] = onnx_asr.load_model(
-                    onnx_model, quantization=quantization, providers=["CPUExecutionProvider"]
-                )
+                model = cls._load(model_id)
             except Exception as exc:
-                cls._set_status("error", str(exc))
+                cls._set_status(model_id, "error", str(exc))
                 raise
-            cls._set_status("ready")
+            with cls._state_lock:
+                if entry.kept:
+                    entry.model = model
+                cls._set_status(model_id, "ready" if entry.kept else "idle")
             logger.info("Parakeet model ready")
-            return cls._model_cache[key]
+            return model
+
+    @classmethod
+    def _load(cls, model_id: str):
+        import onnx_asr
+
+        info = MODEL_REGISTRY[model_id]
+        name, quantization = str(info["onnx_model"]), str(info["onnx_quantization"])
+        logger.info(
+            "%s Parakeet model %s (%s)...",
+            "Loading" if cls._entry(model_id).status["state"] == "loading" else "Downloading and loading (~670 MB)",
+            model_id,
+            quantization,
+        )
+        # A pinned model loads from its checked folder; the other one by its name, which onnx-asr finds in the cache
+        # (and would download by itself when it is not there).
+        folder = model_download.fetch_pinned(model_id)
+        where = () if folder is None else (folder,)
+        if folder is not None or model_download.fetch_files(model_id):
+            cls._set_status(model_id, "loading")
+        return onnx_asr.load_model(name, *where, quantization=quantization, providers=["CPUExecutionProvider"])
+
+    def _own_model(self):
+        """The model this instance works with; blocking until it is loaded."""
+        if self._model is None:
+            self._model = self._get_model(self.local_model)
+            self._entry(self.local_model).holders.add(self)
+        return self._model
+
+    def _claim(self) -> None:
+        """Count this transcriber as a user of its model until `_unclaim` (a take; a whole job holds its own)."""
+        with self._state_lock:
+            if not self._claimed:
+                self._claimed = True
+                model_download.acquire(self.local_model)
+
+    def _unclaim(self) -> None:
+        with self._state_lock:
+            if self._claimed:
+                self._claimed = False
+                model_download.release(self.local_model)
+
+    @classmethod
+    def set_kept(cls, model_id: str, kept: bool) -> None:
+        """Whether a loaded model stays in memory. False frees it; jobs that use it keep their own reference."""
+        entry = cls._entry(model_id)
+        with cls._state_lock:
+            entry.kept = kept
+            if not kept:
+                entry.model = None
+                if entry.status["state"] == "ready":
+                    cls._set_status(model_id, "idle")
+
+    def keep_model(self) -> None:
+        self.set_kept(self.local_model, True)
+
+    def release_model(self) -> None:
+        self._model = None
+        self.set_kept(self.local_model, False)
+
+    @classmethod
+    def in_use(cls, model_id: str) -> bool:
+        """Whether a dictation, an upload or a meeting uses the model (`model_download.in_use`)."""
+        return model_download.in_use(model_id)
+
+    @classmethod
+    def is_loading(cls, model_id: str) -> bool:
+        """Whether the model is being downloaded or loaded right now (its lock is held for all of that)."""
+        entry = cls._entry(model_id)
+        return entry.lock.locked() or entry.status["state"] in ("downloading", "loading")
+
+    @classmethod
+    def delete_downloaded(cls, model_id: str) -> int:
+        """Release the model from memory and delete its files; returns the bytes freed. Blocking.
+
+        Raises `DeleteRefused` when the model is loading, downloading or in use (the dashboard checks that first;
+        this is the second look, under the model's own lock), `ModelFilesLocked` when a file could not be removed.
+        The model is released first: on Windows its files stay open as long as an ONNX session holds them.
+        """
+        entry = cls._entry(model_id)
+        if not entry.lock.acquire(blocking=False):
+            raise model_download.DeleteRefused("The model is being downloaded or loaded right now.")
+        try:
+            if model_download.in_use(model_id):
+                raise model_download.DeleteRefused("A dictation, upload or meeting is using the model right now.")
+            with cls._state_lock:
+                entry.model = None
+                for holder in list(entry.holders):
+                    holder._model = None
+                entry.holders.clear()
+                if entry.status["state"] in ("ready", "error"):
+                    cls._set_status(model_id, "idle")
+            gc.collect()  # a session that is no longer referenced closes its files when it is collected
+            return model_download.delete_files(model_id)
+        finally:
+            entry.lock.release()
 
     # ---- Transcription ------------------------------------------------------
 
@@ -293,7 +399,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
         """
         if len(samples) < _MIN_SAMPLES or cancelled.is_set():
             return "", []
-        model = self._get_model(self._onnx_model, self._quantization)
+        model = self._own_model()
         if cancelled.is_set():
             return "", []
         if len(samples) <= MAX_DIRECT_S * SAMPLE_RATE:
@@ -332,12 +438,38 @@ class LocalParakeetTranscriber(BaseTranscriber):
         return result.text.strip(), words_from_tokens(result.tokens or [], result.timestamps or [], offset_s)
 
     def download_model(self) -> None:
-        self._get_model(self._onnx_model, self._quantization)
+        self._get_model(self.local_model)
+
+    @classmethod
+    def download_unloaded(cls, model_id: str) -> None:
+        """Download and check a model the app is not using, and leave it out of memory.
+
+        The user may fetch Ultra while v3 stays active; a later switch loads it from disk. A pinned model is only
+        fetched and checked: loading it beside the active one could fail for lack of memory after every file had
+        arrived. A model onnx-asr downloads by itself has to be loaded to be fetched; it is not kept, unless a switch
+        to it comes meanwhile (`keep_model` sets `kept` again).
+        """
+        if model_download.fetch_pinned(model_id) is not None:
+            return
+        entry = cls._entry(model_id)
+        with cls._state_lock:
+            if entry.model is None:
+                entry.kept = False
+        cls._get_model(model_id)
 
     async def connect(self) -> None:
         # A hotkey press without the model fails here, before anything is recorded, and the app says where to get it.
-        if (self._onnx_model, self._quantization) not in self._model_cache:
-            model_download.require(MODEL_ID)
+        # Claim first, then look: a delete that starts meanwhile either sees the claim and refuses, or has marked the
+        # model as being deleted before this looks, and the press fails here, before anything is recorded.
+        self._claim()
+        try:
+            if model_download.is_deleting(self.local_model):
+                raise ModelNotDownloaded(self.local_model)
+            if not self._loaded():
+                model_download.require(self.local_model)
+        except BaseException:
+            self._unclaim()
+            raise
         self._audio_buffer = bytearray()
         self._connected = True
         # Trigger a background load so the first recording doesn't pay the full download and
@@ -345,28 +477,33 @@ class LocalParakeetTranscriber(BaseTranscriber):
         if self._begin_preload():
             asyncio.get_event_loop().run_in_executor(None, self._preload)
 
+    def _loaded(self) -> bool:
+        return self._model is not None or self._entry(self.local_model).model is not None
+
     def _begin_preload(self) -> bool:
-        """Claim the one background load; False when the model is cached, a load runs, or the last one failed.
+        """Claim the one background load; False when the model is loaded, a load runs, or the last one failed.
 
         After a failure the next `finish()` makes the one retry, so a press does not cost two download attempts.
         The status is set here, before the load thread starts, so the dashboard never sees a gap.
         """
         with self._state_lock:
-            if (self._onnx_model, self._quantization) in self._model_cache or LocalParakeetTranscriber._preloading:
+            entry = self._entry(self.local_model)
+            if self._loaded() or entry.preloading:
                 return False
-            if self._status["state"] == "error":
+            # A model that is not kept would be loaded here and once more by `finish()`.
+            if entry.status["state"] == "error" or not entry.kept:
                 return False
-            LocalParakeetTranscriber._preloading = True
-            self._set_status("loading" if self._is_downloaded() else "downloading")
+            entry.preloading = True
+            self._set_status(self.local_model, "loading" if self._is_downloaded(self.local_model) else "downloading")
             return True
 
     def _preload(self) -> None:
         try:
-            self._get_model(self._onnx_model, self._quantization)
+            self._get_model(self.local_model)
         except Exception:
             logger.exception("Loading the Parakeet model failed")
         finally:
-            LocalParakeetTranscriber._preloading = False
+            self._entry(self.local_model).preloading = False
 
     async def send_audio_chunk(self, pcm16_bytes: bytes) -> None:
         if not self._connected:
@@ -400,7 +537,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
                 # The (first) model load or download is not transcription: it gets no part of the timeout, or the
                 # first dictation after a start would time out and lose its text.
                 await asyncio.wait_for(
-                    loop.run_in_executor(None, self._get_model, self._onnx_model, self._quantization),
+                    loop.run_in_executor(None, self._own_model),
                     timeout=max(timeout, MODEL_LOAD_TIMEOUT_S),
                 )
             work = loop.run_in_executor(self._executor, job)
@@ -417,12 +554,14 @@ class LocalParakeetTranscriber(BaseTranscriber):
             cancelled.set()
             # Also after a load or ONNX error, which propagates: no stale audio, no half-open recording.
             self._connected = False
+            self._unclaim()
             self._audio_buffer = bytearray()
         return result
 
     async def disconnect(self) -> None:
         self._audio_buffer = bytearray()
         self._connected = False
+        self._unclaim()
 
     @property
     def connected(self) -> bool:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 
@@ -149,11 +150,11 @@ class FailedDictations:
         pcm = self._failed_takes.pcm(take_id) if self._failed_takes is not None else None
         if pcm is None:
             return {"ok": False, "error": "This recording is no longer there"}
-        # A transcriber of its own: the app's one belongs to the next dictation.
+        # A transcriber of its own: the app's one belongs to the next dictation. The model is settled here, so a
+        # switch meanwhile changes neither what transcribes nor what is stored with the text.
+        inference, model = replace(self._config.inference), self._transcriber.model
         try:
-            result = asyncio.run(
-                transcribe_file(chunks_at_pauses(pcm), self._config.inference, cut="short", whole=True)
-            )
+            result = asyncio.run(transcribe_file(chunks_at_pauses(pcm), inference, cut="short", whole=True))
         except TranscriptionTimedOut:
             return {"ok": False, "error": "The transcription took too long again. The recording is still kept."}
         raw_text = result.text.strip()
@@ -172,7 +173,7 @@ class FailedDictations:
             language=stored_language(raw_text),
             duration_ms=len(pcm) // 2 * 1000 // self._config.audio.sample_rate,
             confidence=result.confidence,
-            model=self._transcriber.model,
+            model=model,
             translated=processed.translation.translated,
             translate_source=processed.translation.source,
             translate_ms=processed.translation.ms,

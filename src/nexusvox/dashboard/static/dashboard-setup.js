@@ -42,7 +42,12 @@ let setupQuietSince = 0;
 let setupSettings = null; // the settings as the setup last saw them
 // The speech model step: the hardware found, the model and its size, and the Download button. Nothing is downloaded
 // before that click; the box is the one Settings > Models shows (dashboard-settings-models.js).
-const setupModelDownload = mountModelDownload(document.getElementById("setup-model-download"));
+const setupModelDownload = mountModelDownload(document.getElementById("setup-model-download"), (d) => {
+  if (d.state === "downloading") return;
+  // The download has ended: everything behind the setup that shows the model follows, and so does the hotkey step.
+  refreshSpeechModels();
+  if (setupIsOpen() && setupStep === SETUP_STEP_HOTKEY) loadSetupModelStatus();
+});
 
 function setupIsOpen() {
   return !setupEl.hidden;

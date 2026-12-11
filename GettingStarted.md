@@ -19,7 +19,7 @@ pip install -e .
 python -m nexusvox
 ```
 
-That runs the model in-process — Parakeet (ONNX, int8) by default, Whisper if you pick it. The model downloads from HuggingFace when you click *Download* in the first-run setup or under Settings → Models (~670 MB for Parakeet, ~1.6 GB for `whisper-large-v3-turbo`), never before, and caches under `%USERPROFILE%\.cache\huggingface`; the box shows the progress, and *Retry* after a failure. Parakeet on CPU has no speaker detection for uploads — that needs the GPU container.
+That runs the model in-process — Parakeet Ultra (ONNX, int8) by default, Parakeet v3 or Whisper if you pick it. The model downloads from HuggingFace when you click *Download* in the first-run setup or under Settings → Models (~670 MB for Parakeet or Parakeet Ultra, ~1.6 GB for `whisper-large-v3-turbo`), never before, and caches under `%USERPROFILE%\.cache\huggingface`; the box shows the progress, and *Retry* after a failure (and Parakeet v3 in one click when Parakeet Ultra cannot be fetched). Parakeet on CPU has no speaker detection for uploads — that needs the GPU container.
 
 To stay on CPU even if you later add a GPU, open the dashboard from the tray icon → Settings → **Advanced** → **Compute Device** → set to `CPU`.
 
@@ -43,15 +43,16 @@ To stay on CPU even if you later add a GPU, open the dashboard from the tray ico
 | Model | Hugging Face ID | Model license | Runtime | Resources | Docker? |
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
-| Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet v3 | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet Ultra (default) | `moondream/parakeet-ultra` | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) / Docker (GPU, optional) | CPU (~670 MB download), or ~2 GB VRAM | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
-¹ **Attribution required** — CC-BY-4.0 obliges you to credit NVIDIA if you redistribute the model.
+¹ **Attribution required** — CC-BY-4.0 obliges you to credit NVIDIA (for Parakeet Ultra also Moondream) if you redistribute the model.
 ² **Your own backend** — a server you run that speaks the OpenAI-compatible HTTP or realtime WebSocket protocol, set under `[inference.custom]`. Unlike every other entry, audio leaves this PC if that server is remote. Setup and protocol contract: [docs/CUSTOM_SERVER.md](docs/CUSTOM_SERVER.md).
 
 Model licenses are separate from NexusVox's own PolyForm Noncommercial 1.0.0 license; no model weights ship with NexusVox. Check the terms of the model you pick, especially for commercial use.
 
-**Parakeet** is the default: the fastest and most accurate of the measured models, 25 European languages with automatic detection. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
+**Parakeet Ultra** is what a new installation starts with: 25 European languages with automatic detection, as fast and as large (~670 MB) as Parakeet v3, with fewer mistakes in longer speech. On a PC with an NVIDIA GPU it runs in its own container (section 1.1), and on the CPU while that container does not run. **Parakeet v3** is the model before it. Uploads or meetings with speakers need an NVIDIA GPU: they use Ultra's container while it runs, else Parakeet v3's. An existing installation keeps the model it has: where Parakeet v3 runs on the CPU, the dashboard's Home tells once that Ultra is available. Settings → Models shows both with their state; you can download Ultra while v3 stays active and switch when it is ready. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. Settings → Models has one *Speech model* list with every model; under it are the cards of the one chosen there (both Parakeet models side by side, Whisper's card, or the custom server's), each with its state, its size, *Download* and *Delete*. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet v3.
 
 ---
 
@@ -65,21 +66,24 @@ Use `--profile` to select your model:
 
 ```bash
 cd docker
-docker compose --profile parakeet up --build  # Parakeet (HTTP, port 8002) -- default
+docker compose --profile parakeet-ultra up --build  # Parakeet Ultra (HTTP, port 8002) -- default
 docker compose --profile whisper up --build   # Whisper Large V3 Turbo (HTTP, port 8003)
+docker compose --profile parakeet up --build  # Parakeet v3 (HTTP, port 8002, in place of Parakeet Ultra)
 ```
 
-Both servers are local-only: their ports are published on `127.0.0.1`, so other devices on your network cannot reach them. If you want LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml` and recreate the container, at your own risk: the server has no password. A container created before this binding stays open to the network until you recreate it with `docker compose --profile parakeet up -d` (or `--profile whisper`).
+Start the container of the model you dictate with (`[inference].model` in `config.toml`, or Settings → Models): with Parakeet Ultra chosen, Parakeet v3's container is not used for dictation, which then runs on the CPU. The two share port 8002, so only one of them runs at a time: stop the other first (for example `docker compose --profile parakeet stop`). Once the Parakeet Ultra image is built, switching the model in the dashboard stops and starts the containers for you. Parakeet Ultra's first start downloads 1.3 GB (plus 2.5 GB if you never ran the Parakeet container) and converts the model, which takes several minutes; dictation uses the CPU meanwhile. The result is kept in the Docker volume (2.5 GB).
+
+Both servers are local-only: their ports are published on `127.0.0.1`, so other devices on your network cannot reach them. If you want LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml` and recreate the container, at your own risk: the server has no password. A container created before this binding stays open to the network until you recreate it with `docker compose --profile parakeet up -d` (the same with the profile of another model).
 
 The first start will download the model and cache it in a Docker volume. Subsequent starts are fast.
 
-The Parakeet container also serves speaker detection for uploads in the dashboard's Recordings tab (*Detect speakers*, up to 4 speakers). Its model downloads on the first upload that uses it, so that upload takes a little longer. A Parakeet image built before speaker detection existed has an older NeMo and must be rebuilt once with `--build`.
+Both Parakeet containers also serve speaker detection for uploads in the dashboard's Recordings tab (*Detect speakers*, up to 4 speakers). Its model downloads on the first upload that uses it, so that upload takes a little longer. A Parakeet image built before speaker detection existed has an older NeMo and must be rebuilt once with `--build`.
 
 Wait until the server reports it is ready. The default Parakeet endpoint will be available at `http://127.0.0.1:8002/v1/audio/transcriptions`.
 
 > To run the container in the background, add `-d`:
 > ```bash
-> docker compose --profile parakeet up --build -d
+> docker compose --profile parakeet-ultra up --build -d
 > ```
 
 ---
@@ -149,10 +153,11 @@ chunk_size = 4096
 server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
-# Transcription model: "parakeet-tdt-0.6b" (default; in-process on CPU or a Docker container on a GPU)
+# Transcription model: "parakeet-tdt-0.6b-ultra" (Parakeet Ultra, what a new install starts with; in-process
+# on CPU, or in its own container on a GPU), "parakeet-tdt-0.6b" (Parakeet v3; the same two ways to run)
 # or "whisper-large-v3-turbo" (99 languages; same two ways to run).
 # Your own server (see [inference.custom] below): "custom-server".
-model = "parakeet-tdt-0.6b"
+model = "parakeet-tdt-0.6b-ultra"
 # Compute device: "auto" (detect CUDA, else CPU), "cuda", or "cpu".
 # Use "cpu" to force in-process Whisper — useful for benchmarking on a GPU machine.
 device = "auto"
@@ -274,7 +279,7 @@ NexusVox writes its log to `%LOCALAPPDATA%\NexusVox\logs` (one file per day, the
 |---|---|
 | `Connection refused` on start | Make sure the Docker container is running and healthy. Check `docker compose logs`. |
 | No audio captured | Verify your default microphone is set correctly in Windows Sound settings. |
-| Model download fails | No model needs a token, so a failure is usually network or disk space. The download box says when Hugging Face cannot be reached; click *Retry* once the PC is online. |
+| Model download fails | No model needs a token, so a failure is usually network or disk space. The download box says when Hugging Face cannot be reached; click *Retry* once the PC is online. What has arrived is kept, so *Retry* goes on where the download stopped. |
 | Hotkey only plays the error sound | The speech model is not downloaded yet: click *Download* in Settings → Models (the dashboard opens there by itself). |
 | Text not appearing at cursor | Some applications block simulated Ctrl+V. Try a standard text editor first. |
 | `Audio conversion failed` on upload | The file is damaged or is not audio. NexusVox decodes uploads itself (no extra program needed): try another copy or convert the file to WAV. |
@@ -294,6 +299,7 @@ NexusVox/
 │   ├── Dockerfile.whisper      # faster-whisper image
 │   ├── docker-compose.yml      # Container orchestration (4 profiles)
 │   ├── parakeet_server.py      # FastAPI wrapper for Parakeet
+│   ├── parakeet_ultra.py       # First start of Parakeet Ultra: download, check, convert
 │   └── whisper_server.py       # FastAPI wrapper for Whisper
 └── src/nexusvox/
     ├── __main__.py             # Entry point

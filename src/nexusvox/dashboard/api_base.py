@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from ..system.update_install import UpdateInstaller
     from ..transcription.transcriber import BaseTranscriber
     from .file_jobs import FileJobs
+    from .model_move import ModelMove
 
 # All of DashboardAPI logs under one name, the one its log lines have always carried.
 logger = logging.getLogger("nexusvox.dashboard.api")
@@ -37,7 +39,7 @@ class DashboardState:
     _sf: sessionmaker
     _config: Config
     _db: Database | None
-    _on_model_switch: Callable[[str], None] | None
+    _on_model_switch: Callable[..., Future | None] | None
     _get_switch_status: Callable[[], dict] | None
     _get_learn_status: Callable[[], dict] | None
     _get_transcriber: Callable[[], BaseTranscriber] | None
@@ -47,7 +49,8 @@ class DashboardState:
     _file_jobs: FileJobs
     _level_meter: LevelMeter
     _download_cache: dict[str, tuple[float, dict]]
-    _server_probe: tuple[str, float, bool] | None
+    _server_probes: dict[tuple[str, str], tuple[float, bool]]
+    _model_move: ModelMove
     _llm_server_cache: dict[tuple[str, str, str], tuple[float, dict]]
     extensions: ExtensionRegistry
     _meeting: MeetingSession
@@ -62,6 +65,15 @@ class DashboardState:
     # Defined by `ModelsMixin`.
     get_model_status: Callable[[], dict]
     get_device: Callable[[], dict]
+    get_model_download: Callable[..., dict]
+    start_model_download: Callable[..., dict]
+    set_model: Callable[[str], dict]
+    _local_model: Callable[[], str | None]
+    _server_answers: Callable[[str, str], bool]
+    _copy_state: Callable[[str, dict], None]
+
+    # Defined by `ModelMoveMixin`.
+    _way_out: Callable[[str, dict], dict | None]
 
     # Defined by `FilesMixin`.
     _store_file_transcription: Callable[..., dict]

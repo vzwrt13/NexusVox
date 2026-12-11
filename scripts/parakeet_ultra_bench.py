@@ -49,7 +49,7 @@ def load_clips(root: Path, langs: list[str], limit: int | None) -> list[tuple[st
 
 
 class OnnxBackend:
-    """`LocalParakeetTranscriber._recognize` with one onnx-asr int8 model in its cache: the app's own CPU path.
+    """`LocalParakeetTranscriber._recognize` with one onnx-asr int8 model set as its own: the app's own CPU path.
 
     Audio up to 20 s goes to the model in one call; longer audio is cut with the app's speech cutter (Silero VAD,
     silence dropped), the same for both models. No word timestamps, no text processing.
@@ -73,8 +73,7 @@ class OnnxBackend:
     def recognize(self, path: Path) -> str:
         from parakeet_cpu_bench import read_wav
 
-        key = (self.tr._onnx_model, self.tr._quantization)
-        self.tr._model_cache[key] = self.model  # the transcriber's cache holds whichever model is being measured
+        self.tr._model = self.model  # the transcriber works with whichever model is being measured
         return self.tr._recognize(read_wav(path), self.never)[0].strip()
 
 

@@ -281,14 +281,14 @@ def run(work: Path, download: bool, only: set[str] | None = None) -> NoReturn:
             seen: list[str] = []
             started = time.perf_counter()
             while time.perf_counter() - started < 1800:
-                state = LocalParakeetTranscriber.load_status()["state"]
+                state = transcriber.load_status()["state"]
                 if not seen or not seen[-1].startswith(f"{state}@"):
                     seen.append(f"{state}@{time.perf_counter() - started:.0f}s")
                 if state in ("ready", "error"):
                     break
                 await asyncio.sleep(0.5)
             checks["model load states"] = "INFO " + " -> ".join(seen)
-            status = LocalParakeetTranscriber.load_status()
+            status = transcriber.load_status()
             if status["state"] != "ready":
                 raise RuntimeError(f"model did not load: {status}")
             await transcriber.send_audio_chunk(pcm)

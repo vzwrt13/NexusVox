@@ -17,6 +17,10 @@ show_pip = true
 # the only place it is false: a fresh install shows the setup in the dashboard once, a config without this key
 # (an existing install) never does. Settings > "Run the first-run setup again" opens it again.
 setup_done = false
+# true: the dashboard's Home does not (or no longer) tell about Parakeet Ultra, the newer speech model. A config without
+# this key (an existing install) shows that note until it is closed, or until NexusVox switched to the model.
+ultra_note_closed = true
+
 [hotkey]
 # Press all listed modifiers simultaneously to record
 # Modifier options: ctrl, shift, alt, win (may be empty when a key is set)
@@ -92,16 +96,19 @@ device = ""
 server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
-# Transcription model: "parakeet-tdt-0.6b" (default; 25 European languages; in-process on CPU
-# through ONNX int8, ~670 MB download, or in a Docker container on an NVIDIA GPU) or
+# Transcription model: "parakeet-tdt-0.6b-ultra" (Parakeet Ultra, what a new install starts with; 25 European
+# languages; in-process on CPU through ONNX int8, ~670 MB download, or on an NVIDIA GPU while its own Docker
+# container runs), "parakeet-tdt-0.6b" (Parakeet v3, the model before it: same languages and size; in-process on
+# CPU or in a Docker container on an NVIDIA GPU) or
 # "whisper-large-v3-turbo" (99 languages, for languages Parakeet does not cover; in-process on CPU
-# or in a container). A model name that no longer exists falls back to Parakeet.
+# or in a container). Without this line, or with a name that no longer exists, NexusVox uses Parakeet v3.
 # Your own server (see [inference.custom] below): "custom-server".
 # See the model table in README.md for resources and model licenses.
-model = "parakeet-tdt-0.6b"
+model = "parakeet-tdt-0.6b-ultra"
 # Compute device: "auto" (detect CUDA, fall back to CPU), "cuda", or "cpu".
 # With "auto" on a CUDA machine, Parakeet uses the Docker server while it answers and CPU Parakeet
-# (no speaker detection) while it does not; "cuda" and "cpu" never switch.
+# (no speaker detection) while it does not; "cuda" and "cpu" never switch
+# (Parakeet Ultra does with "cuda": its container is optional).
 # Use "cpu" to force in-process Whisper, including for benchmarking on a GPU machine.
 device = "auto"
 # Optional compute type override. Defaults: "int8" on CPU, "float16" on GPU.

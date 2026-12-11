@@ -71,7 +71,7 @@ try:
 except ImportError:
     HAS_TQDM = False
 
-HTTP_MODELS = {k: v for k, v in MODEL_REGISTRY.items() if v["protocol"] == "openai_http"}
+HTTP_MODELS = {k: v for k, v in MODEL_REGISTRY.items() if v["protocol"] == "openai_http" and v["default_url"]}
 INPROCESS_MODELS = {k: v for k, v in MODEL_REGISTRY.items() if v.get("inprocess_supported")}
 BENCHMARKS_DIR = _PROJECT_ROOT / "benchmarks"
 

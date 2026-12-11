@@ -552,19 +552,18 @@ async def test_a_gpu_server_that_was_given_up_is_not_used_until_it_has_answered(
     from nexusvox.transcribers import auto_parakeet
 
     config = InferenceConfig(model="parakeet-tdt-0.6b")
-    health = auto_parakeet.health_url_for(config)
     monkeypatch.setattr(auto_parakeet, "_servers", {})
-    monkeypatch.setattr(auto_parakeet, "probe_server", lambda url, timeout=0.5: True)  # hung, but /health answers
+    monkeypatch.setattr(auto_parakeet, "probe_server", lambda url, **kw: True)  # hung, but /health answers
     monkeypatch.setattr(AutoParakeetTranscriber, "_preload_cpu", lambda self: None)
     monkeypatch.setattr(AutoParakeetTranscriber, "_cpu_missing", lambda self: False)
     warm_ups = []
     monkeypatch.setattr(AutoParakeetTranscriber, "_run_warm_up", lambda self, generation: warm_ups.append(generation))
-    auto_parakeet._set_warm(health, True)
     transcriber = AutoParakeetTranscriber(config, cpu=MagicMock(connect=AsyncMock(), model="cpu"))
+    auto_parakeet._set_warm(transcriber._server, True)
     await transcriber.connect()
     assert transcriber._cycle == GPU
     transcriber.abandoned()
-    transcriber._apply(auto_parakeet.probe_server(health))  # the monitor, 3 s later
+    transcriber._apply(auto_parakeet.probe_server(transcriber._health_url))  # the monitor, 3 s later
     await transcriber.connect()
     assert transcriber._cycle == "cpu"
     assert len(warm_ups) == 1  # what brings the GPU back once the server works
@@ -703,6 +702,26 @@ def test_transcribed_again_it_is_saved_like_a_dictation_and_no_longer_kept(monke
     (stored,) = (tmp_path / "audio").glob("7_*.wav")
     with wave.open(str(stored)) as wf:
         assert wf.getnframes() == 16_000
+
+
+@needs_app
+def test_a_model_switch_meanwhile_does_not_change_what_transcribes_it_or_the_model_stored(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path, store_audio=False)
+    app._last_typed = ""
+    patch_app(monkeypatch, "stored_language", lambda _text: "en")
+    app._config.inference.model = "parakeet-tdt-0.6b-ultra"
+    used = []
+
+    async def transcribe(chunks, inference, **kwargs):
+        app._config.inference.model = "parakeet-tdt-0.6b"
+        app._transcriber = MagicMock(model="other")
+        used.append(inference.model)
+        return _result("hello world")
+
+    patch_app(monkeypatch, "transcribe_file", transcribe)
+    assert app.retry_failed_take(app._failed_takes.keep(PCM, 16_000).id)["ok"] is True
+    assert used == ["parakeet-tdt-0.6b-ultra"]
+    assert app._db.save_transcription.call_args.kwargs["model"] == "m"
 
 
 @needs_app

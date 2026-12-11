@@ -86,7 +86,7 @@ def pct(values: list[float], q: float) -> float:
 
 
 class CpuRecognizer:
-    """`LocalParakeetTranscriber._recognize` with one ONNX model in its cache."""
+    """`LocalParakeetTranscriber._recognize` with one ONNX model set as its own."""
 
     def __init__(self, folder: str) -> None:
         import threading
@@ -104,7 +104,7 @@ class CpuRecognizer:
         )
 
     def use(self) -> None:
-        self.tr._model_cache[(self.tr._onnx_model, self.tr._quantization)] = self.model
+        self.tr._model = self.model
 
     def recognize(self, audio: np.ndarray, words: bool = True) -> tuple[str, Words]:
         """Text and word times; `words=False` is the plain dictation call (no word timestamps)."""

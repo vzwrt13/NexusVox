@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from ..config import MODEL_REGISTRY, InferenceConfig
+from . import model_download
 from .diarization import diarization_timeout, format_transcript, label_words, speaker_detection_models
 from .transcriber import (
     BaseTranscriber,
@@ -261,6 +262,8 @@ async def transcribe_file(
     speaker_detection_ran = False
     offset_s = 0.0  # start of the current chunk on the file's timeline
     chunk_starts: list[float] = []
+    # The model stays on disk for the whole job, also between two pieces (each connects and finishes on its own).
+    end_use = model_download.hold(getattr(transcriber, "local_model", None))
     try:
         for i, wav_bytes in enumerate(wav_chunks):
             logger.info("Transcribing chunk %d/%d", i + 1, len(wav_chunks))
@@ -331,7 +334,10 @@ async def transcribe_file(
                     words = label_words(words, turns)
                     text = format_transcript(words)
     finally:
-        await transcriber.disconnect()
+        try:
+            await transcriber.disconnect()
+        finally:
+            end_use()
 
     for note in notes:
         logger.warning(note)

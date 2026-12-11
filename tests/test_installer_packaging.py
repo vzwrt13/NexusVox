@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import sys
@@ -243,3 +244,13 @@ def test_the_installer_replaces_the_extensions_folder_only_when_it_carries_one()
     start = iss.index("[InstallDelete]")
     assert "#if DirExists(" in iss[start - 200 : start]
     assert 'Name: "{app}\\extensions"' in iss[start : iss.index("#endif", start)]
+
+
+def test_the_notices_credit_parakeet_ultra_and_the_copy_the_app_downloads():
+    from nexusvox.config import MODEL_REGISTRY
+
+    ultra = MODEL_REGISTRY["parakeet-tdt-0.6b-ultra"]
+    (entry,) = re.findall(r"^    Parakeet Ultra - .*?(?=^    \w+ TDT|^\n)", notices.FOOTER, re.S | re.M)
+    for part in ("CC-BY-4.0", "Moondream", "NVIDIA", ultra["hf_name"], ultra["download_repo"]):
+        assert part in entry, part
+    assert notices.FOOTER.splitlines()[1] == "-" * len("Speech models")

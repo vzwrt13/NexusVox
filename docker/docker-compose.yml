@@ -2,8 +2,8 @@ services:
   parakeet-fastapi:
     profiles: [ "parakeet" ]
     build:
-      context: .
-      dockerfile: Dockerfile.parakeet
+      context: ..  # the conversion script of Parakeet Ultra is in scripts/; .dockerignore keeps the rest out
+      dockerfile: docker/Dockerfile.parakeet
     image: nexusvox-parakeet:latest
     runtime: nvidia
     container_name: nexusvox-parakeet
@@ -16,6 +16,30 @@ services:
               capabilities: [ gpu ]
     ports:
       - "127.0.0.1:8002:8000"  # this PC only: the server has no password
+    volumes:
+      - huggingface-cache:/root/.cache/huggingface
+    ipc: host
+    restart: unless-stopped
+
+  parakeet-ultra-fastapi:
+    profiles: [ "parakeet-ultra" ]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.parakeet
+    image: nexusvox-parakeet-ultra:latest
+    runtime: nvidia
+    container_name: nexusvox-parakeet-ultra
+    environment:
+      PARAKEET_MODEL: ultra
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [ gpu ]
+    ports:
+      - "127.0.0.1:8002:8000"  # Parakeet v3's port: one of the two runs at a time
     volumes:
       - huggingface-cache:/root/.cache/huggingface
     ipc: host

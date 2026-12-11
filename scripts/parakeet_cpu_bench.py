@@ -220,7 +220,7 @@ class CpuBackend:
     def load(self) -> float:
         """Model load seconds; loaded up front so no clip's timing includes it."""
         t = time.perf_counter()
-        self.tr._get_model(self.tr._onnx_model, self.tr._quantization)
+        self.tr._get_model(self.tr.local_model)
         return time.perf_counter() - t
 
     def recognize(self, x: np.ndarray) -> str:

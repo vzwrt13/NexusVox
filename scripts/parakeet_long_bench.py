@@ -123,7 +123,7 @@ class CpuBackend:
 
         self.tr = LocalParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"))
         self.never = threading.Event()
-        self.tr._get_model(self.tr._onnx_model, self.tr._quantization)  # load before any timing
+        self.tr._get_model(self.tr.local_model)  # load before any timing
 
     def recognize(self, x: np.ndarray) -> str:
         return self.tr._recognize(x, self.never)[0]

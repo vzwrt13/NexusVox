@@ -22,7 +22,7 @@ import websockets
 from websockets.connection import State
 
 from ..config import CUSTOM_PROTOCOLS, MODEL_REGISTRY, InferenceConfig, resolve_compute_type, resolve_device
-from ..config_sections.inference import loopback_url
+from ..config_sections.inference import answers_as, loopback_url
 from ..system.logsetup import Text
 
 logger = logging.getLogger("nexusvox.transcriber")
@@ -231,6 +231,13 @@ class BaseTranscriber(ABC):
     def download_model(self) -> None:
         """Download (if needed) and load the `local_model`; blocking. Only after the user started the download."""
         raise NotImplementedError(f"{type(self).__name__} has no model to download")
+
+    def keep_model(self) -> None:  # noqa: B027
+        """The app made this its engine: what it loads in-process may stay in memory."""
+
+    def release_model(self) -> None:  # noqa: B027
+        """The app switched to another model: free what this engine loaded in-process, and keep nothing from now on.
+        A job that still runs on it keeps its own reference until it ends. Never raises."""
 
     def model_missing(self) -> bool:
         """True when this engine cannot transcribe until the user downloads its `local_model`."""
@@ -456,6 +463,7 @@ class OpenAIHttpTranscriber(BaseTranscriber):
         self._audio_buffer = bytearray()
         self._sample_rate = 16_000
         self.model = MODEL_REGISTRY[config.model]["hf_name"]
+        self._model_id = config.model
         if not _is_local_url(config.server_url):
             self.device = "remote"
         self._connected = False
@@ -500,6 +508,9 @@ class OpenAIHttpTranscriber(BaseTranscriber):
                 response.raise_for_status()
                 data = response.json()
 
+            if not answers_as(self._model_id, data):
+                # Two models share a port, and the container may have changed since the last look at it.
+                raise RuntimeError(f"The server at {self._server_url} runs another model than {self.model}")
             text = strip_asr_text_prefix(data.get("text", ""))
             result.finalize(text=text)
             if self.word_timestamps:
@@ -556,6 +567,8 @@ def create_transcriber(
     LocalParakeetTranscriber (ONNX int8); neither needs Docker.
     With `auto_fallback` (callers pass it when `[inference].device` is "auto") Parakeet on a GPU machine
     becomes `AutoParakeetTranscriber`: the Docker server while it answers, CPU Parakeet when it does not.
+    A model whose container is optional (`docker_optional`, Parakeet Ultra) gets it with "cuda" too: it is the engine
+    that checks which model the server runs, and the one that has the CPU to go to.
     """
     registry = MODEL_REGISTRY.get(config.model)
     if registry is None:
@@ -568,7 +581,7 @@ def create_transcriber(
     compute_type = resolve_compute_type(resolved_device, config.compute_type)
 
     if (
-        auto_fallback
+        (auto_fallback or registry.get("docker_optional"))
         and resolved_device == "cuda"
         and registry.get("inprocess_supported")
         and registry.get("inprocess_engine") == "parakeet-onnx"

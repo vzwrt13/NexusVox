@@ -22,8 +22,13 @@ def diarization_timeout(duration_s: float) -> float:
 
 
 def speaker_detection_models() -> list[str]:
-    """Display names of the models that can detect speakers (registry flag `diarization`)."""
-    return [str(info["display_name"]) for info in MODEL_REGISTRY.values() if info.get("diarization")]
+    """Display names of the models to recommend for speaker detection: the registry flag `diarization`, without a
+    model that has it in an optional container only (Parakeet Ultra)."""
+    return [
+        str(info["display_name"])
+        for info in MODEL_REGISTRY.values()
+        if info.get("diarization") and not info.get("docker_optional")
+    ]
 
 
 def speaker_at(word: Word, turns: list[SpeakerTurn]) -> int | None:

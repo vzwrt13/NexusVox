@@ -224,7 +224,7 @@ class Parakeet:
         if window == APP:
             return self.client._recognize(samples, threading.Event())[0]
         # `_decode` is one model call; `_recognize` would cut a window over 20 s again.
-        model = self.client._get_model(self.client._onnx_model, self.client._quantization)
+        model = self.client._get_model(self.client.local_model)
         return self.client._decode(model, samples, 0.0)[0]
 
     def decode(self, audio: np.ndarray, window: int | str) -> str:

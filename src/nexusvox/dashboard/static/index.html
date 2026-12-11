@@ -45,6 +45,9 @@
       <h2 class="visually-hidden">Home</h2>
       <p class="home-status status-line" id="home-status" role="status">Checking the speech model...</p>
 
+      <!-- Only for someone who dictates with the earlier speech model on the CPU; filled by dashboard-model-note.js -->
+      <section class="home-panel model-note" id="model-note" aria-label="A newer speech model" hidden></section>
+
       <!-- Only while there are any; filled by dashboard-failed-takes.js -->
       <section class="home-panel failed-takes" id="failed-takes" aria-labelledby="failed-takes-title" hidden>
         <div class="home-panel-head"><h3 id="failed-takes-title">Dictations without text</h3></div>
@@ -409,19 +412,22 @@
         <h4 class="nexus-section-title">Models</h4>
         <p class="settings-hint" style="margin-top: 6px;">Which speech model turns your voice into text.</p>
 
-        <div class="setting-row" style="margin-top: 16px;">
-          <div class="setting-info">
-            <h3>Transcription Model</h3>
-            <p>Select which model to use for speech-to-text.</p>
+        <div id="speech-model-block" style="margin-top: 16px;">
+          <div class="setting-row" id="speech-model-row">
+            <div class="setting-info">
+              <h3>Speech model</h3>
+              <p>Transcription: the model that turns your voice into text.</p>
+            </div>
+            <select id="model-select" class="select-input" aria-label="Speech model">
+            </select>
           </div>
-          <select id="model-select" class="select-input">
-          </select>
+          <p id="model-choice-note" class="settings-hint status-line" role="status" hidden></p>
+          <div id="model-switch-status" class="model-status" style="display: none;">
+            <span class="model-status-spinner"></span>
+            <span id="model-status-text"></span>
+          </div>
+          <div class="model-cards" id="model-cards"></div>
         </div>
-        <div id="model-switch-status" class="model-status" style="display: none;">
-          <span class="model-status-spinner"></span>
-          <span id="model-status-text"></span>
-        </div>
-        <div class="model-download" id="model-download"></div>
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3 id="llm-model-title">Language model (LLM)</h3>
@@ -467,7 +473,7 @@
             <p class="settings-hint">Extensions and Pro features (snippets, summaries, search and ask) always use the main model.</p>
           </div>
         </div>
-        <p class="settings-hint model-caution status-line warn">Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Whisper) switches reload the model directly — may take 5–20s on first load.</p>
+        <p class="settings-hint model-caution status-line warn" id="model-caution" hidden>Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Parakeet or Whisper) switches reload the model directly — may take 5–20s on first load.</p>
         <div class="settings-sub" id="model-overview-card">
           <h3 class="overview-title">Model Overview</h3>
           <div id="model-overview-grid" class="overview-grid"></div>
@@ -613,7 +619,7 @@
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3>Compute Device</h3>
-            <p>CPU runs Whisper in-process with no Docker. GPU enables all models via Docker-backed inference servers.</p>
+            <p>CPU runs Parakeet and Whisper in-process with no Docker. GPU enables all models via Docker-backed inference servers. Parakeet Ultra runs on the CPU, and on the GPU only while its own Docker container runs.</p>
           </div>
           <select id="device-select" class="select-input">
             <option value="auto">Auto-detect</option>
@@ -1418,6 +1424,7 @@
   <script src="dashboard-meetings.js"></script>
   <script src="dashboard-recordings.js"></script>
   <script src="dashboard-failed-takes.js"></script>
+  <script src="dashboard-model-note.js"></script>
   <script src="dashboard-home.js"></script>
   <script src="dashboard-setup.js"></script>
   <script src="dashboard-dev.js"></script>

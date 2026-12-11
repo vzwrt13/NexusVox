@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 # The host ports of docker/docker-compose.yml, published on 127.0.0.1 only.
@@ -36,7 +35,11 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "hf_name": "nvidia/parakeet-tdt-0.6b-v3",
         "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
-        "display_name": "Parakeet TDT 0.6B",
+        "display_name": "Parakeet v3",
+        # What its Settings > Models card says: as the recommended model, and (`_alt`) as the other one.
+        "card_summary": "Fast and reliable, 25 European languages. About {size}.",
+        "card_summary_alt": "The earlier model, about {size}.",
+        "card_badge_alt": "Previous version",
         "docker_profile": "parakeet",
         "word_timestamps": True,
         # Speaker detection for file uploads (the container's /v1/audio/diarization endpoint).
@@ -56,14 +59,55 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         # The in-process copy the dashboard marks as downloaded (Hugging Face repo, a file that proves it, size).
         "download_repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
         "download_probe": "encoder-model.int8.onnx",
+        # What onnx-asr loads of that repository.
+        "download_names": ("config.json", "vocab.txt", "decoder_joint-model.int8.onnx", "encoder-model.int8.onnx"),
         "download_size": "~670 MB",
-        "download_bytes": 670_000_000,  # what the progress bar counts to
+        "download_bytes": 670_000_000,  # what the progress bar counts to until the server has named the sizes
+    },
+    "parakeet-tdt-0.6b-ultra": {
+        # v3 post-trained by Moondream: same architecture and languages, other weights (docs/parakeet-ultra.md).
+        "hf_name": "moondream/parakeet-ultra",
+        # v3's port: one of the two containers runs at a time, and `answers_as` tells which one it is.
+        "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
+        "protocol": "openai_http",
+        "display_name": "Parakeet Ultra",
+        "card_summary": "Fewer mistakes, especially in longer speech.",
+        "card_badge_alt": "Newer version",
+        "docker_profile": "parakeet-ultra",
+        # The container is a bonus on a GPU PC: it must be built first, and without it Ultra runs on the CPU.
+        "docker_optional": True,
+        "health_url": "http://127.0.0.1:8002/health",
+        "word_timestamps": True,
+        "diarization": True,  # in its container only
+        "description": "Parakeet v3 post-trained by Moondream — fewer mistakes, the same 25 European languages",
+        "parameters": "600M",
+        "architecture": "FastConformer-TDT",
+        "languages": "25 European languages with auto-detection",
+        "streaming": "false",
+        "vram_gb": "GPU ~2 GB · CPU ~670 MB download",
+        "inprocess_supported": True,
+        "inprocess_engine": "parakeet-onnx",
+        "onnx_model": "nemo-conformer-tdt",
+        "onnx_quantization": "int8",
+        # A third party's copy, so it is pinned: this commit, and only files with these SHA-256 values.
+        "download_repo": "Masterx/parakeet-tdt-0.6b-ultra-onnx",
+        "download_revision": "99b09f030a5a6efeaa13cf2cf54592100ce2c3f1",
+        "download_files": {
+            "config.json": "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
+            "vocab.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            "decoder_joint-model.int8.onnx": "2276a335d4c8dc48686e931475a634595954956427d485830e1214c0d1a18d07",
+            "encoder-model.int8.onnx": "46e78f85f1ae43b43bd359889c966da5c7ca401df60a42eeffc2e7699b357ba6",
+        },
+        "download_size": "~670 MB",
+        "download_bytes": 670_000_000,
     },
     "whisper-large-v3-turbo": {
         "hf_name": "deepdml/faster-whisper-large-v3-turbo-ct2",
         "default_url": "http://127.0.0.1:8003/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Whisper Large V3 Turbo",
+        # Measured: 11.8 s of speech took about 12 s on a desktop CPU, where Parakeet took half a second.
+        "card_summary": "99 languages. Much slower than Parakeet on the processor.",
         "docker_profile": "whisper",
         "health_url": "http://127.0.0.1:8003/health",
         "description": "OpenAI Whisper Large V3 Turbo via faster-whisper — CTranslate2 optimized, 99 languages",
@@ -74,6 +118,9 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "vram_gb": "~4 GB",
         "inprocess_supported": True,
         "download_probe": "model.bin",
+        # What faster-whisper loads of the repository (its `download_model` patterns): fetched by `hub_files`, so the
+        # page shows the real progress, and faster-whisper then finds them in the cache.
+        "download_names": ("config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.json"),
         "download_size": "~1.6 GB",
         "download_bytes": 1_620_000_000,
     },
@@ -98,43 +145,45 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
     },
 }
 
-# The model every config falls back to: one that names a model no longer in the registry, and a
+# The model every config falls back to: one that names no model or one no longer in the registry, and a
 # model that cannot start on this machine.
 DEFAULT_MODEL = "parakeet-tdt-0.6b"
+
+# The newer model Home tells users of `DEFAULT_MODEL` about (`[general].ultra_note_closed`). What a new install starts
+# with is not decided here but by `model` in `config.example.toml`.
+ULTRA_MODEL = "parakeet-tdt-0.6b-ultra"
 
 
 # Wire protocols a custom server can speak, mapped to the registry protocol they reuse.
 CUSTOM_PROTOCOLS = {"http": "openai_http", "realtime": "realtime_ws"}
 
 
-def model_download_state(model_id: str, cache_dir: str | Path | None = None) -> dict[str, object]:
-    """Whether the in-process copy of `model_id` is already on disk, and how big the download is.
-
-    `downloaded` is None for a model without an in-process copy (the custom server) and when the cache
-    cannot be read; `size` is empty then. `cache_dir` is the installed app's models folder (None from
-    source: the Hugging Face cache).
-    """
-    info = MODEL_REGISTRY.get(model_id, {})
-    # The repo defaults to the model's own Hugging Face name; only the ONNX Parakeet build lives elsewhere.
-    repo, probe = info.get("download_repo") or info.get("hf_name"), info.get("download_probe")
-    if not repo or not probe:
-        return {"downloaded": None, "size": ""}
-    try:
-        from huggingface_hub import try_to_load_from_cache
-
-        found = try_to_load_from_cache(str(repo), str(probe), cache_dir=cache_dir)
-        downloaded: bool | None = isinstance(found, str)
-    except Exception:
-        downloaded = None
-    return {"downloaded": downloaded, "size": str(info.get("download_size", ""))}
-
-
 def model_needs_docker(model_id: str, device: str) -> bool:
-    """Whether `model_id` runs in a Docker container on the resolved `device`."""
+    """Whether `model_id` runs in a Docker container on the resolved `device`, and only there."""
     info = MODEL_REGISTRY.get(model_id, {})
-    if info.get("custom"):
+    if info.get("custom") or info.get("docker_optional"):
         return False
     return not (info.get("inprocess_supported") and device == "cpu")
+
+
+def model_may_use_docker(model_id: str, device: str) -> bool:
+    """Whether `model_id` uses its container on the resolved `device` when it runs, and the CPU when it does not."""
+    return bool(MODEL_REGISTRY.get(model_id, {}).get("docker_optional")) and device == "cuda"
+
+
+def answers_as(model_id: str, reply: object) -> bool:
+    """Whether a server that sent `reply` (the JSON of `/health` or of a transcription) runs `model_id`.
+
+    Parakeet v3 and Ultra share a port. Ultra's server names its model; a reply that names none, or one the app does
+    not know, is not Ultra's: an image built before there was a choice says nothing and runs v3.
+    """
+    info = MODEL_REGISTRY[model_id]
+    if info.get("custom"):  # whatever the user runs there
+        return True
+    named = reply.get("model") if isinstance(reply, dict) else None
+    if info.get("docker_optional"):
+        return named == info["hf_name"]
+    return not any(named == other["hf_name"] for other in MODEL_REGISTRY.values() if other.get("docker_optional"))
 
 
 @dataclass
@@ -157,3 +206,5 @@ class InferenceConfig:
     device: str = "auto"
     compute_type: str | None = None
     custom: CustomServerConfig = field(default_factory=CustomServerConfig)
+    # True while `model` only stands in for the configured one, which could not start. This session only, never saved.
+    stands_in: bool = field(default=False, repr=False, compare=False)

@@ -72,7 +72,7 @@ The full list, with the settings behind each feature.
 - **Your own hotkey** — any modifiers, optionally ending in a key (`Ctrl+Shift+A`, `F9`, ...), set in Settings → Dictation with a *Record* button or in `config.toml`. A bound letter is swallowed while it is held as part of the combo, so it never lands in the app you are dictating into
 - **GPU-backed transcription** — Parakeet runs on an NVIDIA GPU via Docker; Whisper Large V3 Turbo runs there too and is far quicker than on CPU
 - **CPU fallback** — Parakeet (ONNX, int8) and Whisper Large V3 Turbo run in-process with no Docker and no GPU, for machines that have no other option
-- **Two transcription models and a custom slot** — Parakeet (default) and Whisper Large V3 Turbo for other languages; the dashboard marks which are already downloaded
+- **Three transcription models and a custom slot** — Parakeet Ultra (what a new installation starts with), Parakeet v3 (the model before it) and Whisper Large V3 Turbo for other languages; the dashboard marks which are already downloaded
 - **Voice commands** — spoken formatting shortcuts (new line, new paragraph, tab, all caps, punctuation symbols), and an opt-in "press enter" / "Enter drücken" at the end of a dictation that sends a chat message
 - **Paste the last text again** — hold the hotkey, tap `V` (`Ctrl+Win+V`), let go: nothing is transcribed, the text NexusVox pasted last is pasted once more. The key is set in Settings → Text & Polish (or `[hotkey].paste_key`)
 - **Rewrite selected text by voice** — select text, hold the hotkey, tap your polish key and say what to do ("make it shorter", "mach es formeller") or nothing for a general clean-up; a local language model rewrites the selection in place (Ctrl+Z undoes it). Needs a model server you run — [Ollama](https://ollama.com) by default, `ollama pull gemma4:e4b` (~4.6 GB VRAM; `gemma4:e2b` without an NVIDIA GPU, which is what an unset `[llm].model` picks there) — or any OpenAI-compatible one under `[llm]`. Off until you pick a key in Settings → Text & Polish
@@ -118,8 +118,8 @@ For developers and for the GPU setup. Most people want the [installer](#download
 ### GPU (recommended for speed)
 
 ```bash
-# 1. Start the Parakeet inference server (~2 GB VRAM)
-cd docker && docker compose --profile parakeet up --build
+# 1. Start the inference server of Parakeet Ultra, the default model (~2 GB VRAM)
+cd docker && docker compose --profile parakeet-ultra up --build
 
 # 2. Install
 pip install -e .
@@ -130,7 +130,7 @@ python -m nexusvox
 
 The inference servers are local-only (published on `127.0.0.1`: Parakeet 8002, Whisper 8003). For LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml`, at your own risk: they have no password.
 
-Parakeet is the default because it is both the fastest and the most accurate model measured (see [Performance](#performance)) and needs only ~2 GB of VRAM. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
+A new installation starts with Parakeet Ultra: in the project's tests it made fewer mistakes than Parakeet v3, mostly in longer speech, at the same speed and size ([docs/parakeet-ultra.md](docs/parakeet-ultra.md)); its container detects speakers and needs only ~2 GB of VRAM. Start the container of the model you dictate with: while only Parakeet v3's runs, Parakeet Ultra dictates on the CPU. The first start of Parakeet Ultra's container downloads and converts the model, which takes several minutes ([GettingStarted.md](GettingStarted.md)). An existing `config.toml` keeps its model. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
 
 ### CPU
 
@@ -139,9 +139,9 @@ pip install -e .
 python -m nexusvox
 ```
 
-Without a usable GPU, Parakeet runs in-process on the CPU (ONNX, int8 — no Docker). A config that names a model that no longer exists (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) falls back to Parakeet with one log line. Open the dashboard from the tray icon → Settings → **Models** to pick `whisper-large-v3-turbo` for languages Parakeet does not cover, or set `[inference].model = "whisper-large-v3-turbo"` in `config.toml` before the first run.
+Without a usable GPU, Parakeet runs in-process on the CPU (ONNX, int8 — no Docker). A config that names a model that no longer exists (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) falls back to Parakeet v3 with one log line. Open the dashboard from the tray icon → Settings → **Models** to pick `whisper-large-v3-turbo` for languages Parakeet does not cover, or set `[inference].model = "whisper-large-v3-turbo"` in `config.toml` before the first run.
 
-An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs the Parakeet GPU container.
+An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet or Parakeet Ultra on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs a Parakeet GPU container.
 
 See [GettingStarted.md](GettingStarted.md) for the full setup guide including configuration, model selection, and troubleshooting.
 
@@ -152,11 +152,13 @@ See [GettingStarted.md](GettingStarted.md) for the full setup guide including co
 | Model | Hugging Face ID | Model license | Runtime | Resources | Docker? |
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
-| Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet v3 | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet Ultra (default) | `moondream/parakeet-ultra` ³ | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) / Docker (GPU, optional) | CPU (~670 MB download), or ~2 GB VRAM | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
-¹ **Attribution required.** CC-BY-4.0 obliges you to credit NVIDIA if you redistribute the model.
+¹ **Attribution required.** CC-BY-4.0 obliges you to credit NVIDIA (for Parakeet Ultra also Moondream) if you redistribute the model.
 ² **Your own backend.** Any server that speaks the OpenAI-compatible HTTP or realtime WebSocket protocol, set under `[inference.custom]`. Audio leaves this PC if the server is remote — see [docs/CUSTOM_SERVER.md](docs/CUSTOM_SERVER.md).
+³ Parakeet v3 post-trained by Moondream; downloaded as the ONNX copy `Masterx/parakeet-tdt-0.6b-ultra-onnx`, pinned to one revision and checked against known checksums. If that copy cannot be fetched, the first-run setup and Settings → **Models** offer Parakeet v3 instead. Its GPU container (from source) is started with `docker compose --profile parakeet-ultra up --build`: [GettingStarted.md](GettingStarted.md). Measurements: [docs/parakeet-ultra.md](docs/parakeet-ultra.md).
 
 Model licenses are **separate from NexusVox's own license** — NexusVox is PolyForm Noncommercial 1.0.0, but no model weights ship with it; each model is downloaded from Hugging Face under its own terms. Check the license of the model you pick, especially for commercial use.
 
@@ -170,8 +172,8 @@ Measured on the FLEURS test set with `scripts/benchmark.py`. **RTF** (real-time 
 
 | Model | Device | Language | RTF | WER | 10 s of speech takes |
 |---|---|---|---:|---:|---:|
-| Parakeet TDT 0.6B | GPU | English | 0.017 | 5.8 % | 0.17 s |
-| Parakeet TDT 0.6B | GPU | German | 0.012 | 5.2 % | 0.12 s |
+| Parakeet v3 | GPU | English | 0.017 | 5.8 % | 0.17 s |
+| Parakeet v3 | GPU | German | 0.012 | 5.2 % | 0.12 s |
 | Whisper Large V3 Turbo | GPU | English | 0.055 | 5.6 % | 0.55 s |
 | Whisper Large V3 Turbo | GPU | German | 0.048 | 5.8 % | 0.48 s |
 | Whisper Medium | CPU | English | 0.681 | 5.6 % | **6.8 s** |
@@ -206,7 +208,7 @@ Starting NexusVox from the Start menu or a shortcut opens the dashboard; the Win
 
 ![The NexusVox settings tab on the Dictation page: the hotkey with its modifier checkboxes, the hotkey mode, the microphone, the feedback style and the option to mute other apps while recording.](docs/images/dashboard-settings.png)
 
-**Speaker detection (Parakeet on GPU only).** In the Recordings tab, click the upload button, choose a file, switch on *Detect speakers* and click *Transcribe*; the transcript comes back as `Speaker 1: …` paragraphs, one per turn. The Parakeet container runs NVIDIA's [Streaming Sortformer](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2) (`nvidia/diar_streaming_sortformer_4spk-v2`, CC-BY-4.0, ~0.5 GB download, no token) once over the whole file; it is loaded on the first upload that asks for it and only occupies the GPU while it runs, so a dictation made during that run waits a few seconds. It tells **at most 4 speakers** apart — with more, voices get merged. If the container was built before this feature, rebuild it (`docker compose --profile parakeet up --build`).
+**Speaker detection (Parakeet on GPU only).** In the Recordings tab, click the upload button, choose a file, switch on *Detect speakers* and click *Transcribe*; the transcript comes back as `Speaker 1: …` paragraphs, one per turn. The Parakeet container runs NVIDIA's [Streaming Sortformer](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2) (`nvidia/diar_streaming_sortformer_4spk-v2`, CC-BY-4.0, ~0.5 GB download, no token) once over the whole file; it is loaded on the first upload that asks for it and only occupies the GPU while it runs, so a dictation made during that run waits a few seconds. It tells **at most 4 speakers** apart — with more, voices get merged. If the container was built before this feature, rebuild it (`docker compose --profile parakeet-ultra up --build`, or `--profile parakeet` for Parakeet v3).
 
 *Models are switched from the Settings tab. Selecting a GPU-backed model restarts the matching Docker container and points the app at the right port; the panel below shows what you are switching to.*
 

@@ -1059,7 +1059,12 @@ model = "cohere-transcribe"
 def test_the_registry_keeps_only_parakeet_whisper_turbo_and_the_custom_slot():
     from nexusvox.config import MODEL_REGISTRY
 
-    assert list(MODEL_REGISTRY) == ["parakeet-tdt-0.6b", "whisper-large-v3-turbo", "custom-server"]
+    assert list(MODEL_REGISTRY) == [
+        "parakeet-tdt-0.6b",
+        "parakeet-tdt-0.6b-ultra",
+        "whisper-large-v3-turbo",
+        "custom-server",
+    ]
 
 
 def test_download_state_of_the_in_process_models(tmp_path):
@@ -1207,6 +1212,7 @@ _SWITCHES = [
     ("general", "log_full_text", lambda c: c.log_full_text, False),
     ("general", "show_pip", lambda c: c.show_pip, True),
     ("general", "setup_done", lambda c: c.setup_done, True),
+    ("general", "ultra_note_closed", lambda c: c.ultra_note_closed, False),
     ("database", "store_audio", lambda c: c.database.store_audio, False),
     ("meeting", "store_audio", lambda c: c.meeting.store_audio, False),
     ("meeting", "consent_hint", lambda c: c.meeting.consent_hint, True),

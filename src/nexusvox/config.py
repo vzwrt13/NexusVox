@@ -46,9 +46,9 @@ from .config_sections.inference import (  # noqa: F401
     CUSTOM_PROTOCOLS,
     DEFAULT_MODEL,
     MODEL_REGISTRY,
+    ULTRA_MODEL,
     CustomServerConfig,
     InferenceConfig,
-    model_download_state,
     model_needs_docker,
 )
 from .config_sections.integrations import (  # noqa: F401
@@ -93,6 +93,7 @@ from .config_sections.voice_commands import (  # noqa: F401
     VoiceCommandsConfig,
 )
 from .system.paths import default_config_path, resolve_data_path
+from .system.pinned_files import PinnedFiles
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,20 @@ DEFAULT_CONFIG_PATH = Path("config.toml")
 # leaves wheel users without a config.toml at all.
 EXAMPLE_CONFIG_PATH = Path(__file__).resolve().parent / "config.example.toml"
 
+
+def recommended_model() -> str:
+    """The model a new install gets: `[inference].model` of `config.example.toml`, the one place that says it.
+
+    The Settings > Models cards mark it "Recommended" and list it first. A template that cannot be read, or that
+    names a model the registry lacks, gives `DEFAULT_MODEL`.
+    """
+    try:
+        named = tomllib.loads(_read_text(EXAMPLE_CONFIG_PATH))["inference"]["model"]
+    except (OSError, KeyError, TypeError, ValueError):  # ValueError: TOMLDecodeError and UnicodeDecodeError
+        return DEFAULT_MODEL
+    return named if named in MODEL_REGISTRY else DEFAULT_MODEL
+
+
 # Default URLs of the removed Voxtral and Cohere containers.
 _REMOVED_MODEL_URLS = {"ws://localhost:8000/v1/realtime", "http://localhost:8001/v1/audio/transcriptions"}
 _WARNED_REMOVED_MODELS: set[str] = set()
@@ -111,6 +126,31 @@ _WARNED_REMOVED_MODELS: set[str] = set()
 
 # `[general].log_level`: names of the standard logging levels a user may pick.
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+
+
+def model_download_state(model_id: str, cache_dir: str | Path | None = None) -> dict[str, object]:
+    """Whether the in-process copy of `model_id` is already on disk, and how big the download is.
+
+    `downloaded` is None for a model without an in-process copy (the custom server) and when the cache
+    cannot be read; `size` is empty then. `cache_dir` is the installed app's models folder (None from
+    source: the Hugging Face cache). A model with pinned files counts only when all of them are there and checked.
+    """
+    info = MODEL_REGISTRY.get(model_id, {})
+    pinned = PinnedFiles.of(info, cache_dir)
+    if pinned is not None:
+        return {"downloaded": pinned.checked(), "size": str(info.get("download_size", ""))}
+    # The repo defaults to the model's own Hugging Face name; only the ONNX Parakeet build lives elsewhere.
+    repo, probe = info.get("download_repo") or info.get("hf_name"), info.get("download_probe")
+    if not repo or not probe:
+        return {"downloaded": None, "size": ""}
+    try:
+        from huggingface_hub import try_to_load_from_cache
+
+        found = try_to_load_from_cache(str(repo), str(probe), cache_dir=cache_dir)
+        downloaded: bool | None = isinstance(found, str)
+    except Exception:
+        downloaded = None
+    return {"downloaded": downloaded, "size": str(info.get("download_size", ""))}
 
 
 def resolve_device(requested: str) -> str:
@@ -299,6 +339,9 @@ class Config:
     # False only in the config a fresh install creates from the template: the dashboard then opens the first-run
     # setup. A config without the key (every existing install) counts as set up.
     setup_done: bool = True
+    # True once Home's note about Parakeet Ultra was closed, or the app switched to Ultra or away from it. A config
+    # without the key (an install from before the note) shows it; the template of a new install says true.
+    ultra_note_closed: bool = False
     hotkey: HotkeyConfig = field(default_factory=HotkeyConfig)
     meeting: MeetingConfig = field(default_factory=MeetingConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -561,6 +604,7 @@ def load_config(path: Path | None = None) -> Config:
         log_full_text=_strict_flag(general, "log_full_text", "general"),
         show_pip=_strict_flag(general, "show_pip", "general", True, invalid=True),
         setup_done=_strict_flag(general, "setup_done", "general", True, invalid=True),
+        ultra_note_closed=_strict_flag(general, "ultra_note_closed", "general"),
         hotkey=HotkeyConfig(
             modifiers=hotkey_modifiers,
             key=normalize_hotkey_key(hotkey_key) or "",
@@ -863,6 +907,7 @@ def save_config(config: Config, path: Path | None = None) -> None:
                 ("log_full_text", config.log_full_text),
                 ("show_pip", config.show_pip),
                 ("setup_done", config.setup_done),
+                ("ultra_note_closed", config.ultra_note_closed),
             ),
             *_section(
                 "hotkey",

@@ -827,11 +827,13 @@ function describeModelRuntime(d) {
     return `${d.name} needs a GPU server, and none is answering. To dictate on this PC's processor, ` +
       "set Compute Device to CPU under Settings > Advanced, then restart NexusVox.";
   }
+  // Docker is named only on a PC that can use it (a source install with an NVIDIA GPU).
+  const server = d.docker_possible ? "its Docker container" : "a GPU server";
   if (d.runs === "docker" && !d.backup) {
-    return `${d.name} runs in its Docker container on the GPU, which fetches the model itself. Nothing to download here.`;
+    return `${d.name} runs in ${server} on the GPU, which fetches the model itself. Nothing to download here.`;
   }
   if (d.backup) {
-    return `${d.name} runs in its Docker container on the GPU. While the container is not running, NexusVox ` +
+    return `${d.name} runs in ${server} on the GPU. While that is not running, NexusVox ` +
       `transcribes on the processor with a copy of the model on this PC: a one-time download of ${d.size} from Hugging Face.`;
   }
   return `${d.name} runs on this PC's processor. It needs a one-time download of ${d.size} from Hugging Face. ` +
@@ -841,18 +843,71 @@ function describeModelRuntime(d) {
 function describeModelDownload(d) {
   if (d.state === "missing") {
     return { state: "warn", text: d.backup
-      ? "○ Not downloaded yet. Until it is, dictation needs the Docker container."
+      ? `○ Not downloaded yet. Until it is, dictation needs ${d.docker_possible ? "the Docker container" : "the GPU server"}.`
       : "○ Not downloaded yet. Dictation works once it is downloaded." };
   }
   if (d.state === "downloading") {
-    const pct = d.progress ? ` ${d.progress}%` : "";
-    let done = "";
-    if (d.downloaded_mb) done = pct ? ` (${d.downloaded_mb} MB)` : ` ${d.downloaded_mb} MB so far`;
-    return { state: "", text: `Downloading ${d.name}...${pct}${done}` };
+    return { state: "", text: describeModelProgress(`Downloading ${d.name}...`, d) };
   }
   if (d.state === "ready") return { state: "ok", text: `● ${d.name} is on this PC.` };
   if (d.state === "error") return { state: "down", text: "✕ " + (d.error || "The download failed.") };
   return null; // "none": nothing to download here
+}
+
+// How fast bytes (per second) arrive: "14.9 MB/s", "312 kB/s", "0.5 kB/s".
+function describeSpeed(bytes) {
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB/s`;
+  return `${(bytes / 1e3).toFixed(bytes >= 1e4 ? 0 : 1)} kB/s`;
+}
+
+// What a running download says, after `title`: "Downloading Parakeet Ultra... 64% · 418 of 652 MB · 14.9 MB/s". The
+// figures are those of the app (`figures` in transcription/model_download.py); what is not known is left out.
+function describeModelFigures(title, d) {
+  if (d.phase === "checking") return "Checking the files...";
+  if (d.phase === "loading") return "Loading the model...";
+  const figures = [];
+  if (d.progress) figures.push(`${d.progress}%`);
+  if (d.downloaded_mb && d.total_mb) figures.push(`${d.downloaded_mb} of ${d.total_mb} MB`);
+  else if (d.downloaded_mb) figures.push(d.progress ? `${d.downloaded_mb} MB` : `${d.downloaded_mb} MB so far`);
+  if (d.speed && !d.stalled) figures.push(describeSpeed(d.speed));
+  return title + (figures.length ? " " + figures.join(" · ") : "");
+}
+
+// What a download says while nothing arrives, "" otherwise.
+function describeModelStall(d) {
+  return d.stalled ? "Still trying, the connection is slow right now." : "";
+}
+
+// Both in one line.
+function describeModelProgress(title, d) {
+  const line = describeModelFigures(title, d);
+  const stall = describeModelStall(d);
+  return stall ? `${line}${line.endsWith(".") ? "" : "."} ${stall}` : line;
+}
+
+// "Downloading Parakeet v3... 40% · 268 of 670 MB" for a move to another model (`state` downloading or switching), "" for none.
+function describeModelMove(m) {
+  if (m.state === "switching") return `Switching to ${m.name}...`;
+  if (m.state !== "downloading") return "";
+  return describeModelProgress(`Downloading ${m.name}...`, m);
+}
+
+// The way out when the active model cannot be fetched (`way_out` of a download box or a card, null for none): the
+// model to use instead, in one click. `button` is null while it is on its way; `status` is its progress, or why that failed.
+function describeModelWayOut(w) {
+  if (!w) return null;
+  const moving = describeModelMove(w);
+  if (moving) return { button: null, status: { state: "", text: moving } };
+  return {
+    button: `Use ${w.name} instead` + (w.downloaded || !w.size ? "" : ` (${w.size} download)`),
+    status: w.state === "error" ? { state: "down", text: `✕ ${w.name}: ${w.error || "That did not work."}` } : null,
+  };
+}
+
+// The click on it: the app downloads the model if need be and switches to it, also when this page is closed.
+async function moveToModel(id) {
+  const answer = await postSetting("/api/models/move", { model: id }).then((r) => r.json());
+  if (answer.refused) throw new Error(answer.refused);
 }
 
 // Builds the box inside `host`; `onChange(d)` runs when the state changes (for example once the download is done).
@@ -872,6 +927,11 @@ function mountModelDownload(host, onChange = () => {}) {
   bar.setAttribute("aria-label", "Download progress");
   const button = add("button", "btn btn-primary btn-sm model-download-button");
   button.type = "button";
+  const wayOutStatus = add("p", "status-line");
+  wayOutStatus.setAttribute("role", "status");
+  const wayOutButton = add("button", "btn btn-ghost btn-sm");
+  wayOutButton.type = "button";
+  let wayOut = null; // the model the button moves to
   host.hidden = true; // until the first answer
   let timer = null;
   let lastState = null;
@@ -885,11 +945,20 @@ function mountModelDownload(host, onChange = () => {}) {
     const line = describeModelDownload(d);
     status.hidden = !line;
     if (line) setStatus(status, line.state, line.text);
-    bar.hidden = d.state !== "downloading";
-    if (!d.progress) bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
-    else bar.value = d.progress;
-    button.hidden = d.state !== "missing" && d.state !== "error";
+    wayOut = d.way_out || null;
+    const out = describeModelWayOut(wayOut);
+    const moving = Boolean(out) && !out.button;
+    const progress = moving ? wayOut.progress : d.progress;
+    bar.hidden = d.state !== "downloading" && !moving;
+    if (!progress) bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
+    else bar.value = progress;
+    button.hidden = moving || (d.state !== "missing" && d.state !== "error");
     button.disabled = false;
+    wayOutStatus.hidden = !out || !out.status;
+    if (out && out.status) setStatus(wayOutStatus, out.status.state, out.status.text);
+    wayOutButton.hidden = !out || moving;
+    wayOutButton.disabled = false;
+    if (out && out.button) wayOutButton.textContent = out.button;
     button.textContent = d.state === "error" ? "Retry" : `Download${d.size ? ` (${d.size})` : ""}`;
   }
 
@@ -920,9 +989,11 @@ function mountModelDownload(host, onChange = () => {}) {
     failures = 0;
     clearTimeout(timer);
     render(d);
-    if (d.state === "downloading") timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
-    const changed = lastState !== null && lastState !== d.state;
-    lastState = d.state;
+    const moving = wayOut !== null && describeModelMove(wayOut) !== "";
+    if (d.state === "downloading" || moving) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    const state = moving ? "downloading" : d.state;
+    const changed = lastState !== null && lastState !== state;
+    lastState = state;
     if (changed) onChange(d);
   }
 
@@ -942,23 +1013,556 @@ function mountModelDownload(host, onChange = () => {}) {
     refresh();
   });
 
+  wayOutButton.addEventListener("click", async () => {
+    if (!wayOut) return;
+    wayOutButton.disabled = true;
+    try {
+      await moveToModel(wayOut.model);
+    } catch (err) {
+      wayOutStatus.hidden = false;
+      setStatus(wayOutStatus, "down", "✕ " + err.message);
+      wayOutButton.disabled = false;
+      return;
+    }
+    refresh();
+  });
+
   return { refresh };
 }
 
+// One line of a card's (i), into `el`. "NexusVox Pro" in a speaker line links to Pro's own tab when the Pro extension
+// has one (`proTab`, the panel id from the row); without it the words stay plain text, never a link to the web.
+function fillInfoLine(el, line, proTab) {
+  const words = "NexusVox Pro";
+  const at = proTab ? line.indexOf(words) : -1;
+  if (at < 0) {
+    el.textContent = line;
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = `#ext-${proTab}`;
+  link.className = "info-tip-link";
+  link.textContent = words;
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    goToTab(`ext-${proTab}`);
+  });
+  el.replaceChildren(line.slice(0, at), link, line.slice(at + words.length));
+}
+
+// How often the cards look again while a Delete is off for a reason that passes (ms).
+const MODEL_DELETE_RECHECK_MS = 3000;
+
+// ── Model cards (Settings > Models) ─────────────────────────────────
+// Under the "Speech model" list, the cards of the model chosen there (GET /api/models/downloads, one row per model with
+// its `kind`): both Parakeet models side by side, the recommended one first, so the user can compare and switch; or
+// Whisper's card; or the custom server's. A card has its name, a badge (Parakeet only), its state and one sentence;
+// the rest (where it runs, speakers, sizes) is behind its (i). A Parakeet model that is not active can be downloaded
+// while the active one keeps dictating (POST /api/models/download with its id) and then be switched to with "Use this
+// model". The custom server has nothing to download or delete: its card says where it is and whether it answers.
+
+// "about 640 MB" for the bytes a downloaded model takes on disk.
+function describeModelDiskSize(bytes) {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
+// Which rows get a card: those of the kind of the model `chosen` in the list (the model in use, or the one a switch
+// goes to), else of the model in use. Both Parakeet models come together; Whisper and the custom server alone.
+function shownModelCards(rows, chosen) {
+  const kind = (d) => d.kind || "parakeet";
+  const pick = rows.find((d) => d.id === chosen) || rows.find((d) => d.active);
+  return pick ? rows.filter((d) => kind(d) === kind(pick)) : rows.filter((d) => kind(d) === "parakeet");
+}
+
+// The custom server's card: its address and whether it answers (`answers`, asked only while it is the model in use).
+function describeCustomServerCard(d) {
+  let state = { state: "", text: "" };
+  let problem = null;
+  if (!d.server_url) {
+    state = { state: "down", text: "No address" };
+    problem = { state: "down", text: "✕ Add the server's address as url under [inference.custom] in config.toml." };
+  } else if (d.answers === true) {
+    state = { state: "ok", text: "Answers" };
+  } else if (d.answers === false) {
+    state = { state: "down", text: "Not answering" };
+    problem = { state: "down", text: "✕ The server does not answer. Check that it is running at this address." };
+  }
+  if (d.active) state = { state: state.state, text: state.text ? `In use · ${state.text}` : "In use" };
+  return {
+    badge: "",
+    summary: d.server_url ? `Your own server at ${d.server_url}` : "No server address set yet.",
+    state,
+    problem,
+    details: [
+      "Your own server recognises the speech, so nothing is downloaded to this PC.",
+      "Audio leaves this PC when the server runs on another computer.",
+    ],
+    action: null,
+    use: false,
+    remove: { show: false, blocked: "", label: "Delete", ask: "" },
+    wayOut: null,
+  };
+}
+
+// What a card says about row `d` of /api/models/downloads. On the card itself: `badge` ("Recommended" or the other
+// model's own word; none for Whisper), `summary` (one sentence), `state` ({state, text}: In use, On this PC, Not downloaded, progress),
+// `problem` (what the user must act on, one sentence, or null), `action` (a "download" button with its label, or
+// null), `wayOut` (the model to use instead when this one cannot be fetched: `describeModelWayOut`), `use` (whether "Use this model" shows: the model is not active, and a switch to it would work now) and
+// `remove` (the Delete button: whether it shows, why it is off (`blocked`, "" when it works), what it says and what
+// the confirmation asks). Behind the (i): `details` (where it runs, the CPU copy, speakers, the size on disk).
+// "Docker" and "container" are written only for a PC that can use Docker (`docker_possible`).
+function describeModelCard(d) {
+  if (d.kind === "custom") return describeCustomServerCard(d);
+  const parakeet = !d.kind || d.kind === "parakeet";
+  const docker = Boolean(d.docker_possible);
+  const details = [];
+  if (d.runs === "docker") {
+    details.push(docker ? "Runs in its Docker container on the GPU." : "Runs on a GPU server.");
+    if (d.backup) {
+      details.push((docker ? "While the container is not running" : "While the server is not answering") +
+        ` NexusVox transcribes on the processor with a copy of the model on this PC (optional, ${d.size} from Hugging Face).`);
+    }
+  } else if (d.runs === "no_server") {
+    details.push("Needs a GPU server.");
+  } else if (!parakeet) {
+    details.push("Runs on this PC's processor (CPU), inside NexusVox.");
+  } else if (d.optional_container && docker) {
+    details.push("Runs on this PC's processor (CPU), or on the GPU while its own Docker container runs (optional, " +
+      "once you have built it).");
+  } else {
+    details.push("Runs on this PC's processor (CPU).");
+  }
+  details.push(...(d.speaker_lines || []));
+  details.push(d.disk_bytes > 0
+    ? `The copy on this PC takes ${describeModelDiskSize(d.disk_bytes)}.`
+    : d.size ? `Download size: ${d.size}.` : "");
+  let state;
+  if (d.state === "downloading") {
+    state = { state: "", text: describeModelFigures("Downloading...", d) };
+  } else if (d.state === "error") {
+    state = { state: "down", text: "Download failed" };
+  } else if (d.runs === "no_server") {
+    state = { state: "down", text: "Not working" };
+  } else if (d.active && (d.state !== "missing" || d.backup)) {
+    state = { state: "ok", text: "In use" };
+  } else if (d.state === "ready") {
+    state = { state: "ok", text: "On this PC" };
+  } else if (d.state === "missing" && !d.backup) {
+    state = { state: "", text: "Not downloaded" };
+  } else {
+    state = { state: "", text: "Ready to use" }; // runs on its server, or in a container: the CPU copy is optional
+  }
+  // The model in use says so whatever its download or server is doing: dictation may work all the while.
+  if (d.active && state.text !== "In use") state = { state: state.state, text: `In use · ${state.text}` };
+  let problem = null;
+  if (d.state === "downloading" && d.stalled) {
+    problem = { state: "", text: describeModelStall(d) };
+  } else if (d.state === "error") {
+    problem = { state: "down", text: "✕ " + (d.error || "The download failed.") };
+  } else if (d.runs === "no_server") {
+    problem = { state: "down", text: "✕ No GPU server is answering. Set Compute Device to CPU under Settings > " +
+      "Advanced, then restart NexusVox." };
+  } else if (d.container_error) {
+    problem = { state: "down", text: `✕ Its Docker container could not get ready and was stopped: ${d.container_error}.` };
+  } else if (d.active && d.state === "missing" && !d.backup) {
+    problem = { state: "warn", text: "Download it, then dictation works." }; // only the active model's absence matters
+  }
+  const wayOut = describeModelWayOut(d.way_out);
+  let action = null;
+  if (wayOut && !wayOut.button) action = null; // the app is on its way to the other model
+  else if (d.state === "missing") action = { kind: "download", label: "Download" };
+  else if (d.state === "error") action = { kind: "download", label: "Retry" };
+  // A model chosen in the list that had to be downloaded first is switched to here, once it is on this PC.
+  const use = !d.active && d.state !== "downloading" &&
+    (d.state === "ready" || d.state === "none" || Boolean(d.backup));
+  const freed = describeModelDiskSize(d.disk_bytes || 0);
+  const remove = {
+    // Whatever is on disk can go, also a copy that is not complete (half deleted, a download that broke off).
+    show: d.state !== "downloading" && d.state !== "none" && d.disk_bytes > 0,
+    blocked: d.delete_blocked || "",
+    label: "Delete",
+    ask: `Delete ${d.name} from this PC? This frees ${freed}. You can download it again later.` +
+      (d.delete_needs_docker ? ` Dictation then needs ${docker ? "the Docker container" : "the GPU server"}.` : "") +
+      (d.delete_stops_dictation ? " Dictation then waits until you download it again." : ""),
+  };
+  return {
+    badge: d.badge || "", summary: d.summary || "", state, problem, details: details.filter(Boolean),
+    action, use, remove, wayOut,
+  };
+}
+
+// Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onChange()` when a download has ended, a model
+// was deleted, another model is in use, or a move to the way out (`way_out`) has ended. `show(id)` draws the cards of
+// the model chosen in the list (`shownModelCards`).
+function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
+  const cards = new Map(); // model id -> its elements
+  let chosen = null; // the model chosen in the list; null: the model in use
+  let lastRows = null;
+  let timer = null;
+  let run = 0; // bumped by every refresh: only the newest one schedules the next poll
+  let failures = 0;
+  let lastStates = {};
+  let lastActive = null; // the id of the model in use
+  let moving = false; // whether the app is on its way to the model a card offered instead of its own
+
+  const add = (parent, tag, className) => {
+    const el = document.createElement(tag);
+    el.className = className;
+    parent.append(el);
+    return el;
+  };
+
+  function cardFor(id) {
+    if (cards.has(id)) return cards.get(id);
+    const root = add(host, "div", "model-card");
+    const head = add(root, "div", "model-card-head");
+    const body = add(root, "div", "model-card-body");
+    const tip = add(body, "span", "info-tip");
+    const parts = {
+      root,
+      name: add(head, "span", "model-card-name"),
+      badge: add(head, "span", "badge model-card-badge"),
+      state: add(head, "span", "model-card-state"),
+      summary: add(body, "p", "model-card-summary"),
+      tip: null,
+      tipText: null,
+      problem: add(root, "p", "status-line"),
+      bar: add(root, "progress", "model-download-progress"),
+      actions: add(root, "div", "model-card-actions"),
+      button: null,
+      wayOutButton: null,
+      wayOutStatus: add(root, "p", "status-line"),
+      useButton: null,
+      removeButton: null,
+      removeNote: add(root, "p", "settings-hint"),
+      confirm: add(root, "div", "model-card-actions"),
+      result: add(root, "p", "status-line"),
+    };
+    body.insertBefore(parts.summary, tip); // the sentence first, its (i) after it
+    // The (i): a button that takes focus, so the text opens by keyboard as well as by hover. Escape closes it.
+    parts.tip = add(tip, "button", "info-tip-btn");
+    parts.tip.type = "button";
+    parts.tip.textContent = "i";
+    parts.tipText = add(tip, "span", "info-tip-text");
+    parts.tipText.id = `model-tip-${id}`;
+    parts.tipText.setAttribute("role", "tooltip");
+    parts.tip.setAttribute("aria-describedby", parts.tipText.id);
+    // Escape closes it while the pointer is on it or the button has focus; it opens again only once neither is left.
+    let hovering = false;
+    let focused = false;
+    const closeOnEscape = (e) => {
+      if (e.key === "Escape") tip.classList.add("closed");
+    };
+    const reopenWhenLeft = () => {
+      if (!hovering && !focused) tip.classList.remove("closed");
+    };
+    tip.addEventListener("mouseenter", () => {
+      hovering = true;
+      document.addEventListener("keydown", closeOnEscape);
+    });
+    tip.addEventListener("mouseleave", () => {
+      hovering = false;
+      document.removeEventListener("keydown", closeOnEscape);
+      reopenWhenLeft();
+    });
+    parts.tip.addEventListener("keydown", closeOnEscape);
+    parts.tip.addEventListener("focus", () => { focused = true; });
+    parts.tip.addEventListener("blur", () => {
+      focused = false;
+      reopenWhenLeft();
+    });
+    root.dataset.model = id;
+    parts.problem.setAttribute("role", "status");
+    parts.bar.max = 100;
+    parts.bar.setAttribute("aria-label", "Download progress");
+    parts.button = add(parts.actions, "button", "btn btn-primary btn-sm");
+    parts.button.type = "button";
+    parts.button.addEventListener("click", () => act(id, parts));
+    parts.wayOutStatus.hidden = true;
+    parts.wayOutStatus.setAttribute("role", "status");
+    parts.wayOutButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.wayOutButton.type = "button";
+    parts.wayOutButton.addEventListener("click", () => leave(parts));
+    parts.useButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.useButton.type = "button";
+    parts.useButton.textContent = "Use this model";
+    parts.useButton.addEventListener("click", () => {
+      parts.result.hidden = true;
+      onUse(id);
+    });
+    parts.removeButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.removeButton.type = "button";
+    parts.removeButton.addEventListener("click", () => askRemove(id, parts));
+    parts.removeNote.hidden = true;
+    parts.confirm.hidden = true;
+    parts.result.hidden = true;
+    parts.result.setAttribute("role", "status");
+    cards.set(id, parts);
+    return parts;
+  }
+
+  function render(all) {
+    host.hidden = false;
+    lastRows = all;
+    const rows = shownModelCards(all, chosen);
+    for (const id of [...cards.keys()]) {
+      if (!rows.some((d) => d.id === id)) { cards.get(id).root.remove(); cards.delete(id); }
+    }
+    for (const d of rows) {
+      const parts = cardFor(d.id);
+      const card = describeModelCard(d);
+      parts.root.classList.toggle("active", Boolean(d.active));
+      parts.name.textContent = d.name;
+      parts.badge.textContent = card.badge;
+      parts.badge.hidden = !card.badge;
+      parts.badge.classList.toggle("recommended", Boolean(d.recommended));
+      setStatus(parts.state, card.state.state, card.state.text);
+      parts.summary.textContent = card.summary;
+      parts.summary.hidden = !card.summary;
+      parts.tipText.replaceChildren(...card.details.map((line) => {
+        const el = document.createElement("span");
+        el.className = "info-tip-line";
+        fillInfoLine(el, line, d.pro_tab);
+        return el;
+      }));
+      parts.tip.setAttribute("aria-label", `More about ${d.name}`);
+      parts.problem.hidden = !card.problem;
+      if (card.problem) setStatus(parts.problem, card.problem.state, card.problem.text);
+      parts.bar.hidden = d.state !== "downloading";
+      if (!d.progress) parts.bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
+      else parts.bar.value = d.progress;
+      parts.button.hidden = !card.action;
+      parts.button.disabled = false;
+      if (card.action) parts.button.textContent = card.action.label;
+      parts.wayOut = d.way_out || null;
+      parts.wayOutButton.hidden = !card.wayOut || !card.wayOut.button;
+      parts.wayOutButton.disabled = false;
+      if (card.wayOut && card.wayOut.button) parts.wayOutButton.textContent = card.wayOut.button;
+      parts.wayOutStatus.hidden = !card.wayOut || !card.wayOut.status;
+      if (card.wayOut && card.wayOut.status) {
+        setStatus(parts.wayOutStatus, card.wayOut.status.state, card.wayOut.status.text);
+      }
+      parts.useButton.hidden = !card.use;
+      parts.card = card;
+      const asking = !parts.confirm.hidden;
+      if (asking && (!card.remove.show || card.remove.blocked)) closeRemoveAsk(parts);
+      parts.removeButton.hidden = !card.remove.show || !parts.confirm.hidden;
+      parts.removeButton.disabled = Boolean(card.remove.blocked);
+      parts.removeButton.textContent = card.remove.label;
+      parts.removeButton.title = card.remove.blocked;
+      // Why it cannot be deleted: said on the card, not only as a tooltip.
+      parts.removeNote.textContent = card.remove.blocked;
+      parts.removeNote.hidden = !card.remove.show || !card.remove.blocked;
+    }
+    // The note about Docker containers is for a PC that can use Docker only.
+    const caution = document.getElementById("model-caution");
+    if (caution) caution.hidden = !rows.some((d) => d.docker_possible);
+  }
+
+  function showFailure(parts, text) {
+    parts.problem.hidden = false;
+    setStatus(parts.problem, "down", "✕ " + text);
+    parts.button.disabled = false;
+  }
+
+  function closeRemoveAsk(parts) {
+    parts.confirm.replaceChildren();
+    parts.confirm.hidden = true;
+    parts.removeButton.hidden = !parts.card || !parts.card.remove.show;
+  }
+
+  function showRemoveResult(parts, state, text) {
+    parts.result.hidden = false;
+    setStatus(parts.result, state, text);
+  }
+
+  // The confirmation sits in the card, never in a browser dialog; it names the model and what it frees.
+  function askRemove(id, parts) {
+    parts.result.hidden = true;
+    const ask = Object.assign(document.createElement("span"), {
+      className: "upload-delete-ask",
+      textContent: parts.card.remove.ask,
+    });
+    const yes = document.createElement("button");
+    yes.className = "btn btn-ghost btn-sm upload-delete-btn";
+    yes.type = "button";
+    yes.textContent = "Delete";
+    const no = document.createElement("button");
+    no.className = "btn btn-ghost btn-sm";
+    no.type = "button";
+    no.textContent = "Cancel";
+    no.addEventListener("click", () => closeRemoveAsk(parts));
+    yes.addEventListener("click", () => remove(id, parts, yes, no));
+    parts.confirm.replaceChildren(ask, yes, no);
+    parts.confirm.hidden = false;
+    parts.removeButton.hidden = true;
+    yes.focus();
+  }
+
+  async function remove(id, parts, yes, no) {
+    yes.disabled = no.disabled = true;
+    let outcome;
+    try {
+      const r = await postSetting("/api/models/delete", { model: id });
+      outcome = await r.json();
+    } catch (err) {
+      closeRemoveAsk(parts);
+      showRemoveResult(parts, "down", "✕ The dashboard could not reach the app.");
+      return;
+    }
+    closeRemoveAsk(parts);
+    if (outcome.ok) {
+      showRemoveResult(parts, "ok", `✓ Deleted. ${describeModelDiskSize(outcome.freed || 0)} freed.`);
+    } else {
+      showRemoveResult(parts, "down", "✕ " + (outcome.refused || outcome.error || "The model could not be deleted."));
+    }
+    refresh(); // the card shows what is really on disk now: Download again, or what is left
+    loadModelSwitcher(); // the list's "downloaded" mark follows
+  }
+
+  // A new action ends what the last one said: "Deleted" does not stay under the bar of a new download.
+  async function act(id, parts) {
+    parts.result.hidden = true;
+    parts.button.disabled = true;
+    try {
+      const d = await postSetting("/api/models/download", { model: id }).then((r) => r.json());
+      if (d.refused) {
+        showFailure(parts, d.refused);
+        return;
+      }
+    } catch (err) {
+      showFailure(parts, "The dashboard could not reach the app.");
+      return;
+    }
+    refresh();
+  }
+
+  async function leave(parts) {
+    if (!parts.wayOut) return;
+    parts.result.hidden = true;
+    parts.wayOutButton.disabled = true;
+    try {
+      await moveToModel(parts.wayOut.model);
+    } catch (err) {
+      parts.wayOutStatus.hidden = false;
+      setStatus(parts.wayOutStatus, "down", "✕ " + err.message);
+      parts.wayOutButton.disabled = false;
+      return;
+    }
+    refresh();
+  }
+
+  async function refresh() {
+    const mine = ++run;
+    clearTimeout(timer);
+    let rows;
+    try {
+      rows = await fetch("/api/models/downloads").then((r) => r.json());
+    } catch (err) {
+      if (mine !== run) return;
+      // A download goes on in the app: keep asking, so the bar resumes and the card still turns ready.
+      if (moving || Object.values(lastStates).includes("downloading")) {
+        failures++;
+        timer = setTimeout(refresh, Math.min(MODEL_DOWNLOAD_POLL_MS * 2 ** failures, MODEL_DOWNLOAD_RETRY_MAX_MS));
+      }
+      return;
+    }
+    if (mine !== run || !Array.isArray(rows)) return;
+    failures = 0;
+    render(rows);
+    const wasMoving = moving;
+    moving = rows.some((d) => d.way_out && describeModelMove(d.way_out));
+    if (moving || rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    // A Delete that is off for a passing reason (a job uses the model, a switch runs) is read again, so it comes back.
+    else if (rows.some((d) => d.delete_busy)) timer = setTimeout(refresh, MODEL_DELETE_RECHECK_MS);
+    const before = lastStates;
+    lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
+    const wasActive = lastActive;
+    lastActive = (rows.find((d) => d.active) || { id: "" }).id;
+    const settled = rows.some((d) => before[d.id] && before[d.id] !== d.state && d.state !== "downloading");
+    const switched = wasActive !== null && wasActive !== lastActive;
+    if (settled || switched || (wasMoving && !moving)) onChange();
+  }
+
+  function show(id) {
+    chosen = id || null;
+    if (lastRows) render(lastRows);
+  }
+
+  // The last row of model `id`, null before the first answer.
+  function row(id) {
+    return (lastRows || []).find((d) => d.id === id) || null;
+  }
+
+  return { refresh, show, row };
+}
+
 // ── Model Switcher ──────────────────────────────────────────────────
+// One list, "Speech model", with every model (the recommended one first). Choosing one that can run now switches to
+// it. One that must be downloaded first (`switchesOnChoice`) is not switched to: the cards below show it with its
+// Download button, the model in use keeps dictating, and "Use this model" on its card switches once it is on this PC.
 const modelSelect = document.getElementById("model-select");
-// Settings > Models: a finished download redraws the list, so the model's "downloaded" mark follows.
-const settingsModelDownload = mountModelDownload(document.getElementById("model-download"), (d) => {
-  if (d.state === "ready") loadModelSwitcher();
+const modelChoiceNote = document.getElementById("model-choice-note");
+let modelChosen = ""; // a model chosen in the list that is not in use: it waits for its download
+
+// Whether choosing a model in the list switches to it now: `row` is its card's row (null before the cards have
+// loaded: then `spec`, its entry of /api/models, decides). Not while its copy on this PC is missing, broken or still
+// downloading and it has nothing else to run on: dictation would stop until a download of up to 1.6 GB is done.
+function switchesOnChoice(row, spec) {
+  if (row) return row.state === "ready" || row.state === "none" || Boolean(row.backup);
+  return !(spec && spec.downloaded === false);
+}
+
+// An option of the list: the model's name, and that it is not downloaded with the size of its download.
+function modelOptionLabel(m) {
+  if (m.downloaded !== false) return m.name;
+  return `${m.name} · not downloaded${m.size ? ` (${m.size})` : ""}`;
+}
+
+// The line under the list while it shows a model that is not in use (`chosen`) and `inUse` still dictates.
+function describeModelChoice(chosen, inUse) {
+  if (!chosen || !inUse || chosen.id === inUse.id) return "";
+  return `${chosen.name} is not in use yet; ${inUse.name} keeps dictating. Download ${chosen.name} below, then ` +
+    'click "Use this model".';
+}
+
+// Settings > Models: the cards under the list. "Use this model" is the list's own switch.
+const modelCards = mountModelCards(document.getElementById("model-cards"), {
+  onUse: (id) => {
+    if (modelSelect.disabled) return; // a switch is running
+    switchModel(id);
+  },
+  onChange: () => refreshSpeechModels(),
 });
 
-// " ✓ downloaded" or " · not downloaded (~670 MB)" for a model with a copy on this PC; nothing for the
-// custom server, or when the cache could not be read.
-function modelDownloadMark(m) {
-  if (m.downloaded === true) return " ✓ downloaded";
-  if (m.downloaded === false) return ` · not downloaded${m.size ? ` (${m.size})` : ""}`;
-  return "";
+// Redraws whatever shows the speech models: the list and the cards of Settings > Models, and Home's status line and
+// note. It runs when a download ends or the model in use changes, wherever on the page that was
+// started (a card, the list, the first-run setup), when Settings > Models opens, and when the page is looked at again.
+function refreshSpeechModels() {
+  if (modelSelect.disabled) {
+    // A switch is running: its poll redraws the list when it is done.
+    modelCards.refresh();
+  } else {
+    loadModelSwitcher().catch((err) => console.error("Could not load the speech models:", err));
+  }
+  if (document.getElementById("tab-home").classList.contains("active")) {
+    loadHomeStatus(Promise.resolve());
+    refreshModelNote();
+  }
 }
+
+function modelsPageIsOpen() {
+  return document.getElementById("settings-card-models").classList.contains("active");
+}
+
+onSettingsPageOpen((id) => {
+  if (id === "settings-card-models") refreshSpeechModels();
+});
+
+document.addEventListener("visibilitychange", () => {
+  const shown = (id) => document.getElementById(id).classList.contains("active");
+  if (!document.hidden && (shown("tab-home") || (shown("tab-settings") && modelsPageIsOpen()))) refreshSpeechModels();
+});
 
 async function loadModelSwitcher() {
   const [models, current] = await Promise.all([
@@ -966,18 +1570,35 @@ async function loadModelSwitcher() {
     fetch("/api/models/current").then((r) => r.json()),
   ]);
   modelSpecs = Object.fromEntries(models.map((m) => [m.id, m]));
-  modelSelect.innerHTML = models.map((m) =>
-    `<option value="${m.id}"${m.id === current.model ? " selected" : ""}>${m.name}${modelDownloadMark(m)}</option>`
-  ).join("");
+  modelSelect.replaceChildren(...models.map((m) => Object.assign(document.createElement("option"), {
+    value: m.id,
+    textContent: modelOptionLabel(m),
+  })));
   modelSelect.dataset.prev = current.model; // what a refused or failed switch goes back to
-  renderModelOverview(current.model);
-  settingsModelDownload.refresh();
+  modelSelect.dataset.target = "";
+  if (modelChosen === current.model || !modelSpecs[modelChosen]) modelChosen = "";
+  // A model chosen to be downloaded first stays shown, so its card says when it can be used.
+  showModelInSelect(modelChosen || current.model);
+  modelCards.refresh();
   // An in-process model (Parakeet on CPU) may still be downloading or loading from the start.
   const status = await fetch("/api/models/status").then((r) => r.json()).catch(() => null);
-  if (status && (status.status === "downloading" || status.status === "loading")) {
+  if (modelStatusPoll === null && status && (status.status === "downloading" || status.status === "loading")) {
     showModelStatus(status.note ? `${status.note}. ${STATUS_MESSAGES[status.status]}` : STATUS_MESSAGES[status.status]);
     pollModelStatus(current.model);
   }
+}
+
+// The list shows `modelId` (the model in use, the one a switch goes to, or one chosen to be downloaded first), the cards
+// below it show that model's kind, and the overview describes it. The note says when it is not the model in use.
+function showModelInSelect(modelId) {
+  modelSelect.value = modelId;
+  modelCards.show(modelId);
+  renderModelOverview(modelId);
+  const note = modelId === modelChosen
+    ? describeModelChoice(modelSpecs[modelId], modelSpecs[modelSelect.dataset.prev])
+    : "";
+  modelChoiceNote.hidden = !note;
+  if (note) setStatus(modelChoiceNote, "warn", note);
 }
 
 function renderModelOverview(modelId) {
@@ -1010,18 +1631,33 @@ function renderModelOverview(modelId) {
   ).join("");
 }
 
-modelSelect.addEventListener("change", async () => {
-  renderModelOverview(modelSelect.value);
-  const prev = modelSelect.dataset.prev || modelSelect.value;
+modelSelect.addEventListener("change", () => {
+  const id = modelSelect.value;
+  if (!id) return;
+  if (id !== modelSelect.dataset.prev && switchesOnChoice(modelCards.row(id), modelSpecs[id])) {
+    switchModel(id);
+    return;
+  }
+  // The model in use again, or one that must be downloaded first: show it, switch nothing.
+  modelChosen = id === modelSelect.dataset.prev ? "" : id;
+  showModelInSelect(id);
+});
+
+// The one way to switch: the list and "Use this model" on a Parakeet card both end here.
+async function switchModel(id) {
+  modelChosen = "";
+  const prev = modelSelect.dataset.prev || id;
+  modelSelect.dataset.target = id; // what the switch is going to; the poll below makes it the model to go back to
+  showModelInSelect(id);
   modelSelect.disabled = true;
   showModelStatus("Initiating switch...");
 
   try {
-    const res = await postSetting("/api/models/switch", { model: modelSelect.value });
+    const res = await postSetting("/api/models/switch", { model: id });
     const data = await res.json();
     if (!data.ok) {
-      modelSelect.value = prev;
-      renderModelOverview(prev);
+      modelSelect.dataset.target = "";
+      showModelInSelect(prev);
       modelSelect.disabled = false;
       if (data.error) {
         showModelStatus("Error: " + data.error);
@@ -1033,13 +1669,13 @@ modelSelect.addEventListener("change", async () => {
     }
     pollModelStatus(prev);
   } catch {
-    modelSelect.value = prev;
-    renderModelOverview(prev);
+    modelSelect.dataset.target = "";
+    showModelInSelect(prev);
     modelSelect.disabled = false;
     showModelStatus("Error: the dashboard could not reach the app.");
     hideModelStatusLater(5000);
   }
-});
+}
 
 let modelHideTimer = null;
 function showModelStatus(text) {
@@ -1068,7 +1704,14 @@ const STATUS_MESSAGES = {
   error: "Switch failed.",
 };
 
+let modelStatusPoll = null; // one poll at a time: a newer one takes over
+
 function pollModelStatus(prevModel) {
+  clearInterval(modelStatusPoll);
+  const stop = () => {
+    clearInterval(interval);
+    if (modelStatusPoll === interval) modelStatusPoll = null;
+  };
   const interval = setInterval(async () => {
     try {
       const data = await fetch("/api/models/status").then((r) => r.json());
@@ -1077,29 +1720,34 @@ function pollModelStatus(prevModel) {
       showModelStatus(msg);
 
       if (data.status === "ready") {
-        clearInterval(interval);
-        modelSelect.dataset.prev = modelSelect.value;
+        stop();
+        modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
+        modelSelect.dataset.target = "";
         modelSelect.disabled = false;
-        // The switch downloaded the model: redraw the list so its mark follows.
-        loadModelSwitcher();
+        refreshSpeechModels(); // the switch may have downloaded the model, too
         hideModelStatusLater(data.note ? 5000 : 2000);
       } else if (data.status === "error") {
-        clearInterval(interval);
-        modelSelect.value = prevModel;
-        renderModelOverview(prevModel);
+        stop();
+        modelSelect.dataset.target = "";
+        showModelInSelect(prevModel);
         modelSelect.disabled = false;
         showModelStatus("Error: " + (data.error || "Unknown"));
         hideModelStatusLater(5000);
+        // The config may name the new model already (its load failed): the page shows what the app really has.
+        refreshSpeechModels();
       } else if (data.status === "idle" || data.status === "missing") {
         // Switch already completed or was no-op; "missing": the new model waits for its Download button
-        clearInterval(interval);
-        modelSelect.dataset.prev = modelSelect.value;
+        stop();
+        modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
+        modelSelect.dataset.target = "";
         modelSelect.disabled = false;
+        showModelInSelect(modelSelect.dataset.prev); // the switch is done: the list and the cards show the new model
         hideModelStatus();
-        settingsModelDownload.refresh();
+        refreshSpeechModels();
       }
     } catch {
       // Network error during poll, keep trying
     }
   }, 2000);
+  modelStatusPoll = interval;
 }

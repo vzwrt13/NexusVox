@@ -335,7 +335,8 @@ def test_a_press_while_the_model_is_being_deleted_is_refused_and_leaves_no_claim
     assert not md.in_use(V3) and transcriber._connected is False
 
 
-def test_a_connect_that_fails_the_consent_leaves_no_claim(ask_before_download):
+def test_a_connect_that_fails_the_consent_leaves_no_claim(ask_before_download, monkeypatch):
+    monkeypatch.setattr(md, "model_download_state", lambda model_id, cache_dir=None: {"downloaded": False, "size": ""})
     transcriber = LocalParakeetTranscriber(InferenceConfig(model=V3))
     with pytest.raises(ModelNotDownloaded):
         asyncio.run(transcriber.connect())

@@ -142,6 +142,6 @@ def test_diarization_url_sits_next_to_the_transcription_endpoint():
 def test_speaker_detection_models_come_from_the_registry(monkeypatch):
     from nexusvox.transcription import diarization
 
-    assert diarization.speaker_detection_models() == ["Parakeet TDT 0.6B"]
+    assert diarization.speaker_detection_models() == ["Parakeet v3"]
     monkeypatch.setitem(diarization.MODEL_REGISTRY, "other", {"display_name": "Other", "diarization": True})
-    assert diarization.speaker_detection_models() == ["Parakeet TDT 0.6B", "Other"]
+    assert diarization.speaker_detection_models() == ["Parakeet v3", "Other"]

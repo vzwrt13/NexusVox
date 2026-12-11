@@ -12,6 +12,7 @@ from ..config import (
     cuda_available,
     model_download_state,
     model_needs_docker,
+    recommended_model,
     resolve_device,
     save_config,
 )
@@ -71,6 +72,8 @@ class ModelsMixin(DashboardState):
                 else info.get("streaming", "false") == "true",
                 "vram_gb": info.get("vram_gb", "—"),
                 "hf_name": info["hf_name"],
+                # Settings > Models draws a card for it; the models without one are in the "Other models" list.
+                "card": info.get("inprocess_engine") == "parakeet-onnx",
                 "inprocess_supported": bool(info.get("inprocess_supported", False)),
                 # `downloaded` (None: not applicable or unknown) and `size` of the in-process copy.
                 **self._download_state(model_id, resolved),
@@ -160,11 +163,12 @@ class ModelsMixin(DashboardState):
         `model_id` is another Parakeet model than the active one (a card of Settings > Models): it is answered the
         way it would be if it were active, so its card says what a switch to it would do.
 
-        `hardware` is "gpu" (an NVIDIA GPU) or "cpu". `runs` is "local" (in this process), "docker" (the model's
-        container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
-        and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes while the
-        container is down. The installed app never starts a container, so it says "docker" or `backup` only while a
-        GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
+        `hardware` is "gpu" (an NVIDIA GPU) or "cpu"; `docker_possible` that Docker can be used here (source, with
+        that GPU), the only place the page speaks of containers. `runs` is "local" (in this process), "docker" (the
+        model's container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run
+        here and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes
+        while the container is down. The installed app never starts a container, so it says "docker" or `backup` only
+        while a GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
         "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with
         `error`, and `offline` when there was no connection).
         """
@@ -225,7 +229,21 @@ class ModelsMixin(DashboardState):
         """What a card says about speakers when the model cannot get them here ("" for nothing to say)."""
         if is_frozen():
             return installed_app_notice(self.extensions.pro_licensed())
+        if not cuda_available():  # no Docker is offered here, so the note names no container
+            return "No speaker detection on this PC: it needs an NVIDIA GPU."
         return f"No speaker detection: it needs the {fallback_name} GPU container."
+
+    @staticmethod
+    def _card_text(model_id: str, recommended: bool) -> dict:
+        """The badge and the one sentence of a card: `recommended` is the model new installs get."""
+        info = MODEL_REGISTRY[model_id]
+        size = str(info.get("download_size", "")).lstrip("~")
+        if recommended:
+            badge, summary = "Recommended", str(info.get("card_summary", ""))
+        else:
+            badge = str(info.get("card_badge_alt", "Other model"))
+            summary = str(info.get("card_summary_alt") or info.get("card_summary", ""))
+        return {"badge": badge, "summary": summary.format(size=size)}
 
     def get_model_downloads(self) -> list[dict]:
         """One box per Parakeet model for Settings > Models: `get_model_download` for each, so Ultra can be
@@ -235,11 +253,13 @@ class ModelsMixin(DashboardState):
         that is not in use now: Ultra), `container_error` (why the active model's optional container gave up) and
         `speakers`: "own" (the model runs in its container, which detects speakers), "fallback" (a job that wants them
         runs on `fallback_name` instead) or "none" (`speakers_note` says why, or is empty when nothing is to be said:
-        a licensed NexusVox Pro asks for the speaker count itself).
+        a licensed NexusVox Pro asks for the speaker count itself). `recommended` marks the model new installs get
+        (`config.example.toml`), which comes first; `badge` and `summary` are the card's own words.
         """
         inference = self._config.inference
         fallback_name = str(MODEL_REGISTRY[DEFAULT_MODEL]["display_name"])
         fallback = self._speaker_fallback()
+        best = recommended_model()
         rows = []
         for model_id, info in MODEL_REGISTRY.items():
             if info.get("inprocess_engine") != "parakeet-onnx":
@@ -261,6 +281,8 @@ class ModelsMixin(DashboardState):
                     **row,
                     "id": model_id,
                     "active": model_id == inference.model,
+                    "recommended": model_id == best,
+                    **self._card_text(model_id, model_id == best),
                     "optional_container": may_use_docker and row["runs"] != "docker",
                     "container_error": getattr(self._optional_engine(model_id), "container_error", None),
                     "speakers": speakers,
@@ -274,7 +296,7 @@ class ModelsMixin(DashboardState):
                     "delete_needs_docker": model_id == inference.model and bool(row["backup"]),
                 }
             )
-        return rows
+        return sorted(rows, key=lambda row: not row["recommended"])  # stable: the registry's order otherwise
 
     def _switch_running(self) -> bool:
         """Whether a model switch is tearing down or starting an engine right now."""
@@ -342,6 +364,8 @@ class ModelsMixin(DashboardState):
         info = MODEL_REGISTRY.get(model_id, {})
         return {
             "hardware": "gpu" if cuda_available() else "cpu",
+            # Docker is offered only where it can run: from source, with an NVIDIA GPU. The page names it nowhere else.
+            "docker_possible": not is_frozen() and cuda_available(),
             "model": model_id,
             "name": str(info.get("display_name", model_id)),
             "size": str(info.get("download_size", "")),

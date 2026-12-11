@@ -104,6 +104,20 @@ DEFAULT_CONFIG_PATH = Path("config.toml")
 # leaves wheel users without a config.toml at all.
 EXAMPLE_CONFIG_PATH = Path(__file__).resolve().parent / "config.example.toml"
 
+
+def recommended_model() -> str:
+    """The model a new install gets: `[inference].model` of `config.example.toml`, the one place that says it.
+
+    The Settings > Models cards mark it "Recommended" and list it first. A template that cannot be read, or that
+    names a model the registry lacks, gives `DEFAULT_MODEL`.
+    """
+    try:
+        named = tomllib.loads(_read_text(EXAMPLE_CONFIG_PATH))["inference"]["model"]
+    except (OSError, KeyError, TypeError, ValueError):  # ValueError: TOMLDecodeError and UnicodeDecodeError
+        return DEFAULT_MODEL
+    return named if named in MODEL_REGISTRY else DEFAULT_MODEL
+
+
 # Default URLs of the removed Voxtral and Cohere containers.
 _REMOVED_MODEL_URLS = {"ws://localhost:8000/v1/realtime", "http://localhost:8001/v1/audio/transcriptions"}
 _WARNED_REMOVED_MODELS: set[str] = set()

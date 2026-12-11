@@ -652,7 +652,7 @@ def test_the_v3_container_goes_when_dictation_switched_to_ultra_meanwhile(docker
 def test_a_recommendation_for_speakers_names_v3_only():
     from nexusvox.transcription.diarization import speaker_detection_models
 
-    assert speaker_detection_models() == ["Parakeet TDT 0.6B"]  # Ultra has it in its container only
+    assert speaker_detection_models() == ["Parakeet v3"]  # Ultra has it in its container only
 
 
 # ── Dashboard ───────────────────────────────────────────────────────────────────────────────────

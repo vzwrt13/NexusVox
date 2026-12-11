@@ -541,8 +541,9 @@ def test_the_box_shows_hardware_model_and_size_before_anything_downloads(
 
     assert got == {
         "hardware": "cpu",
+        "docker_possible": False,
         "model": PARAKEET,
-        "name": "Parakeet TDT 0.6B",
+        "name": "Parakeet v3",
         "size": "~670 MB",
         "runs": "local",
         "backup": False,
@@ -655,7 +656,7 @@ def _run_box_js(body: str):
 
 @needs_node
 def test_the_box_names_the_size_and_says_nothing_downloads_before_the_click():
-    d = '{ name: "Parakeet TDT 0.6B", size: "~670 MB", runs: "local", backup: false, state: "missing" }'
+    d = '{ name: "Parakeet v3", size: "~670 MB", runs: "local", backup: false, state: "missing" }'
     got = _run_box_js(
         f"const d = {d}; console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d)]))"
     )
@@ -716,11 +717,23 @@ def test_the_installed_app_texts_mention_no_docker(runs):
 @needs_node
 def test_a_source_checkout_keeps_the_docker_texts():
     got = _run_box_js(
-        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing" };'
+        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing", '
+        "docker_possible: true };"
         "console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
     )
     assert "runs in its Docker container on the GPU" in got[0]
     assert "dictation needs the Docker container" in got[1]
+
+
+@needs_node
+def test_the_installed_app_with_a_gpu_server_names_no_docker_either():
+    got = _run_box_js(
+        'const d = { name: "Parakeet", size: "~670 MB", runs: "docker", backup: true, state: "missing", '
+        "docker_possible: false };"
+        "console.log(JSON.stringify([describeModelRuntime(d), describeModelDownload(d).text]))"
+    )
+    assert "GPU server" in got[0] and "GPU server" in got[1]
+    assert not any(word in text for text in got for word in ("Docker", "container"))
 
 
 @needs_node

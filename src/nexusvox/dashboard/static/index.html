@@ -409,13 +409,8 @@
         <h4 class="nexus-section-title">Models</h4>
         <p class="settings-hint" style="margin-top: 6px;">Which speech model turns your voice into text.</p>
 
-        <div class="setting-row" style="margin-top: 16px;">
-          <div class="setting-info">
-            <h3>Transcription Model</h3>
-            <p>Select which model to use for speech-to-text.</p>
-          </div>
-          <select id="model-select" class="select-input">
-          </select>
+        <div class="setting-info" style="margin-top: 16px;">
+          <h3>Speech model</h3>
         </div>
         <div id="model-switch-status" class="model-status" style="display: none;">
           <span class="model-status-spinner"></span>
@@ -423,6 +418,14 @@
         </div>
         <div class="model-cards" id="model-cards"></div>
         <div class="model-download" id="model-download"></div>
+        <div class="setting-row" id="other-models-row" style="margin-top: 16px;">
+          <div class="setting-info">
+            <h3>Other models</h3>
+            <p id="other-models-note"></p>
+          </div>
+          <select id="model-select" class="select-input" aria-label="Other models">
+          </select>
+        </div>
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3 id="llm-model-title">Language model (LLM)</h3>
@@ -468,7 +471,7 @@
             <p class="settings-hint">Extensions and Pro features (snippets, summaries, search and ask) always use the main model.</p>
           </div>
         </div>
-        <p class="settings-hint model-caution status-line warn">Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Parakeet or Whisper) switches reload the model directly — may take 5–20s on first load.</p>
+        <p class="settings-hint model-caution status-line warn" id="model-caution" hidden>Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Parakeet or Whisper) switches reload the model directly — may take 5–20s on first load.</p>
         <div class="settings-sub" id="model-overview-card">
           <h3 class="overview-title">Model Overview</h3>
           <div id="model-overview-grid" class="overview-grid"></div>

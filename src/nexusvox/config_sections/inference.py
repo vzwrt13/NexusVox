@@ -35,7 +35,11 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "hf_name": "nvidia/parakeet-tdt-0.6b-v3",
         "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
-        "display_name": "Parakeet TDT 0.6B",
+        "display_name": "Parakeet v3",
+        # What its Settings > Models card says: as the recommended model, and (`_alt`) as the other one.
+        "card_summary": "Fast and reliable, 25 European languages. About {size}.",
+        "card_summary_alt": "The earlier model, about {size}.",
+        "card_badge_alt": "Previous version",
         "docker_profile": "parakeet",
         "word_timestamps": True,
         # Speaker detection for file uploads (the container's /v1/audio/diarization endpoint).
@@ -65,6 +69,8 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "default_url": "http://127.0.0.1:8002/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Parakeet Ultra",
+        "card_summary": "Fewer mistakes, especially in longer speech.",
+        "card_badge_alt": "Newer version",
         "docker_profile": "parakeet-ultra",
         # The container is a bonus on a GPU PC: it must be built first, and without it Ultra runs on the CPU.
         "docker_optional": True,

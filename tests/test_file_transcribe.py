@@ -754,7 +754,7 @@ async def test_diarize_with_a_model_without_speaker_detection_says_so(monkeypatc
     assert transcriber.word_timestamps is False
     assert result.text == "hello"
     assert result.notes == [
-        "Speaker detection needs Parakeet TDT 0.6B as the active model; the transcript has no speaker labels."
+        "Speaker detection needs Parakeet v3 as the active model; the transcript has no speaker labels."
     ]
 
 

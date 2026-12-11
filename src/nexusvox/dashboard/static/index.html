@@ -421,6 +421,7 @@
           <span class="model-status-spinner"></span>
           <span id="model-status-text"></span>
         </div>
+        <div class="model-cards" id="model-cards"></div>
         <div class="model-download" id="model-download"></div>
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
@@ -467,7 +468,7 @@
             <p class="settings-hint">Extensions and Pro features (snippets, summaries, search and ask) always use the main model.</p>
           </div>
         </div>
-        <p class="settings-hint model-caution status-line warn">Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Whisper) switches reload the model directly — may take 5–20s on first load.</p>
+        <p class="settings-hint model-caution status-line warn">Switching GPU-backed models restarts Docker containers and reloads weights. CPU (in-process Parakeet or Whisper) switches reload the model directly — may take 5–20s on first load.</p>
         <div class="settings-sub" id="model-overview-card">
           <h3 class="overview-title">Model Overview</h3>
           <div id="model-overview-grid" class="overview-grid"></div>
@@ -613,7 +614,7 @@
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3>Compute Device</h3>
-            <p>CPU runs Whisper in-process with no Docker. GPU enables all models via Docker-backed inference servers.</p>
+            <p>CPU runs Parakeet and Whisper in-process with no Docker. GPU enables all models via Docker-backed inference servers. Parakeet Ultra always runs on the CPU, whatever you pick here.</p>
           </div>
           <select id="device-select" class="select-input">
             <option value="auto">Auto-detect</option>

@@ -354,6 +354,7 @@ def _card(d: dict) -> dict:
             "describeModelWayOut",
             "describeModelDiskSize",
             "describeCustomServerCard",
+            "fillInfoLine",
             "shownModelCards",
             "describeModelCard",
         )
@@ -661,6 +662,7 @@ def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_
             "describeModelWayOut",
             "describeModelDiskSize",
             "describeCustomServerCard",
+            "fillInfoLine",
             "shownModelCards",
             "describeModelCard",
             "mountModelCards",
@@ -775,6 +777,7 @@ def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_b
             "describeModelWayOut",
             "describeModelDiskSize",
             "describeCustomServerCard",
+            "fillInfoLine",
             "shownModelCards",
             "describeModelCard",
             "mountModelCards",
@@ -834,6 +837,7 @@ def _cards_script(body: str) -> str:
             "describeModelWayOut",
             "describeModelDiskSize",
             "describeCustomServerCard",
+            "fillInfoLine",
             "shownModelCards",
             "describeModelCard",
             "mountModelCards",
@@ -1165,3 +1169,84 @@ def test_choosing_another_kind_in_the_list_swaps_the_cards_below_it():
     assert steps[1] == [[WHISPER, ["Download"]]]  # no "Use this model": the list is the switch
     assert steps[2] == [[CUSTOM, []]]  # nothing to download or delete
     assert steps[3] == steps[0]
+
+
+def test_the_rows_name_pros_tab_only_when_the_pro_extension_has_one(db, session_factory, cpu_pc, monkeypatch):
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
+    assert {row["pro_tab"] for row in api.get_model_downloads()} == {None}
+    monkeypatch.setattr(api.extensions, "pro_panel", lambda: "pro")
+    rows = _rows(api)
+    assert (rows[V3]["pro_tab"], rows[ULTRA]["pro_tab"], rows[WHISPER]["pro_tab"]) == ("pro", "pro", None)
+
+
+@needs_node
+@pytest.mark.parametrize("pro_tab", ["pro", None])
+def test_nexusvox_pro_in_the_speaker_line_links_to_its_tab_only_when_the_tab_exists(pro_tab):
+    from test_dashboard_fixes_js import run
+
+    rows = [{**ULTRA_ROW, "kind": "parakeet", "state": "ready", "disk_bytes": 0, "pro_tab": pro_tab}]
+    script = _cards_script(
+        f"""
+    page([["cards"], ["model-caution", "p"]]);
+    fetch = async () => ({{ json: async () => {json.dumps(rows)} }});
+    const opened = [];
+    const goToTab = (name) => opened.push(name);
+    const cards = mountModelCards(document.getElementById("cards"));
+    (async () => {{
+      await cards.refresh();
+      const all = (el) => el.children.flatMap((c) => [c, ...all(c)]);
+      const line = all(document.getElementById("cards")).find((el) => el.className === "info-tip-line"
+        && el.textContent.includes("on the CPU"));
+      const links = all(line).filter((el) => el.tagName === "A");
+      links.forEach((a) => a.click());
+      out([line.textContent, links.map((a) => [a.textContent, a.href]), opened]);
+    }})();
+    """
+    )
+    text, links, opened = run(script)
+    assert "Speaker detection on the CPU:" in text and "NexusVox Pro" in text
+    if pro_tab:
+        assert links == [["NexusVox Pro", "#ext-pro"]] and opened == ["ext-pro"]
+    else:
+        assert links == [] and opened == []  # plain words, never a link to the web
+
+
+@needs_node
+def test_a_new_download_clears_what_the_last_delete_said():
+    from test_dashboard_fixes_js import run
+
+    row = {**V3_ROW, "kind": "parakeet", "state": "ready", "disk_bytes": 670_000_000, "delete_blocked": ""}
+    gone = {**row, "state": "missing", "disk_bytes": 0}
+    script = _cards_script(
+        f"""
+    page([["cards"], ["model-caution", "p"]]);
+    let answer = {json.dumps([row])};
+    fetch = async () => ({{ json: async () => answer }});
+    postSetting = async (url) => {{
+      if (url === "/api/models/delete") answer = {json.dumps([gone])};
+      return {{ json: async () => (url === "/api/models/delete" ? {{ ok: true, freed: 670000000 }} : {{}}) }};
+    }};
+    const loadModelSwitcher = () => {{}};
+    setTimeout = () => 0;  // the download's next poll: one look is enough here
+    const cards = mountModelCards(document.getElementById("cards"));
+    const all = (el) => el.children.flatMap((c) => [c, ...all(c)]);
+    const button = (text) => all(document.getElementById("cards"))
+      .find((el) => el.tagName === "BUTTON" && !el.hidden && el.textContent === text);
+    const result = () => all(document.getElementById("cards"))
+      .filter((el) => el.className.includes("status-line") && !el.hidden).map((el) => el.textContent);
+    const settle = async () => {{ for (let i = 0; i < 30; i++) await null; }};
+    (async () => {{
+      await cards.refresh();
+      button("Delete").click(); await settle();
+      button("Delete").click(); await settle();  // the confirmation in the card
+      const afterDelete = result();
+      answer = {json.dumps([{**gone, "state": "downloading", "progress": 12}])};
+      button("Download").click(); await settle();
+      out([afterDelete, result()]);
+    }})();
+    """
+    )
+    after_delete, after_download = run(script)
+    assert any("Deleted. 670 MB freed." in text for text in after_delete)
+    assert not any("Deleted" in text for text in after_download)

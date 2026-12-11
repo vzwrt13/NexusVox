@@ -690,6 +690,7 @@ def _describe(row: dict) -> dict:
             "describeModelWayOut",
             "describeModelDiskSize",
             "describeCustomServerCard",
+            "fillInfoLine",
             "shownModelCards",
             "describeModelCard",
         )

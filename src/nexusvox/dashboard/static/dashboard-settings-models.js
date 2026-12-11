@@ -1030,6 +1030,26 @@ function mountModelDownload(host, onChange = () => {}) {
   return { refresh };
 }
 
+// One line of a card's (i), into `el`. "NexusVox Pro" in a speaker line links to Pro's own tab when the Pro extension
+// has one (`proTab`, the panel id from the row); without it the words stay plain text, never a link to the web.
+function fillInfoLine(el, line, proTab) {
+  const words = "NexusVox Pro";
+  const at = proTab ? line.indexOf(words) : -1;
+  if (at < 0) {
+    el.textContent = line;
+    return;
+  }
+  const link = document.createElement("a");
+  link.href = `#ext-${proTab}`;
+  link.className = "info-tip-link";
+  link.textContent = words;
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    goToTab(`ext-${proTab}`);
+  });
+  el.replaceChildren(line.slice(0, at), link, line.slice(at + words.length));
+}
+
 // How often the cards look again while a Delete is off for a reason that passes (ms).
 const MODEL_DELETE_RECHECK_MS = 3000;
 
@@ -1266,7 +1286,10 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     parts.useButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
     parts.useButton.type = "button";
     parts.useButton.textContent = "Use this model";
-    parts.useButton.addEventListener("click", () => onUse(id));
+    parts.useButton.addEventListener("click", () => {
+      parts.result.hidden = true;
+      onUse(id);
+    });
     parts.removeButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
     parts.removeButton.type = "button";
     parts.removeButton.addEventListener("click", () => askRemove(id, parts));
@@ -1299,7 +1322,7 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
       parts.tipText.replaceChildren(...card.details.map((line) => {
         const el = document.createElement("span");
         el.className = "info-tip-line";
-        el.textContent = line;
+        fillInfoLine(el, line, d.pro_tab);
         return el;
       }));
       parts.tip.setAttribute("aria-label", `More about ${d.name}`);
@@ -1397,7 +1420,9 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     loadModelSwitcher(); // the list's "downloaded" mark follows
   }
 
+  // A new action ends what the last one said: "Deleted" does not stay under the bar of a new download.
   async function act(id, parts) {
+    parts.result.hidden = true;
     parts.button.disabled = true;
     try {
       const d = await postSetting("/api/models/download", { model: id }).then((r) => r.json());
@@ -1414,6 +1439,7 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
 
   async function leave(parts) {
     if (!parts.wayOut) return;
+    parts.result.hidden = true;
     parts.wayOutButton.disabled = true;
     try {
       await moveToModel(parts.wayOut.model);

@@ -674,6 +674,7 @@ canvas { width: 100% !important; max-height: 260px; }
 /* A strip above the text bridges the gap to the button, so the pointer can travel to the text without closing it. */
 .info-tip-text::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
 .info-tip-line { display: block; }
+.info-tip-link { color: var(--accent-light); text-decoration: underline; }
 .info-tip-line + .info-tip-line { margin-top: 6px; }
 .info-tip:not(.closed):hover .info-tip-text, .info-tip:not(.closed):focus-within .info-tip-text { display: block; }
 .model-card p { margin: 0; }

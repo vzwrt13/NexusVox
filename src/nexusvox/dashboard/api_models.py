@@ -323,6 +323,7 @@ class ModelsMixin(DashboardState):
         inference = self._config.inference
         best = recommended_model()
         fallback = is_frozen() and self._speaker_fallback()  # once per list: it may probe the server
+        pro_tab = self.extensions.pro_panel()
         rows = []
         for model_id, info in MODEL_REGISTRY.items():
             kind = model_kind(model_id)
@@ -351,6 +352,8 @@ class ModelsMixin(DashboardState):
                     )
                     if kind == "parakeet"
                     else [],
+                    # The Pro tab the words "NexusVox Pro" of a speaker line link to; None: they stay plain text.
+                    "pro_tab": pro_tab if kind == "parakeet" else None,
                     # Delete: the bytes it frees, why it cannot be deleted now ("" when it can), whether the model is
                     # the active one running in its container (dictation then needs the container), and whether it is
                     # the active one dictating with this copy (dictation then waits for a new download: Whisper).

@@ -951,30 +951,40 @@ function mountModelDownload(host, onChange = () => {}) {
 // dictating (POST /api/models/download with its id) and then be switched to with "Use this model".
 
 // What a card says about row `d` of /api/models/downloads: `lines` (where it runs, speakers), `status` (a
-// `describeModelDownload` line or null), `action` ("download" or "use" with its label, or null).
+// `describeModelDownload` line or null), `action` (a "download" button with its label, or null) and `use` (whether
+// "Use this model" shows: the model is not active, and a switch to it would work now).
 function describeModelCard(d) {
   const lines = [];
   if (d.inprocess_only) {
     lines.push(`Always runs on the CPU, also on a PC whose ${d.fallback_name} uses the GPU server.`);
   } else if (d.runs === "docker") {
-    lines.push("Runs in its Docker container on the GPU.");
+    lines.push("Runs in its Docker container on the GPU." + (d.backup
+      ? " While the container is not running, NexusVox transcribes on the processor with a copy of the model on " +
+        `this PC (optional, ${d.size} from Hugging Face).`
+      : ""));
   } else if (d.runs === "no_server") {
-    lines.push("Needs a GPU server, and none is answering.");
+    lines.push("Needs a GPU server, and none is answering. To dictate on this PC's processor, set Compute Device " +
+      "to CPU under Settings > Advanced, then restart NexusVox.");
   } else {
     lines.push("Runs on this PC's processor (CPU).");
   }
   if (d.speakers === "fallback") {
     lines.push(`Uploads and meetings with speaker detection run in ${d.fallback_name}'s container instead.`);
-  } else if (d.speakers === "none") {
-    lines.push(`No speaker detection: it needs the ${d.fallback_name} GPU container.`);
+  } else if (d.speakers === "none" && d.speakers_note) {
+    lines.push(d.speakers_note);
   }
   let status = describeModelDownload(d);
-  if (d.active && d.state === "ready") status = { state: "ok", text: `● In use, and on this PC.` };
+  // The active model dictates meanwhile: a model that is not in use is not a problem when it is missing.
+  if (!d.active && d.state === "missing") status = { state: "", text: "○ Not downloaded yet." };
+  if (d.active && d.state === "ready") {
+    status = { state: "ok", text: d.backup ? "● The copy for when the container is down is on this PC." : "● In use, and on this PC." };
+  }
   let action = null;
   if (d.state === "missing") action = { kind: "download", label: `Download${d.size ? ` (${d.size})` : ""}` };
   else if (d.state === "error") action = { kind: "download", label: "Retry" };
-  else if (!d.active && (d.state === "ready" || d.state === "none")) action = { kind: "use", label: "Use this model" };
-  return { lines, status, action };
+  const use = !d.active && d.state !== "downloading" &&
+    (d.state === "ready" || d.state === "none" || Boolean(d.backup));
+  return { lines, status, action, use };
 }
 
 // Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onReady(d)` when a model finished downloading.
@@ -1007,6 +1017,7 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       bar: add(root, "progress", "model-download-progress"),
       actions: add(root, "div", "model-card-actions"),
       button: null,
+      useButton: null,
     };
     root.dataset.model = id;
     parts.status.setAttribute("role", "status");
@@ -1015,6 +1026,10 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     parts.button = add(parts.actions, "button", "btn btn-primary btn-sm");
     parts.button.type = "button";
     parts.button.addEventListener("click", () => act(id, parts));
+    parts.useButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.useButton.type = "button";
+    parts.useButton.textContent = "Use this model";
+    parts.useButton.addEventListener("click", () => onUse(id));
     cards.set(id, parts);
     return parts;
   }
@@ -1041,11 +1056,8 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       else parts.bar.value = d.progress;
       parts.button.hidden = !card.action;
       parts.button.disabled = false;
-      if (card.action) {
-        parts.button.textContent = card.action.label;
-        parts.button.dataset.kind = card.action.kind;
-        parts.button.className = card.action.kind === "use" ? "btn btn-ghost btn-sm" : "btn btn-primary btn-sm";
-      }
+      if (card.action) parts.button.textContent = card.action.label;
+      parts.useButton.hidden = !card.use;
     }
     // The single-model box would repeat the active Parakeet card; it stays for a model the cards do not cover.
     if (covered) covered.dataset.covered = rows.some((d) => d.active) ? "1" : "";
@@ -1058,10 +1070,6 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
   }
 
   async function act(id, parts) {
-    if (parts.button.dataset.kind === "use") {
-      onUse(id);
-      return;
-    }
     parts.button.disabled = true;
     try {
       const d = await postSetting("/api/models/download", { model: id }).then((r) => r.json());
@@ -1263,6 +1271,8 @@ function pollModelStatus(prevModel) {
         modelSelect.disabled = false;
         showModelStatus("Error: " + (data.error || "Unknown"));
         hideModelStatusLater(5000);
+        // The config may name the new model already (its load failed): the page shows what the app really has.
+        loadModelSwitcher();
       } else if (data.status === "idle" || data.status === "missing") {
         // Switch already completed or was no-op; "missing": the new model waits for its Download button
         clearInterval(interval);

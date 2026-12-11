@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from ..config import (
     CUSTOM_PROTOCOLS,
@@ -140,8 +141,11 @@ class ModelsMixin(DashboardState):
         needs_docker = model_needs_docker(inference.model, resolve_device(inference.device))
         return None if info.get("custom") or needs_docker else inference.model
 
-    def get_model_download(self) -> dict:
+    def get_model_download(self, model_id: str | None = None) -> dict:
         """What the setup's model step and Settings > Models show before anything is downloaded.
+
+        `model_id` is another Parakeet model than the active one (a card of Settings > Models): it is answered the
+        way it would be if it were active, so its card says what a switch to it would do.
 
         `hardware` is "gpu" (an NVIDIA GPU) or "cpu". `runs` is "local" (in this process), "docker" (the model's
         container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
@@ -152,16 +156,23 @@ class ModelsMixin(DashboardState):
         `error`, and `offline` when there was no connection).
         """
         inference = self._config.inference
-        model_id = inference.model
+        if model_id is None or model_id == inference.model:
+            model_id = inference.model
+            local = self._local_model()
+        else:
+            local = model_id
         info = MODEL_REGISTRY.get(model_id, {})
         resolved = resolve_device(inference.device)
-        local = self._local_model()
         backup = bool(local) and model_needs_docker(model_id, resolved)
         if info.get("custom"):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
-        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference)):
+        if (
+            runs == "docker"
+            and is_frozen()
+            and not self._server_answers(health_url_for(replace(inference, model=model_id)))
+        ):
             runs, backup = ("local" if local else "no_server"), False
         result = {**self._download_base(model_id), "runs": runs, "backup": backup}
         if not local:
@@ -189,43 +200,49 @@ class ModelsMixin(DashboardState):
         else:
             result["state"] = "missing"
 
+    def _speaker_fallback(self) -> bool:
+        """Whether a job of a model without speaker detection gets it from Parakeet's GPU container.
+
+        `fallback_available` says yes for every source run; without an NVIDIA GPU the container cannot start, so the
+        job would end without labels. The installed app's server probe is the cached one: the cards poll every second.
+        """
+        return cuda_available() and fallback_available(self._config.inference, probe=self._server_answers)
+
+    def _speakers_note(self, fallback_name: str) -> str:
+        """What a card says about speakers when the model cannot get them here ("" for nothing to say)."""
+        if is_frozen():
+            return installed_app_notice(self.extensions.pro_licensed())
+        return f"No speaker detection: it needs the {fallback_name} GPU container."
+
     def get_model_downloads(self) -> list[dict]:
-        """One box per Parakeet model for Settings > Models: what `get_model_download` says for the active one, and
-        the same fields for the others, so Ultra can be downloaded while v3 stays active.
+        """One box per Parakeet model for Settings > Models: `get_model_download` for each, so Ultra can be
+        downloaded while v3 stays active and a card says what a switch to its model would do.
 
         Each row adds `id`, `active`, `inprocess_only` (it runs on the CPU whatever the device setting says) and
-        `speakers`: "own" (the model detects speakers), "fallback" (a job that wants them runs on `fallback_name`
-        instead) or "none".
+        `speakers`: "own" (the model runs in its container, which detects speakers), "fallback" (a job that wants them
+        runs on `fallback_name` instead) or "none" (`speakers_note` says why, or is empty when nothing is to be said:
+        a licensed NexusVox Pro asks for the speaker count itself).
         """
         inference = self._config.inference
-        resolved = resolve_device(inference.device)
         fallback_name = str(MODEL_REGISTRY[DEFAULT_MODEL]["display_name"])
+        fallback = self._speaker_fallback()
         rows = []
         for model_id, info in MODEL_REGISTRY.items():
             if info.get("inprocess_engine") != "parakeet-onnx":
                 continue
-            active = model_id == inference.model
-            docker = model_needs_docker(model_id, resolved)
-            if active:
-                row = self.get_model_download()
-            else:
-                row = {
-                    **self._download_base(model_id),
-                    "runs": "docker" if docker else "local",
-                }
-                if not docker:
-                    self._copy_state(model_id, row)
+            row = self.get_model_download(model_id)
             if info.get("diarization"):
-                speakers = "own" if docker else "none"
+                speakers = "own" if row["runs"] == "docker" else "none"  # in-process, it cannot
             else:
-                speakers = "fallback" if fallback_available(inference) else "none"
+                speakers = "fallback" if fallback else "none"
             rows.append(
                 {
                     **row,
                     "id": model_id,
-                    "active": active,
+                    "active": model_id == inference.model,
                     "inprocess_only": bool(info.get("inprocess_only", False)),
                     "speakers": speakers,
+                    "speakers_note": self._speakers_note(fallback_name) if speakers == "none" else "",
                     "fallback_name": fallback_name,
                 }
             )
@@ -265,15 +282,12 @@ class ModelsMixin(DashboardState):
 
     def _start_other_download(self, model_id: str) -> dict:
         info = MODEL_REGISTRY.get(model_id, {})
-        resolved = resolve_device(self._config.inference.device)
-        if info.get("inprocess_engine") != "parakeet-onnx" or model_needs_docker(model_id, resolved):
+        if info.get("inprocess_engine") != "parakeet-onnx":
             return {**self.get_model_download(), "refused": "This model has nothing to download on this PC"}
-        box = {**self._download_base(model_id), "runs": "local"}
-        self._copy_state(model_id, box)
-        if box["state"] == "missing" or box["state"] == "error":
+        box = self.get_model_download(model_id)
+        if box["state"] in ("missing", "error"):
             model_download.start(model_id, lambda: LocalParakeetTranscriber.download_unloaded(model_id))
-            box = {**self._download_base(model_id), "runs": "local"}
-            self._copy_state(model_id, box)
+            box = self.get_model_download(model_id)
         return box
 
     def get_model_status(self) -> dict:

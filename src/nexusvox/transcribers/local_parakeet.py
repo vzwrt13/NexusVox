@@ -386,9 +386,13 @@ class LocalParakeetTranscriber(BaseTranscriber):
     def download_unloaded(cls, model_id: str) -> None:
         """Download and check a model the app is not using, and leave it out of memory.
 
-        The user may fetch Ultra while v3 stays active; a later switch loads it from disk. A switch that comes
-        meanwhile sets `kept` again (`keep_model`), and then the model stays loaded.
+        The user may fetch Ultra while v3 stays active; a later switch loads it from disk. A pinned model is only
+        fetched and checked: loading it beside the active one could fail for lack of memory after every file had
+        arrived. A model onnx-asr downloads by itself has to be loaded to be fetched; it is not kept, unless a switch
+        to it comes meanwhile (`keep_model` sets `kept` again).
         """
+        if model_download.fetch_pinned(model_id) is not None:
+            return
         entry = cls._entry(model_id)
         with cls._state_lock:
             if entry.model is None:

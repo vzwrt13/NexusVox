@@ -262,6 +262,7 @@ function activateTab(name, { keepScroll = false } = {}) {
     loadStoredAudio();
     // Defined in dashboard-extension-ui.js; the tab and the hash must work even when that file did not run.
     if (typeof openShownSettingsExtensions === "function") openShownSettingsExtensions();
+    if (typeof refreshSpeechModels === "function" && modelsPageIsOpen()) refreshSpeechModels();
   }
   if (name === "review") loadReviewTranscriptions();
   if (name === "dev") loadBenchmarks();

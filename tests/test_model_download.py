@@ -411,11 +411,14 @@ def test_parakeet_downloads_after_the_click(ask_before_download, monkeypatch):
     _on_disk(monkeypatch, md, False)
     onnx = _OnnxAsr()
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", onnx)
+    fetched: list[str] = []
+    monkeypatch.setattr("nexusvox.system.hub_files.download_latest", lambda repo, *args: fetched.append(repo))
     t = _parakeet()
 
     md.start(t.local_model, t.download_model)
 
     assert _wait_for(md, PARAKEET)["state"] == "ready"
+    assert fetched == ["istupakov/parakeet-tdt-0.6b-v3-onnx"]
     assert onnx.loads == ["nemo-parakeet-tdt-0.6b-v3"]
     assert _parakeet().load_status()["state"] == "ready"
 
@@ -707,7 +710,14 @@ def _run_box_js(body: str):
 
     helpers = "".join(
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelRuntime", "describeModelDownload")
+        for name in (
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
+            "describeModelRuntime",
+            "describeModelDownload",
+        )
     )
     out = subprocess.run(
         ["node", "-e", f"{helpers}\n{body}"], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30
@@ -753,7 +763,7 @@ def test_the_box_shows_megabytes_and_never_zero_percent():
     assert got == [
         "Downloading Parakeet...",
         "Downloading Parakeet... 4 MB so far",
-        "Downloading Parakeet... 42% (281 MB)",
+        "Downloading Parakeet... 42% · 281 MB",
     ]
     assert "if (!progress) bar.removeAttribute" in MODELS_JS
     css = (STATIC / "style.css").read_text(encoding="utf-8")

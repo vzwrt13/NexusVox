@@ -279,7 +279,7 @@ NexusVox writes its log to `%LOCALAPPDATA%\NexusVox\logs` (one file per day, the
 |---|---|
 | `Connection refused` on start | Make sure the Docker container is running and healthy. Check `docker compose logs`. |
 | No audio captured | Verify your default microphone is set correctly in Windows Sound settings. |
-| Model download fails | No model needs a token, so a failure is usually network or disk space. The download box says when Hugging Face cannot be reached; click *Retry* once the PC is online. |
+| Model download fails | No model needs a token, so a failure is usually network or disk space. The download box says when Hugging Face cannot be reached; click *Retry* once the PC is online. What has arrived is kept, so *Retry* goes on where the download stopped. |
 | Hotkey only plays the error sound | The speech model is not downloaded yet: click *Download* in Settings → Models (the dashboard opens there by itself). |
 | Text not appearing at cursor | Some applications block simulated Ctrl+V. Try a standard text editor first. |
 | `Audio conversion failed` on upload | The file is damaged or is not audio. NexusVox decodes uploads itself (no extra program needed): try another copy or convert the file to WAV. |

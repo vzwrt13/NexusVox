@@ -308,7 +308,7 @@ def test_the_speech_model_step_holds_the_download_box_and_comes_before_the_hotke
     step = HTML[HTML.index('data-step="2" aria-labelledby') : HTML.index('data-step="3" aria-labelledby')]
     assert "Your speech model" in step and 'id="setup-model-download"' in step
     # The box is built by the shared code of Settings > Models; the step only refreshes it when shown.
-    assert 'mountModelDownload(document.getElementById("setup-model-download"))' in SETUP_JS
+    assert 'mountModelDownload(document.getElementById("setup-model-download"), (d) => {' in SETUP_JS
     assert "if (setupStep === SETUP_STEP_MODEL) setupModelDownload.refresh();" in SETUP_JS
 
 

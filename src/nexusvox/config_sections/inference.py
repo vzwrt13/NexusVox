@@ -59,8 +59,10 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         # The in-process copy the dashboard marks as downloaded (Hugging Face repo, a file that proves it, size).
         "download_repo": "istupakov/parakeet-tdt-0.6b-v3-onnx",
         "download_probe": "encoder-model.int8.onnx",
+        # What onnx-asr loads of that repository.
+        "download_names": ("config.json", "vocab.txt", "decoder_joint-model.int8.onnx", "encoder-model.int8.onnx"),
         "download_size": "~670 MB",
-        "download_bytes": 670_000_000,  # what the progress bar counts to
+        "download_bytes": 670_000_000,  # what the progress bar counts to until the server has named the sizes
     },
     "parakeet-tdt-0.6b-ultra": {
         # v3 post-trained by Moondream: same architecture and languages, other weights (docs/parakeet-ultra.md).

@@ -22,10 +22,6 @@ _MISSING_DOCKER_MSG = (
 )
 
 
-class ImageNotBuilt(RuntimeError):
-    """The image of a container is not on this PC, and it was not to be built."""
-
-
 def _run_compose(args: list[str]) -> subprocess.CompletedProcess[str]:
     if is_frozen():
         # The compose files are not shipped in the installed app.
@@ -71,16 +67,22 @@ def stop_profile(profile: str) -> None:
 def start_profile(profile: str, *, build: bool = True) -> None:
     """Start containers for a Docker Compose profile (detached).
 
-    Without `build` an image that is not there raises `ImageNotBuilt` at once, instead of a build of many gigabytes.
+    Without `build` an image that is not there is an error at once, instead of a build of many gigabytes.
     """
     logger.info("Starting Docker profile: %s", profile)
     result = _run_compose(["--profile", profile, "up", "-d", *([] if build else ["--no-build", "--pull", "never"])])
     if result.returncode != 0:
-        if not build and "No such image" in result.stderr:
-            raise ImageNotBuilt(f"The image of profile {profile} is not built")
         logger.error("docker compose up failed: %s", result.stderr)
         raise RuntimeError(f"Failed to start profile {profile}: {result.stderr}")
     logger.info("Started Docker profile: %s", profile)
+
+
+def image_built(profile: str) -> bool:
+    """Whether the image of a Docker Compose profile is on this PC, so that a start needs no build."""
+    images = _run_compose(["--profile", profile, "config", "--images"]).stdout.split()
+    if not images:
+        return False
+    return subprocess.run(["docker", "image", "inspect", *images], capture_output=True).returncode == 0
 
 
 def is_running(profile: str) -> bool:
@@ -90,6 +92,31 @@ def is_running(profile: str) -> bool:
     if result.returncode != 0:
         raise RuntimeError(f"Failed to look for profile {profile}: {result.stderr}")
     return bool(result.stdout.strip())
+
+
+def model_state(url: str, model: str) -> tuple[str, str]:
+    """One look at the health endpoint of a container that names its model: the state, and the reason of an error.
+
+    "ready" (it runs `model`), "preparing" or "loading" (it will), "error" (it gave up), "other" (something else
+    runs there) or "down" (no answer, or one that says nothing).
+    """
+    with httpx.Client(timeout=3.0) as client:
+        return _model_state(client, url, model)
+
+
+def _model_state(client: httpx.Client, url: str, model: str) -> tuple[str, str]:
+    try:
+        resp = client.get(url)
+        reply = resp.json()
+    except (httpx.TransportError, ValueError):  # not listening yet, or no JSON
+        return "down", ""
+    named = reply.get("model") if isinstance(reply, dict) else None
+    if resp.status_code == 200:
+        return ("ready" if named == model else "other"), ""
+    status = reply.get("status") if named == model else None
+    if status in ("preparing", "loading", "error"):
+        return status, str(reply.get("error") or "")
+    return "down", ""
 
 
 def wait_for_model(url: str, model: str, timeout: float = 120.0, interval: float = 2.0) -> str:
@@ -104,24 +131,14 @@ def wait_for_model(url: str, model: str, timeout: float = 120.0, interval: float
     loading = False
     with httpx.Client(timeout=3.0) as client:
         while time.monotonic() < deadline:
-            try:
-                resp = client.get(url)
-                reply = resp.json()
-            except (httpx.TransportError, ValueError):  # not listening yet, or no JSON
-                reply = None
-            if isinstance(reply, dict) and resp.status_code == 200:
-                if reply.get("model") == model:
-                    logger.info("Health check passed: %s", url)
-                    return "ready"
-                logger.warning("The server at %s runs %s, not %s", url, reply.get("model") or "another model", model)
+            state, error = _model_state(client, url, model)
+            if state in ("ready", "preparing"):
+                logger.info("Health check: %s is %s", url, state)
+                return state
+            if state in ("error", "other"):
+                logger.warning("%s does not run at %s: %s", model, url, error or "another model answers there")
                 return "failed"
-            status = reply.get("status") if isinstance(reply, dict) and reply.get("model") == model else None
-            if status == "preparing":
-                return "preparing"
-            if status == "error":
-                logger.warning("%s could not be loaded: %s", model, reply.get("error"))
-                return "failed"
-            loading = status == "loading"
+            loading = state == "loading"
             time.sleep(interval)
     logger.warning("No finished start after %.0fs: %s", timeout, url)
     return "preparing" if loading else "failed"

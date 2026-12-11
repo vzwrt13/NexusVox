@@ -191,6 +191,10 @@ class AutoParakeetTranscriber(BaseTranscriber):
         self._last_logged: tuple[str, str] | None = None
         # Reachable and warmed up (`_is_warm`, process-wide): the only state in which the GPU engine is chosen.
         self._reachable = False
+        # What the last probe said. `_reachable` is also False after a failed take, which proves no outage.
+        self._answers = False
+        # Why a model's optional container gave up (the app sets it); shown in Settings > Models.
+        self.container_error: str | None = None
         self._warm_thread: threading.Thread | None = None
         self._preload_thread: threading.Thread | None = None
         self._probed_at: float | None = None  # None: never probed
@@ -230,8 +234,8 @@ class AutoParakeetTranscriber(BaseTranscriber):
         """`engine`, or the GPU when it is the CPU and its copy is missing: a Docker user who never downloaded the
         backup keeps dictating to the server (a cold one answers slowly, a down one fails like a plain client),
         and is never asked for a download they do not need. A model whose container is optional goes there only
-        while it answers: else its user needs the CPU copy."""
-        if engine == GPU or not self._cpu_missing() or (self._container_optional and not self._reachable):
+        while it answers the probes (a take that failed on it says nothing): else its user needs the CPU copy."""
+        if engine == GPU or not self._cpu_missing() or (self._container_optional and not self._answers):
             return engine
         return GPU
 
@@ -252,12 +256,13 @@ class AutoParakeetTranscriber(BaseTranscriber):
     def _stale(self) -> bool:
         return self._probed_at is None or time.monotonic() - self._probed_at >= PROBE_TTL_S
 
-    def _apply(self, reachable: bool, *, outage: bool = True) -> None:
+    def _apply(self, reachable: bool, *, outage: bool = True, probed: bool = True) -> None:
         """Take a probe answer: choose the engine, log a change, load the CPU model or warm the server as needed.
 
         The GPU needs the server reachable *and* warmed up; a reachable cold server starts a background warm-up
         (one per server in the process) and takes go to the CPU until it has succeeded. `outage=False` is a failed
         request on a server that may be fine (a busy one): this instance goes to the CPU, the shared state stays.
+        `probed=False`: no probe said so, the app concluded it from a take.
         """
         start_warm = False
         server = f"{self._name} server"
@@ -265,6 +270,10 @@ class AutoParakeetTranscriber(BaseTranscriber):
             state = _state(self._server)
             self._probed_at = time.monotonic()
             self._reachable = reachable
+            if probed:
+                self._answers = reachable
+            if reachable:
+                self.container_error = None
             if not reachable:
                 if outage:
                     state.warm = False
@@ -387,6 +396,12 @@ class AutoParakeetTranscriber(BaseTranscriber):
         return self._current_engine() == GPU
 
     @property
+    def cuts_long_audio(self) -> bool:  # type: ignore[override]
+        """Like the CPU engine, for a model whose container is optional and does not answer: it is that engine then.
+        v3 keeps the pieces its server needs on its CPU backup too, as the server may be back at any moment."""
+        return self._container_optional and not self._answers and self._current_engine() == CPU
+
+    @property
     def word_timestamps(self) -> bool:  # type: ignore[override]
         return self._word_timestamps
 
@@ -473,7 +488,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
         except Exception as exc:
             failure = exc
             logger.warning("Parakeet server failed; replaying the take on the CPU", exc_info=True)
-        self._apply(False, outage=False)
+        self._apply(False, outage=False, probed=False)
         try:
             if self._cpu_missing():
                 raise ModelNotDownloaded(str(self.local_model))
@@ -496,7 +511,7 @@ class AutoParakeetTranscriber(BaseTranscriber):
         """The server is as good as hung: the next takes go to the CPU until a warm-up request succeeded, because
         the health probe alone would bring it right back."""
         if self._cycle == GPU:
-            self._apply(False)
+            self._apply(False, probed=False)
 
     async def disconnect(self) -> None:
         self._pcm = bytearray()

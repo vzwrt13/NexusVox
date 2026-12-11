@@ -207,6 +207,42 @@ async def test_with_the_container_the_copy_is_not_asked_for(port):
     assert auto.engine == GPU and not auto.model_missing()
 
 
+async def test_a_slow_take_does_not_take_the_engine_off_a_container_without_a_copy(port, monkeypatch):
+    """One chunk of an upload times out, or the user gives a take up: the container still answers the probes."""
+    port.update(model=ULTRA, missing=True)
+    auto = _auto()
+    monkeypatch.setattr(OpenAIHttpTranscriber, "finish", AsyncMock(return_value=TranscriptionResult()))
+    await auto.connect()
+    assert not (await auto.finish()).done
+    await auto.connect()  # the next chunk: no ModelNotDownloaded
+    assert auto._cycle == GPU and not auto.model_missing()
+    auto.abandoned()
+    await auto.connect()
+    assert auto._cycle == GPU
+    auto._apply(False)  # a probe found it down: that is an outage
+    assert auto.engine == CPU and auto.model_missing()
+
+
+async def test_a_container_that_comes_back_clears_its_error(port):
+    auto = _auto()
+    auto.container_error = "out of memory"
+    auto._apply(False)
+    assert auto.container_error
+    auto._apply(True)
+    assert auto.container_error is None
+
+
+@pytest.mark.parametrize(
+    ("model", "on", "cuts"), [(ULTRA, None, True), (ULTRA, V3, True), (ULTRA, ULTRA, False), (V3, None, False)]
+)
+async def test_ultra_without_its_container_cuts_long_audio_itself(port, model, on, cuts):
+    """As on device "cpu": its speech detection then drops the silence of a meeting's system audio."""
+    port["model"] = on
+    auto = _auto(model)
+    await auto.prepare()
+    assert auto.cuts_long_audio is cuts
+
+
 async def test_v3_without_its_copy_still_waits_for_its_server(port):
     port.update(model=None, missing=True)
     auto = _auto(V3, warm=False)
@@ -236,14 +272,20 @@ def test_an_optional_container_is_started_without_a_build(compose):
     assert compose.args == [["--profile", "parakeet-ultra", "up", "-d", "--no-build", "--pull", "never"]]
 
 
-def test_an_image_that_is_not_built_is_told_from_a_failure(compose):
-    missing = "Error response from daemon: No such image: nexusvox-parakeet-ultra:latest"
-    compose.result = subprocess.CompletedProcess([], 1, stdout="", stderr=missing)
-    with pytest.raises(docker_ctl.ImageNotBuilt):
-        docker_ctl.start_profile("parakeet-ultra", build=False)
-    compose.result = subprocess.CompletedProcess([], 1, stdout="", stderr="port is already allocated")
-    with pytest.raises(RuntimeError, match="port is already allocated"):
-        docker_ctl.start_profile("parakeet-ultra", build=False)
+@pytest.mark.parametrize(("inspected", "built"), [(0, True), (1, False)])
+def test_an_image_is_looked_for_without_starting_anything(monkeypatch, inspected, built):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[1] == "compose":
+            return subprocess.CompletedProcess(args, 0, stdout="nexusvox-parakeet-ultra:latest\n", stderr="")
+        return subprocess.CompletedProcess(args, inspected)
+
+    monkeypatch.setattr(docker_ctl, "is_frozen", lambda: False)
+    monkeypatch.setattr(docker_ctl, "subprocess", SimpleNamespace(run=run))
+    assert docker_ctl.image_built("parakeet-ultra") is built
+    assert calls[-1] == ["docker", "image", "inspect", "nexusvox-parakeet-ultra:latest"]
 
 
 @pytest.mark.parametrize(("ids", "up"), [("", False), ("\n", False), ("3f2a\n", True)])
@@ -297,7 +339,8 @@ def test_the_wait_for_the_container_ends_when_it_is_settled(monkeypatch, answers
 
 def _docker(wait: str = "ready") -> MagicMock:
     docker = MagicMock()
-    docker.ImageNotBuilt = docker_ctl.ImageNotBuilt
+    docker.image_built.return_value = True
+    docker.is_running.return_value = False
     docker.unavailable_reason.return_value = None
     docker.wait_for_model.return_value = wait
     docker.wait_for_healthy.return_value = True
@@ -384,10 +427,10 @@ def test_a_container_that_does_not_start_leaves_ultra_on_the_cpu(monkeypatch, er
 
 def test_without_the_image_ultra_runs_on_the_cpu_and_says_nothing(monkeypatch):
     docker = _docker()
-    docker.start_profile.side_effect = docker_ctl.ImageNotBuilt("not built")
+    docker.image_built.return_value = False
     app = _switch(monkeypatch, V3, ULTRA, docker, on_gpu=True)
     assert app._switch_status == "ready" and "note" not in app.get_switch_status()
-    docker.wait_for_model.assert_not_called()
+    docker.start_profile.assert_not_called()
 
 
 def test_the_cpu_device_starts_no_container(monkeypatch):
@@ -411,13 +454,129 @@ def test_a_failed_switch_gives_the_port_back(monkeypatch):
     ]
 
 
+@pytest.mark.parametrize("new", [V3, WHISPER])
+def test_a_failed_switch_restarts_a_container_that_was_getting_ready(monkeypatch, new):
+    docker = _docker()
+    docker.is_running.return_value = True
+    failing = RuntimeError("port is already allocated")
+    docker.start_profile.side_effect = lambda profile, **kw: None if profile == "parakeet-ultra" else _raise(failing)
+    app = _switch(monkeypatch, ULTRA, new, docker, on_gpu=False)
+    assert app._switch_status == "error" and app._config.inference.model == ULTRA
+    assert _compose_calls(docker)[-1] == ("start", "parakeet-ultra")
+    assert docker.start_profile.call_args.kwargs == {"build": False}
+    docker.wait_for_healthy.assert_not_called()  # it is still getting ready
+
+
+def test_a_failed_switch_starts_no_container_that_was_not_there(monkeypatch):
+    docker = _docker()
+    docker.wait_for_healthy.return_value = False
+    _switch(monkeypatch, ULTRA, V3, docker, on_gpu=False, device="cuda")
+    assert ("start", "parakeet-ultra") not in _compose_calls(docker)
+
+
+def _raise(exc: Exception) -> None:
+    raise exc
+
+
+def test_without_the_image_a_switch_stops_nothing_for_it(monkeypatch):
+    """Whisper dictates while a meeting runs on the v3 container: Ultra goes to the CPU, v3 stays up."""
+    docker = _docker()
+    docker.image_built.return_value = False
+    with sf._claim("parakeet"):
+        app = _switch(monkeypatch, WHISPER, ULTRA, docker)
+    assert _compose_calls(docker) == []
+    assert app._switch_status == "ready" and app._config.inference.model == ULTRA
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "on_gpu", "used"),
+    [
+        (WHISPER, ULTRA, False, "parakeet"),  # a job borrowed v3's container
+        (V3, ULTRA, True, "parakeet"),
+        (ULTRA, V3, True, "parakeet-ultra"),
+        (ULTRA, WHISPER, True, "parakeet-ultra"),
+    ],
+)
+def test_a_container_a_speaker_job_uses_is_not_stopped(monkeypatch, old, new, on_gpu, used):
+    docker = _docker()
+    with sf._claim(used):
+        app = _switch(monkeypatch, old, new, docker, on_gpu=on_gpu)
+    assert _compose_calls(docker) == []
+    assert app._switch_status == "error" and "transcribed with speakers" in app._switch_error
+    assert app._config.inference.model == old and app._transcriber.needs_docker is on_gpu
+    app._transcriber.disconnect.assert_not_called()
+
+
+def test_a_switch_between_other_models_is_as_before(monkeypatch):
+    docker = _docker()
+    with sf._claim("parakeet"):
+        app = _switch(monkeypatch, V3, WHISPER, docker, on_gpu=True)
+    assert app._switch_status == "ready"
+    assert _compose_calls(docker) == [("stop", "parakeet"), ("start", "whisper")]
+
+
+# ── A container that gives up later ──────────────────────────────────────────────────────────────
+
+
+def _watch(monkeypatch, *states: tuple[str, str]):
+    """Run the watcher over `states`, then another engine becomes active; the engine, docker and the app."""
+    docker = _docker()
+    app = _switch(monkeypatch, WHISPER, ULTRA, docker)
+    docker.reset_mock()
+    engine, queue = app._transcriber, list(states)
+    app._tray = MagicMock()
+
+    def look(url, model):
+        assert (url, model) == (HEALTH, ULTRA_NAME)
+        state = queue.pop(0)
+        return state
+
+    async def sleep(seconds):
+        if not queue:
+            app._transcriber = MagicMock()  # the user switched
+
+    docker.model_state.side_effect = look
+    from nexusvox.app import models
+
+    monkeypatch.setattr(models, "asyncio", SimpleNamespace(**{**vars(asyncio), "sleep": sleep}))
+    asyncio.run(app._watch_optional_container())
+    return engine, docker, app
+
+
+def test_a_container_that_gives_up_after_the_switch_is_stopped_with_a_note(monkeypatch):
+    engine, docker, app = _watch(monkeypatch, ("preparing", ""), ("error", "out of memory"), ("down", ""))
+    assert _compose_calls(docker) == [("stop", "parakeet-ultra")]
+    assert engine.container_error == "out of memory"
+    app._tray.notify.assert_called_once_with("The Parakeet Ultra container could not get ready, using the CPU")
+
+
+def test_a_container_that_gets_ready_is_left_alone(monkeypatch):
+    engine, docker, app = _watch(monkeypatch, ("preparing", ""), ("loading", ""), ("ready", ""), ("other", ""))
+    assert _compose_calls(docker) == [] and engine.container_error is None
+    app._tray.notify.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "frozen", "watched"), [(ULTRA, False, True), (ULTRA, True, False), (V3, False, False)]
+)
+def test_only_an_optional_container_is_watched(monkeypatch, model, frozen, watched):
+    app = _switch(monkeypatch, WHISPER, model, _docker())
+    from app_parts import patch_app
+
+    patch_app(monkeypatch, "is_frozen", lambda: frozen)
+    started = []
+    app._spawn = lambda coro: (started.append(coro.__name__), coro.close())
+    app._warm_up_engine()
+    assert started == ["_preload_transcriber"] + ["_watch_optional_container"] * watched
+
+
 # ── Speaker jobs ────────────────────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture
 def docker_jobs(monkeypatch, port):
     docker = _docker()
-    docker.is_running.return_value = False
+    docker.model_state.return_value = ("preparing", "")
     monkeypatch.setattr(sf, "docker_ctl", docker)
     monkeypatch.setattr(sf, "_warm_up", MagicMock())
     monkeypatch.setattr(sf, "is_frozen", lambda: False)
@@ -457,6 +616,31 @@ def test_v3_is_never_started_while_ultras_container_holds_the_port(docker_jobs, 
         assert "no speaker labels" in job.notice
     docker_jobs.start_profile.assert_not_called()
     docker_jobs.stop_profile.assert_not_called()
+
+
+def test_a_container_that_gave_up_makes_way_for_v3(docker_jobs, port):
+    docker_jobs.is_running.side_effect = lambda profile: profile == "parakeet-ultra"
+    docker_jobs.model_state.return_value = ("error", "out of memory")
+    with sf.speaker_detection_job(InferenceConfig(model=ULTRA), wanted=True) as job:
+        assert job.config.model == V3 and not job.failed
+    assert _compose_calls(docker_jobs)[:2] == [("stop", "parakeet-ultra"), ("start", "parakeet")]
+
+
+@pytest.mark.parametrize(("on", "used"), [(ULTRA, "parakeet-ultra"), (None, "parakeet")])
+def test_a_job_claims_the_container_it_uses(docker_jobs, port, on, used):
+    port["model"] = on
+    seen = []
+    docker_jobs.start_profile.side_effect = lambda profile: seen.append(sf.container_in_use(profile))
+    with pytest.raises(OSError), sf.speaker_detection_job(InferenceConfig(model=ULTRA), wanted=True):
+        assert sf.container_in_use(used)
+        raise OSError("the job fails")
+    assert all(seen) and not sf.container_in_use(used)
+
+
+def test_a_job_without_the_container_claims_none(docker_jobs, port):
+    docker_jobs.start_profile.side_effect = RuntimeError("no Docker")
+    with sf.speaker_detection_job(InferenceConfig(model=WHISPER), wanted=True) as job:
+        assert job.failed and not sf.container_in_use("parakeet")
 
 
 def test_the_v3_container_goes_when_dictation_switched_to_ultra_meanwhile(docker_jobs, port):

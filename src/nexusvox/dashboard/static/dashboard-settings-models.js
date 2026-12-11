@@ -1034,24 +1034,66 @@ function mountModelDownload(host, onChange = () => {}) {
 const MODEL_DELETE_RECHECK_MS = 3000;
 
 // ── Model cards (Settings > Models) ─────────────────────────────────
-// One card per Parakeet model (GET /api/models/downloads), the recommended one first: its name, one badge, its state
-// and one sentence; the rest (where it runs, speakers, sizes) is behind its (i). A model that is not active can be
-// downloaded while the active one keeps dictating (POST /api/models/download with its id) and then be switched to
-// with "Use this model". Whisper and the custom server have no card: they are in the "Other models" list below.
+// Under the "Speech model" list, the cards of the model chosen there (GET /api/models/downloads, one row per model with
+// its `kind`): both Parakeet models side by side, the recommended one first, so the user can compare and switch; or
+// Whisper's card; or the custom server's. A card has its name, a badge (Parakeet only), its state and one sentence;
+// the rest (where it runs, speakers, sizes) is behind its (i). A Parakeet model that is not active can be downloaded
+// while the active one keeps dictating (POST /api/models/download with its id) and then be switched to with "Use this
+// model". The custom server has nothing to download or delete: its card says where it is and whether it answers.
 
 // "about 640 MB" for the bytes a downloaded model takes on disk.
 function describeModelDiskSize(bytes) {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
 }
 
+// Which rows get a card: those of the kind of the model `chosen` in the list (the model in use, or the one a switch
+// goes to), else of the model in use. Both Parakeet models come together; Whisper and the custom server alone.
+function shownModelCards(rows, chosen) {
+  const kind = (d) => d.kind || "parakeet";
+  const pick = rows.find((d) => d.id === chosen) || rows.find((d) => d.active);
+  return pick ? rows.filter((d) => kind(d) === kind(pick)) : rows.filter((d) => kind(d) === "parakeet");
+}
+
+// The custom server's card: its address and whether it answers (`answers`, asked only while it is the model in use).
+function describeCustomServerCard(d) {
+  let state = { state: "", text: "" };
+  let problem = null;
+  if (!d.server_url) {
+    state = { state: "down", text: "No address" };
+    problem = { state: "down", text: "✕ Add the server's address as url under [inference.custom] in config.toml." };
+  } else if (d.answers === true) {
+    state = { state: "ok", text: "Answers" };
+  } else if (d.answers === false) {
+    state = { state: "down", text: "Not answering" };
+    problem = { state: "down", text: "✕ The server does not answer. Check that it is running at this address." };
+  }
+  if (d.active) state = { state: state.state, text: state.text ? `In use · ${state.text}` : "In use" };
+  return {
+    badge: "",
+    summary: d.server_url ? `Your own server at ${d.server_url}` : "No server address set yet.",
+    state,
+    problem,
+    details: [
+      "Your own server recognises the speech, so nothing is downloaded to this PC.",
+      "Audio leaves this PC when the server runs on another computer.",
+    ],
+    action: null,
+    use: false,
+    remove: { show: false, blocked: "", label: "Delete", ask: "" },
+    wayOut: null,
+  };
+}
+
 // What a card says about row `d` of /api/models/downloads. On the card itself: `badge` ("Recommended" or the other
-// model's own word), `summary` (one sentence), `state` ({state, text}: In use, On this PC, Not downloaded, progress),
+// model's own word; none for Whisper), `summary` (one sentence), `state` ({state, text}: In use, On this PC, Not downloaded, progress),
 // `problem` (what the user must act on, one sentence, or null), `action` (a "download" button with its label, or
 // null), `wayOut` (the model to use instead when this one cannot be fetched: `describeModelWayOut`), `use` (whether "Use this model" shows: the model is not active, and a switch to it would work now) and
 // `remove` (the Delete button: whether it shows, why it is off (`blocked`, "" when it works), what it says and what
 // the confirmation asks). Behind the (i): `details` (where it runs, the CPU copy, speakers, the size on disk).
 // "Docker" and "container" are written only for a PC that can use Docker (`docker_possible`).
 function describeModelCard(d) {
+  if (d.kind === "custom") return describeCustomServerCard(d);
+  const parakeet = !d.kind || d.kind === "parakeet";
   const docker = Boolean(d.docker_possible);
   const details = [];
   if (d.runs === "docker") {
@@ -1062,6 +1104,8 @@ function describeModelCard(d) {
     }
   } else if (d.runs === "no_server") {
     details.push("Needs a GPU server.");
+  } else if (!parakeet) {
+    details.push("Runs on this PC's processor (CPU), inside NexusVox.");
   } else if (d.optional_container && docker) {
     details.push("Runs on this PC's processor (CPU), or on the GPU while its own Docker container runs (optional, " +
       "once you have built it).");
@@ -1108,7 +1152,8 @@ function describeModelCard(d) {
   if (wayOut && !wayOut.button) action = null; // the app is on its way to the other model
   else if (d.state === "missing") action = { kind: "download", label: "Download" };
   else if (d.state === "error") action = { kind: "download", label: "Retry" };
-  const use = !d.active && d.state !== "downloading" &&
+  // Whisper is switched to in the list above it; only the two Parakeet cards switch between each other.
+  const use = parakeet && !d.active && d.state !== "downloading" &&
     (d.state === "ready" || d.state === "none" || Boolean(d.backup));
   const freed = describeModelDiskSize(d.disk_bytes || 0);
   const remove = {
@@ -1117,7 +1162,8 @@ function describeModelCard(d) {
     blocked: d.delete_blocked || "",
     label: "Delete",
     ask: `Delete ${d.name} from this PC? This frees ${freed}. You can download it again later.` +
-      (d.delete_needs_docker ? ` Dictation then needs ${docker ? "the Docker container" : "the GPU server"}.` : ""),
+      (d.delete_needs_docker ? ` Dictation then needs ${docker ? "the Docker container" : "the GPU server"}.` : "") +
+      (d.delete_stops_dictation ? " Dictation then waits until you download it again." : ""),
   };
   return {
     badge: d.badge || "", summary: d.summary || "", state, problem, details: details.filter(Boolean),
@@ -1126,10 +1172,12 @@ function describeModelCard(d) {
 }
 
 // Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onChange()` when a download has ended, a model
-// was deleted, another model is in use, or a move to the way out (`way_out`) has ended.
+// was deleted, another model is in use, or a move to the way out (`way_out`) has ended. `show(id)` draws the cards of
+// the model chosen in the list (`shownModelCards`).
 function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
   const cards = new Map(); // model id -> its elements
-  const covered = document.getElementById("model-download"); // the single-model box: the cards say the same
+  let chosen = null; // the model chosen in the list; null: the model in use
+  let lastRows = null;
   let timer = null;
   let run = 0; // bumped by every refresh: only the newest one schedules the next poll
   let failures = 0;
@@ -1230,8 +1278,10 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     return parts;
   }
 
-  function render(rows) {
+  function render(all) {
     host.hidden = false;
+    lastRows = all;
+    const rows = shownModelCards(all, chosen);
     for (const id of [...cards.keys()]) {
       if (!rows.some((d) => d.id === id)) { cards.get(id).root.remove(); cards.delete(id); }
     }
@@ -1284,8 +1334,6 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     // The note about Docker containers is for a PC that can use Docker only.
     const caution = document.getElementById("model-caution");
     if (caution) caution.hidden = !rows.some((d) => d.docker_possible);
-    // The single-model box would repeat the active Parakeet card; it stays for a model the cards do not cover.
-    if (covered) covered.dataset.covered = rows.some((d) => d.active) ? "1" : "";
   }
 
   function showFailure(parts, text) {
@@ -1404,22 +1452,26 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     const before = lastStates;
     lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
     const wasActive = lastActive;
-    lastActive = (rows.find((d) => d.active) || { id: "" }).id; // "": a model without a card
+    lastActive = (rows.find((d) => d.active) || { id: "" }).id;
     const settled = rows.some((d) => before[d.id] && before[d.id] !== d.state && d.state !== "downloading");
     const switched = wasActive !== null && wasActive !== lastActive;
     if (settled || switched || (wasMoving && !moving)) onChange();
   }
 
-  return { refresh };
+  function show(id) {
+    chosen = id || null;
+    if (lastRows) render(lastRows);
+  }
+
+  return { refresh, show };
 }
 
 // ── Model Switcher ──────────────────────────────────────────────────
+// One list, "Speech model", with every model (the recommended one first); choosing one switches to it, and the cards
+// below show it. A model that is not downloaded is not fetched by the choice: its card says to download it.
 const modelSelect = document.getElementById("model-select");
-const settingsModelDownload = mountModelDownload(document.getElementById("model-download"), (d) => {
-  if (d.state !== "downloading") refreshSpeechModels();
-});
 
-// Settings > Models: the Parakeet cards. "Use this model" is the select's own switch.
+// Settings > Models: the cards under the list. "Use this model" is the list's own switch.
 const modelCards = mountModelCards(document.getElementById("model-cards"), {
   onUse: (id) => {
     if (modelSelect.disabled) return; // a switch is running
@@ -1428,13 +1480,12 @@ const modelCards = mountModelCards(document.getElementById("model-cards"), {
   onChange: () => refreshSpeechModels(),
 });
 
-// Redraws whatever shows the speech models: the list, the download box and the cards of Settings > Models, and Home's
-// status line and note. It runs when a download ends or the model in use changes, wherever on the page that was
+// Redraws whatever shows the speech models: the list and the cards of Settings > Models, and Home's status line and
+// note. It runs when a download ends or the model in use changes, wherever on the page that was
 // started (a card, the list, the first-run setup), when Settings > Models opens, and when the page is looked at again.
 function refreshSpeechModels() {
   if (modelSelect.disabled) {
     // A switch is running: its poll redraws the list when it is done.
-    settingsModelDownload.refresh();
     modelCards.refresh();
   } else {
     loadModelSwitcher().catch((err) => console.error("Could not load the speech models:", err));
@@ -1458,29 +1509,20 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && (shown("tab-home") || (shown("tab-settings") && modelsPageIsOpen()))) refreshSpeechModels();
 });
 
-// " ✓ downloaded" or " · not downloaded (~670 MB)" for a model with a copy on this PC; nothing for the
-// custom server, or when the cache could not be read.
-function modelDownloadMark(m) {
-  if (m.downloaded === true) return " ✓ downloaded";
-  if (m.downloaded === false) return ` · not downloaded${m.size ? ` (${m.size})` : ""}`;
-  return "";
-}
-
 async function loadModelSwitcher() {
   const [models, current] = await Promise.all([
     fetch("/api/models").then((r) => r.json()),
     fetch("/api/models/current").then((r) => r.json()),
   ]);
   modelSpecs = Object.fromEntries(models.map((m) => [m.id, m]));
-  // The Parakeet models have their cards; the list holds the others, and "Choose" while a card's model is in use.
-  const others = models.filter((m) => !m.card);
-  modelSelect.innerHTML = '<option value="">Choose another model...</option>' + others.map((m) =>
-    `<option value="${m.id}">${m.name}${modelDownloadMark(m)}</option>`
-  ).join("");
+  // Every model, by its name only: whether it is downloaded is its card's to say.
+  modelSelect.replaceChildren(...models.map((m) => Object.assign(document.createElement("option"), {
+    value: m.id,
+    textContent: m.name,
+  })));
   modelSelect.dataset.prev = current.model; // what a refused or failed switch goes back to
   modelSelect.dataset.target = "";
   showModelInSelect(current.model);
-  settingsModelDownload.refresh();
   modelCards.refresh();
   // An in-process model (Parakeet on CPU) may still be downloading or loading from the start.
   const status = await fetch("/api/models/status").then((r) => r.json()).catch(() => null);
@@ -1490,20 +1532,11 @@ async function loadModelSwitcher() {
   }
 }
 
-// The list shows the model in use when it is one of the others, else the "Choose" line; the note under "Other models"
-// says which of the two it is, and the overview describes the model.
-function showModelInSelect(modelId, usedId = modelId) {
-  modelSelect.value = [...modelSelect.options].some((o) => o.value === modelId) ? modelId : "";
-  // The note and the highlight say what is really in use: while a switch runs that is still the old model.
-  const spec = modelSpecs[usedId];
-  const other = Boolean(spec) && !spec.card;
-  const note = document.getElementById("other-models-note");
-  note.textContent = other
-    ? `In use: ${spec.name}. To go back, click "Use this model" on a Parakeet card above ` +
-      "(download it first if the card says Not downloaded)."
-    : "Whisper (99 languages) or your own server.";
-  note.classList.toggle("in-use", other);
-  modelSelect.classList.toggle("in-use", other);
+// The list shows `modelId` (the model in use, or the one a switch goes to), the cards below it show that model's kind,
+// and the overview describes it.
+function showModelInSelect(modelId) {
+  modelSelect.value = modelId;
+  modelCards.show(modelId);
   renderModelOverview(modelId);
 }
 
@@ -1538,14 +1571,14 @@ function renderModelOverview(modelId) {
 }
 
 modelSelect.addEventListener("change", () => {
-  if (modelSelect.value) switchModel(modelSelect.value); // the "Choose" line is no model
+  if (modelSelect.value && modelSelect.value !== modelSelect.dataset.prev) switchModel(modelSelect.value);
 });
 
-// The one way to switch: the list of other models and "Use this model" on a card both end here.
+// The one way to switch: the list and "Use this model" on a Parakeet card both end here.
 async function switchModel(id) {
   const prev = modelSelect.dataset.prev || id;
   modelSelect.dataset.target = id; // what the switch is going to; the poll below makes it the model to go back to
-  showModelInSelect(id, prev);
+  showModelInSelect(id);
   modelSelect.disabled = true;
   showModelStatus("Initiating switch...");
 
@@ -1638,7 +1671,7 @@ function pollModelStatus(prevModel) {
         modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
         modelSelect.dataset.target = "";
         modelSelect.disabled = false;
-        showModelInSelect(modelSelect.dataset.prev); // the switch is done: the note names the new model
+        showModelInSelect(modelSelect.dataset.prev); // the switch is done: the list and the cards show the new model
         hideModelStatus();
         refreshSpeechModels();
       }

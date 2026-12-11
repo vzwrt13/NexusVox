@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import socket
 import time
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 from ..config import (
     CUSTOM_PROTOCOLS,
@@ -20,6 +22,7 @@ from ..config_sections.inference import model_may_use_docker
 from ..system.paths import is_frozen, models_dir
 from ..transcribers.auto_parakeet import health_url_for, probe_server
 from ..transcribers.local_parakeet import LocalParakeetTranscriber
+from ..transcribers.local_whisper import LocalWhisperTranscriber
 from ..transcription import model_download
 from ..transcription.diarization import speaker_detection_models
 from ..transcription.speaker_fallback import fallback_available, installed_app_notice
@@ -29,6 +32,38 @@ from .api_base import DashboardState, logger
 DOWNLOAD_STATE_TTL_S = 10.0
 # How long the download box reuses the GPU server's answer: it polls every second and the probe blocks.
 SERVER_PROBE_TTL_S = 3.0
+# How long the custom server's card waits for its server to take a connection (seconds).
+CUSTOM_PROBE_TIMEOUT_S = 1.0
+_DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+
+
+def model_kind(model_id: str) -> str:
+    """Which card Settings > Models draws for `model_id`: "parakeet", "whisper" or "custom" (the user's server)."""
+    info = MODEL_REGISTRY[model_id]
+    if info.get("custom"):
+        return "custom"
+    return "parakeet" if info.get("inprocess_engine") == "parakeet-onnx" else "whisper"
+
+
+def _engine_class(model_id: str):
+    """The in-process engine that owns `model_id`'s copy on this PC: its loading state and its delete."""
+    return LocalParakeetTranscriber if model_kind(model_id) == "parakeet" else LocalWhisperTranscriber
+
+
+def server_takes_connections(url: str, timeout: float = CUSTOM_PROBE_TIMEOUT_S) -> bool:
+    """Whether something accepts a connection at the host and port of `url`. Nothing is sent. Never raises."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port or _DEFAULT_PORTS.get(parts.scheme)
+    except ValueError:  # not a port number
+        return False
+    if not host or not port:
+        return False
+    try:
+        socket.create_connection((host, port), timeout=timeout).close()
+    except OSError:
+        return False
+    return True
 
 
 class ModelsMixin(DashboardState):
@@ -53,9 +88,11 @@ class ModelsMixin(DashboardState):
         return state
 
     def get_available_models(self) -> list[dict]:
+        """Every speech model, the recommended one first (the list of Settings > Models)."""
         custom = self._config.inference.custom
         resolved = resolve_device(self._config.inference.device)
-        return [
+        best = recommended_model()
+        rows = [
             {
                 "id": model_id,
                 "name": info["display_name"],
@@ -72,14 +109,17 @@ class ModelsMixin(DashboardState):
                 else info.get("streaming", "false") == "true",
                 "vram_gb": info.get("vram_gb", "—"),
                 "hf_name": info["hf_name"],
-                # Settings > Models draws a card for it; the models without one are in the "Other models" list.
-                "card": info.get("inprocess_engine") == "parakeet-onnx",
+                # The card Settings > Models draws under the speech model list when this model is chosen there.
+                "kind": model_kind(model_id),
+                # The model new installs get: first in the list.
+                "recommended": model_id == best,
                 "inprocess_supported": bool(info.get("inprocess_supported", False)),
                 # `downloaded` (None: not applicable or unknown) and `size` of the in-process copy.
                 **self._download_state(model_id, resolved),
             }
             for model_id, info in MODEL_REGISTRY.items()
         ]
+        return sorted(rows, key=lambda row: not row["recommended"])  # stable: the registry's order otherwise
 
     def get_current_model(self) -> dict:
         model = self._config.inference.model
@@ -162,8 +202,8 @@ class ModelsMixin(DashboardState):
     def get_model_download(self, model_id: str | None = None) -> dict:
         """What the setup's model step and Settings > Models show before anything is downloaded.
 
-        `model_id` is another Parakeet model than the active one (a card of Settings > Models): it is answered the
-        way it would be if it were active, so its card says what a switch to it would do.
+        `model_id` is another model than the active one (a card of Settings > Models): it is answered the way it would
+        be if it were active, so its card says what a switch to it would do.
 
         `hardware` is "gpu" (an NVIDIA GPU) or "cpu"; `docker_possible` that Docker can be used here (source, with
         that GPU), the only place the page speaks of containers. `runs` is "local" (in this process), "docker" (the
@@ -176,13 +216,13 @@ class ModelsMixin(DashboardState):
         None.
         """
         inference = self._config.inference
+        resolved = resolve_device(inference.device)
         if model_id is None or model_id == inference.model:
             model_id = inference.model
             local = self._local_model()
         else:
-            local = model_id
+            local = model_id if self._has_copy_here(model_id, resolved) else None
         info = MODEL_REGISTRY.get(model_id, {})
-        resolved = resolve_device(inference.device)
         backup = bool(local) and (model_needs_docker(model_id, resolved) or self._on_optional_container(model_id))
         if info.get("custom"):
             runs = "custom"
@@ -199,6 +239,14 @@ class ModelsMixin(DashboardState):
             self._copy_state(local, result)
         result["way_out"] = self._way_out(model_id, result)
         return result
+
+    @staticmethod
+    def _has_copy_here(model_id: str, resolved: str) -> bool:
+        """Whether `model_id`, were it active, would use a copy on this PC: Parakeet always (on a GPU as the backup of
+        its container), Whisper only on the processor (on a GPU it runs in its container alone), a custom server
+        never."""
+        kind = model_kind(model_id)
+        return kind == "parakeet" or (kind == "whisper" and not model_needs_docker(model_id, resolved))
 
     def _copy_state(self, model_id: str, result: dict) -> None:
         """Put the state of `model_id`'s in-process copy into `result` (`state`, a download's figures, an error)."""
@@ -247,9 +295,12 @@ class ModelsMixin(DashboardState):
 
     @staticmethod
     def _card_text(model_id: str, recommended: bool) -> dict:
-        """The badge and the one sentence of a card: `recommended` is the model new installs get."""
+        """The badge and the one sentence of a card: `recommended` is the model new installs get. Only the Parakeet
+        cards, which stand side by side, have a badge."""
         info = MODEL_REGISTRY[model_id]
         size = str(info.get("download_size", "")).lstrip("~")
+        if model_kind(model_id) != "parakeet":
+            return {"badge": "", "summary": str(info.get("card_summary", "")).format(size=size)}
         if recommended:
             badge, summary = "Recommended", str(info.get("card_summary", ""))
         else:
@@ -258,47 +309,69 @@ class ModelsMixin(DashboardState):
         return {"badge": badge, "summary": summary.format(size=size)}
 
     def get_model_downloads(self) -> list[dict]:
-        """One box per Parakeet model for Settings > Models: `get_model_download` for each, so Ultra can be
-        downloaded while v3 stays active and a card says what a switch to its model would do.
+        """One row per speech model for the cards of Settings > Models: `get_model_download` for each, so Ultra can be
+        downloaded while v3 stays active and a card says what a switch to its model would do. The page shows the cards
+        of the kind chosen in its list (`kind`): both Parakeet models, Whisper, or the custom server.
 
-        Each row adds `id`, `active`, `optional_container` (a source run on a GPU, where the model also has a container
-        that is not in use now: Ultra), `container_error` (why the active model's optional container gave up) and
-        `speaker_lines` (what the card says about speaker detection, `_speaker_lines`). `recommended` marks the model
-        new installs get (`config.example.toml`), which comes first; `badge` and `summary` are the card's own words.
+        Each row adds `id`, `kind`, `active`, `optional_container` (a source run on a GPU, where the model also has a
+        container that is not in use now: Ultra), `container_error` (why the active model's optional container gave up)
+        and `speaker_lines` (what the card says about speaker detection, `_speaker_lines`; Parakeet's only).
+        `recommended` marks the model new installs get (`config.example.toml`), which comes first; `badge` and `summary`
+        are the card's own words. The custom server's row has its `server_url` and, while it is the model in use,
+        `answers` (whether the server takes a connection; None otherwise: it is not asked).
         """
         inference = self._config.inference
         best = recommended_model()
         fallback = is_frozen() and self._speaker_fallback()  # once per list: it may probe the server
         rows = []
         for model_id, info in MODEL_REGISTRY.items():
-            if info.get("inprocess_engine") != "parakeet-onnx":
-                continue
+            kind = model_kind(model_id)
+            active = model_id == inference.model
             row = self.get_model_download(model_id)
             may_use_docker = model_may_use_docker(model_id, resolve_device(inference.device)) and not is_frozen()
             # What is on disk also when the copy is not (or no longer) complete: a half-deleted one can be removed.
             disk_bytes = model_download.size_on_disk(model_id) if row["state"] in ("ready", "missing", "error") else 0
             blocked, busy = self._delete_block(model_id, row) if disk_bytes else ("", False)
+            extra: dict = {}
+            if kind == "custom":
+                url = inference.custom.url
+                extra = {"server_url": url, "answers": self._custom_answers(url) if active and url else None}
             rows.append(
                 {
                     **row,
                     "id": model_id,
-                    "active": model_id == inference.model,
+                    "kind": kind,
+                    "active": active,
                     "recommended": model_id == best,
                     **self._card_text(model_id, model_id == best),
                     "optional_container": may_use_docker and row["runs"] != "docker",
                     "container_error": getattr(self._optional_engine(model_id), "container_error", None),
                     "speaker_lines": self._speaker_lines(
                         bool(info.get("diarization")) and row["runs"] == "docker", fallback
-                    ),
-                    # Delete: the bytes it frees, why it cannot be deleted now ("" when it can), and whether the model
-                    # is the active one running in its container (dictation then needs the container).
+                    )
+                    if kind == "parakeet"
+                    else [],
+                    # Delete: the bytes it frees, why it cannot be deleted now ("" when it can), whether the model is
+                    # the active one running in its container (dictation then needs the container), and whether it is
+                    # the active one dictating with this copy (dictation then waits for a new download: Whisper).
                     "disk_bytes": disk_bytes,
                     "delete_blocked": blocked,
                     "delete_busy": busy,
-                    "delete_needs_docker": model_id == inference.model and bool(row["backup"]),
+                    "delete_needs_docker": active and bool(row["backup"]),
+                    "delete_stops_dictation": active and row["runs"] == "local" and row["state"] == "ready",
+                    **extra,
                 }
             )
         return sorted(rows, key=lambda row: not row["recommended"])  # stable: the registry's order otherwise
+
+    def _custom_answers(self, url: str) -> bool:
+        """`server_takes_connections`, asked once per `SERVER_PROBE_TTL_S`: the cards poll while something runs."""
+        cached = self._server_probes.get((url, "custom-server"))
+        if cached and time.monotonic() - cached[0] < SERVER_PROBE_TTL_S:
+            return cached[1]
+        answers = server_takes_connections(url)
+        self._server_probes[url, "custom-server"] = (time.monotonic(), answers)
+        return answers
 
     def _switch_running(self) -> bool:
         """Whether a model switch is tearing down or starting an engine right now."""
@@ -322,25 +395,26 @@ class ModelsMixin(DashboardState):
             return "A model switch is running. Delete it when the switch is done.", True
         if self._model_move.state(model_id)["state"] in ("downloading", "switching"):
             return f"NexusVox is about to switch to {name}.", True
-        if row["state"] == "downloading" or LocalParakeetTranscriber.is_loading(model_id):
+        if row["state"] == "downloading" or _engine_class(model_id).is_loading(model_id):
             return f"{name} is downloading or loading right now.", True
-        # A copy that is not complete (missing, error) dictates nothing, so what is left of it may go.
+        # A copy that is not complete (missing, error) dictates nothing, so what is left of it may go. Whisper's card
+        # shows only while it is the model chosen, so the copy in use may go too; dictation then waits for a download.
         active = model_id == self._config.inference.model and row["state"] not in ("missing", "error")
-        if active and not self._on_server_now(model_id):
+        if active and model_kind(model_id) == "parakeet" and not self._on_server_now(model_id):
             return f"{name} is the model in use. Switch to another model first.", False
-        if LocalParakeetTranscriber.in_use(model_id):
+        if model_download.in_use(model_id):
             return f"A dictation, upload or meeting is using {name} right now.", True
         return "", False
 
     def delete_model(self, model_id: object) -> dict:
-        """The user's click on Delete: remove the downloaded copy of one Parakeet model from this PC.
+        """The user's click on Delete: remove the downloaded copy of one speech model (Parakeet, Whisper) from this PC.
 
         The same refusals as the card shows are made here, so the page is not the only guard. `refused` says why a
         model may not be deleted; `error` (with `locked`) that files are left because another program has them open.
         Nothing is downloaded afterwards: the card offers Download again.
         """
         info = MODEL_REGISTRY.get(model_id) if isinstance(model_id, str) else None
-        if info is None or info.get("inprocess_engine") != "parakeet-onnx":
+        if info is None or model_download.repo_dir(model_id) is None:
             return {"refused": "This model has no copy on this PC that can be deleted."}
         row = self.get_model_download(model_id)
         refused, _busy = self._delete_block(model_id, row)
@@ -351,7 +425,7 @@ class ModelsMixin(DashboardState):
         if refused:
             return {"refused": refused}
         try:
-            freed = LocalParakeetTranscriber.delete_downloaded(model_id)
+            freed = _engine_class(model_id).delete_downloaded(model_id)
         except model_download.DeleteRefused as exc:
             return {"refused": str(exc)}
         except model_download.ModelFilesLocked as exc:
@@ -383,8 +457,8 @@ class ModelsMixin(DashboardState):
     def start_model_download(self, model_id: str | None = None) -> dict:
         """The user's click on Download (or Retry): the one way a speech model gets downloaded.
 
-        `model_id` names another Parakeet model than the active one (Ultra while v3 stays active); it is downloaded
-        and checked, not loaded into memory.
+        `model_id` names another model than the active one (Ultra while v3 stays active); it is downloaded and
+        checked, not loaded into memory.
         """
         if model_id and model_id != self._config.inference.model:
             return self._start_other_download(model_id)
@@ -398,12 +472,15 @@ class ModelsMixin(DashboardState):
         return self.get_model_download()
 
     def _start_other_download(self, model_id: str) -> dict:
-        info = MODEL_REGISTRY.get(model_id, {})
-        if info.get("inprocess_engine") != "parakeet-onnx":
+        resolved = resolve_device(self._config.inference.device)
+        if model_id not in MODEL_REGISTRY or not self._has_copy_here(model_id, resolved):
             return {**self.get_model_download(), "refused": "This model has nothing to download on this PC"}
         box = self.get_model_download(model_id)
         if box["state"] in ("missing", "error"):
-            model_download.start(model_id, lambda: LocalParakeetTranscriber.download_unloaded(model_id))
+            if model_kind(model_id) == "parakeet":
+                model_download.start(model_id, lambda: LocalParakeetTranscriber.download_unloaded(model_id))
+            else:  # Whisper: its files only; the switch to it loads them
+                model_download.start(model_id, lambda: model_download.fetch_files(model_id))
             box = self.get_model_download(model_id)
         return box
 

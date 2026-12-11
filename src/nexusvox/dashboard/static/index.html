@@ -413,24 +413,19 @@
         <p class="settings-hint" style="margin-top: 6px;">Which speech model turns your voice into text.</p>
 
         <div id="speech-model-block" style="margin-top: 16px;">
-          <div class="setting-info">
-            <h3>Speech model</h3>
-            <p>Transcription: the model that turns your voice into text.</p>
+          <div class="setting-row" id="speech-model-row">
+            <div class="setting-info">
+              <h3>Speech model</h3>
+              <p>Transcription: the model that turns your voice into text.</p>
+            </div>
+            <select id="model-select" class="select-input" aria-label="Speech model">
+            </select>
           </div>
           <div id="model-switch-status" class="model-status" style="display: none;">
             <span class="model-status-spinner"></span>
             <span id="model-status-text"></span>
           </div>
           <div class="model-cards" id="model-cards"></div>
-          <div class="model-download" id="model-download"></div>
-          <div class="setting-row" id="other-models-row" style="margin-top: 16px;">
-            <div class="setting-info">
-              <h3>Other models</h3>
-              <p id="other-models-note"></p>
-            </div>
-            <select id="model-select" class="select-input" aria-label="Other models">
-            </select>
-          </div>
         </div>
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">

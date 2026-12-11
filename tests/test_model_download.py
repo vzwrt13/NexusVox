@@ -448,6 +448,51 @@ async def test_whisper_does_not_download_without_consent(ask_before_download, mo
     assert t.local_model == WHISPER
 
 
+def test_whispers_download_fetches_its_files_with_their_progress_then_loads_them(monkeypatch, tmp_path):
+    """faster-whisper's own download left the page at "3 MB so far": the files now come through `hub_files`, which
+    counts them, and faster-whisper loads them from the cache."""
+    import nexusvox.system.hub_files as hub_files
+    from nexusvox.transcription import model_download as md
+
+    seen: list = []
+
+    def download_latest(repo, names, cache, transfer):
+        transfer.begin()
+        transfer.expect(1_620_000_000, 0)
+        transfer.enter("downloading")
+        transfer.add(810_000_000)
+        seen.append((repo, tuple(names), cache, md.figures(WHISPER)))
+        return cache
+
+    monkeypatch.setattr(hub_files, "download_latest", download_latest)
+    monkeypatch.setattr(md, "hf_hub_cache", lambda: tmp_path)
+    loads: list[tuple] = []
+    monkeypatch.setattr(LocalWhisperTranscriber, "_get_model", classmethod(lambda cls, *a: loads.append(a)))
+    t = LocalWhisperTranscriber(InferenceConfig(model=WHISPER), device="cpu", compute_type="int8")
+
+    assert md.start(WHISPER, t.download_model)
+    deadline = time.monotonic() + 2
+    while md.job(WHISPER)["state"] == "downloading" and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert md.job(WHISPER)["state"] == "ready"
+    repo, names, cache, figures = seen[0]
+    assert repo == "deepdml/faster-whisper-large-v3-turbo-ct2" and cache == tmp_path
+    # Everything faster-whisper's loader asks for (its `download_model` patterns), so it fetches nothing itself.
+    assert set(names) == {"config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.json"}
+    assert (figures["progress"], figures["downloaded_mb"], figures["total_mb"]) == (50, 810, 1620)
+    assert loads == [("deepdml/faster-whisper-large-v3-turbo-ct2", "cpu", "int8")]  # loaded after the files arrived
+    assert md.figures(WHISPER)["phase"] == "loading"
+
+
+def test_whisper_fetches_nothing_outside_a_download_the_user_started(monkeypatch):
+    import nexusvox.system.hub_files as hub_files
+    from nexusvox.transcription import model_download as md
+
+    monkeypatch.setattr(hub_files, "download_latest", lambda *a: pytest.fail("downloaded unasked"))
+    assert md.fetch_files(WHISPER) is False
+
+
 def test_the_auto_engine_does_not_preload_a_missing_cpu_copy(ask_before_download, monkeypatch, caplog):
     _on_disk(monkeypatch, ask_before_download, False)
     onnx = _OnnxAsr()
@@ -550,17 +595,23 @@ def test_a_press_without_the_model_hints_at_the_download_and_records_nothing(mon
     app._offline_stop.assert_awaited_once_with(100.0)  # the error cue; paste-last and a polish tap still work
     app._loop.run_in_executor.assert_called_once_with(None, app._open_dashboard_logged, tab)
     assert MISSING_MESSAGE in caplog.text
+    # The press says it in the card's own words, with the model's name.
+    app._tray.notify.assert_called_once_with(
+        "Parakeet v3 is not downloaded yet. Download it under Settings > Models, then dictation works."
+    )
 
 
 def test_repeated_presses_open_the_dashboard_once_a_minute(monkeypatch):
     app = _press_app(monkeypatch, setup_done=True)
 
     for _ in range(3):
-        app._hint_model_download()
-    assert app._loop.run_in_executor.call_count == 1
+        app._hint_model_download(WHISPER)
+    assert app._loop.run_in_executor.call_count == app._tray.notify.call_count == 1
+    assert app._tray.notify.call_args.args[0].startswith("Whisper Large V3 Turbo is not downloaded yet.")
     app._model_hint_at -= 61
     app._hint_model_download()
-    assert app._loop.run_in_executor.call_count == 2
+    assert app._loop.run_in_executor.call_count == app._tray.notify.call_count == 2
+    assert app._tray.notify.call_args.args[0].startswith("The speech model is not downloaded yet.")
 
 
 # ── Dashboard ───────────────────────────────────────────────────────────────────────────────────
@@ -699,10 +750,12 @@ MODELS_JS = (STATIC / "dashboard-settings-models.js").read_text(encoding="utf-8"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 
 
-def test_settings_models_holds_the_same_box():
+def test_settings_models_has_no_box_of_its_own_its_cards_say_the_same():
     card = HTML[HTML.index('id="settings-card-models"') : HTML.index('id="llm-model-title"')]
-    assert 'id="model-download"' in card
-    assert 'mountModelDownload(document.getElementById("model-download")' in MODELS_JS
+    assert 'id="model-download"' not in card and 'id="model-cards"' in card
+    assert 'mountModelDownload(document.getElementById("model-download")' not in MODELS_JS
+    setup = (STATIC / "dashboard-setup.js").read_text(encoding="utf-8")
+    assert 'mountModelDownload(document.getElementById("setup-model-download")' in setup  # the setup keeps its box
 
 
 def _run_box_js(body: str):

@@ -314,7 +314,8 @@ def test_get_models(flask_client):
     data = resp.get_json()
     assert isinstance(data, list)
     ids = [m["id"] for m in data]
-    assert ids == ["parakeet-tdt-0.6b", "parakeet-tdt-0.6b-ultra", "whisper-large-v3-turbo", "custom-server"]
+    # The recommended model (the one `config.example.toml` gives a new install) first, then the registry's order.
+    assert ids == ["parakeet-tdt-0.6b-ultra", "parakeet-tdt-0.6b", "whisper-large-v3-turbo", "custom-server"]
     for m in data:
         assert "name" in m
         assert "protocol" in m
@@ -458,7 +459,8 @@ def test_get_models_lists_the_same_models_on_cpu(db, session_factory, monkeypatc
     with app.test_client() as client:
         ids = [m["id"] for m in client.get("/api/models").get_json()]
 
-    assert ids == ["parakeet-tdt-0.6b", "parakeet-tdt-0.6b-ultra", "whisper-large-v3-turbo", "custom-server"]
+    # The recommended model (the one `config.example.toml` gives a new install) first, then the registry's order.
+    assert ids == ["parakeet-tdt-0.6b-ultra", "parakeet-tdt-0.6b", "whisper-large-v3-turbo", "custom-server"]
 
 
 def test_switch_to_a_removed_model_is_rejected(flask_client):

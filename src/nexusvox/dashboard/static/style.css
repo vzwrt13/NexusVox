@@ -676,14 +676,11 @@ canvas { width: 100% !important; max-height: 260px; }
 .info-tip-line { display: block; }
 .info-tip-line + .info-tip-line { margin-top: 6px; }
 .info-tip:not(.closed):hover .info-tip-text, .info-tip:not(.closed):focus-within .info-tip-text { display: block; }
-#other-models-note.in-use { color: var(--accent-light); }
-.select-input.in-use { border-color: var(--accent-light); }
 .model-card p { margin: 0; }
 .model-card .status-line { margin-top: 0; }
 .model-card .model-download-progress { max-width: 100%; }
 .model-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .model-card [hidden] { display: none; }
-.model-download[data-covered="1"] { display: none; }
 
 /* Upload tab */
 .upload-zone {

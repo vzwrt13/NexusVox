@@ -7,7 +7,7 @@ invented data. One command, no setup beyond the usual `pip install -e ".[dev]"`:
 python scripts/dashboard_screenshots.py
 ```
 
-It writes fifteen PNGs to `docs/images/`: one per tab, one per step of the first-run setup, and five for the website user guide:
+It writes sixteen PNGs to `docs/images/`: one per tab, one per step of the first-run setup, and six for the website user guide:
 
 | File | Tab | Image ends |
 |---|---|---|
@@ -21,6 +21,7 @@ It writes fifteen PNGs to `docs/images/`: one per tab, one per step of the first
 | `guide-settings-dictation-hotkey.png` | Settings > Dictation | the Hotkey section (the rows after it are hidden) |
 | `guide-settings-vocabulary.png` | Settings > Vocabulary | the whole page |
 | `guide-settings-text-polish.png` | Settings > Text & Polish | the whole page |
+| `guide-settings-models.png` | Settings > Models | the *Speech model* list and the cards of the model chosen there (the language model rows after it are hidden) |
 | `guide-recordings-upload.png` | Recordings | one window: the *Upload a file* dialog with its drop area |
 | `guide-recordings-meeting-start.png` | Recordings | one window: the consent card that *Start recording* opens (it is never confirmed, so nothing records) |
 

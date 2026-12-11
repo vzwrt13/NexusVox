@@ -94,8 +94,8 @@ server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 transcription_delay_ms = 480
 # Transcription model: "parakeet-tdt-0.6b" (default; 25 European languages; in-process on CPU
 # through ONNX int8, ~670 MB download, or in a Docker container on an NVIDIA GPU),
-# "parakeet-tdt-0.6b-ultra" (Parakeet Ultra: fewer mistakes, same languages; always in-process on the
-# CPU, whatever the device; ~670 MB download) or
+# "parakeet-tdt-0.6b-ultra" (Parakeet Ultra: fewer mistakes, same languages; in-process on CPU, ~670 MB
+# download, or on an NVIDIA GPU while its own Docker container runs) or
 # "whisper-large-v3-turbo" (99 languages, for languages Parakeet does not cover; in-process on CPU
 # or in a container). A model name that no longer exists falls back to Parakeet.
 # Your own server (see [inference.custom] below): "custom-server".
@@ -103,7 +103,8 @@ transcription_delay_ms = 480
 model = "parakeet-tdt-0.6b"
 # Compute device: "auto" (detect CUDA, fall back to CPU), "cuda", or "cpu".
 # With "auto" on a CUDA machine, Parakeet uses the Docker server while it answers and CPU Parakeet
-# (no speaker detection) while it does not; "cuda" and "cpu" never switch.
+# (no speaker detection) while it does not; "cuda" and "cpu" never switch
+# (Parakeet Ultra does with "cuda": its container is optional).
 # Use "cpu" to force in-process Whisper, including for benchmarking on a GPU machine.
 device = "auto"
 # Optional compute type override. Defaults: "int8" on CPU, "float16" on GPU.

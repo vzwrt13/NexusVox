@@ -955,9 +955,7 @@ function mountModelDownload(host, onChange = () => {}) {
 // "Use this model" shows: the model is not active, and a switch to it would work now).
 function describeModelCard(d) {
   const lines = [];
-  if (d.inprocess_only) {
-    lines.push(`Always runs on the CPU, also on a PC whose ${d.fallback_name} uses the GPU server.`);
-  } else if (d.runs === "docker") {
+  if (d.runs === "docker") {
     lines.push("Runs in its Docker container on the GPU." + (d.backup
       ? " While the container is not running, NexusVox transcribes on the processor with a copy of the model on " +
         `this PC (optional, ${d.size} from Hugging Face).`
@@ -965,11 +963,17 @@ function describeModelCard(d) {
   } else if (d.runs === "no_server") {
     lines.push("Needs a GPU server, and none is answering. To dictate on this PC's processor, set Compute Device " +
       "to CPU under Settings > Advanced, then restart NexusVox.");
+  } else if (d.optional_container) {
+    lines.push("Runs on this PC's processor (CPU), or on the GPU while its own Docker container runs (optional, " +
+      "once you have built it).");
   } else {
     lines.push("Runs on this PC's processor (CPU).");
   }
+  if (d.container_error) lines.push(`Its Docker container could not get ready and was stopped: ${d.container_error}.`);
   if (d.speakers === "fallback") {
-    lines.push(`Uploads and meetings with speaker detection run in ${d.fallback_name}'s container instead.`);
+    lines.push(d.optional_container
+      ? `Uploads and meetings with speaker detection run in that container, or else in ${d.fallback_name}'s.`
+      : `Uploads and meetings with speaker detection run in ${d.fallback_name}'s container instead.`);
   } else if (d.speakers === "none" && d.speakers_note) {
     lines.push(d.speakers_note);
   }
@@ -1166,8 +1170,6 @@ function renderModelOverview(modelId) {
   let runtimeLabel;
   if (m.custom) {
     runtimeLabel = "External server (no Docker)";
-  } else if (m.inprocess_only) {
-    runtimeLabel = "CPU in-process";
   } else if (m.inprocess_supported) {
     runtimeLabel = "CPU in-process · GPU via Docker";
   } else {

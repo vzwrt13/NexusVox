@@ -3,24 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from dataclasses import replace
 
 from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, model_needs_docker, save_config
-from ..config_sections.inference import loopback_url
+from ..config_sections.inference import loopback_url, model_may_use_docker
 from ..system import docker_ctl
 from ..system.paths import DOCKER_UNAVAILABLE_MSG, is_frozen
 from ..transcription import model_download
 from ..transcription.model_download import ModelNotDownloaded
+from ..transcription.speaker_fallback import container_in_use
 from ..transcription.transcriber import create_transcriber
 from .common import logger
 
-# The URLs of the models' own containers, and the one of Parakeet v3: what a model without a server leaves behind.
+# The URLs of the models' own containers, and the one of Parakeet (v3 and Ultra share it).
 _CONTAINER_URLS = frozenset(info["default_url"] for info in MODEL_REGISTRY.values())
 _DEFAULT_SERVER_URL = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
 
 # A press without the speech model opens the dashboard at most this often; the error cue sounds every time.
 MODEL_HINT_INTERVAL_S = 60.0
+# How often a model's optional container is asked whether it gave up loading its model.
+CONTAINER_WATCH_S = 10.0
 
 
 def apply_startup_fallback(inference: InferenceConfig, device: str) -> None:
@@ -67,7 +71,9 @@ class ModelSwitching:
             if local and not self._transcriber.needs_docker:
                 if model_download.job(local)["state"] == "downloading":
                     return {"status": "downloading", "error": None}
-                if self._transcriber.model_missing() is True:  # never for engine "auto": its CPU copy is optional
+                # Never for v3 on engine "auto": its CPU copy is optional. The note of a switch is shown first.
+                note_first = self._switch_note and self._switch_status == "ready"
+                if not note_first and self._transcriber.model_missing() is True:
                     return {"status": "missing", "error": None}
         status = {"status": self._switch_status, "error": self._switch_error}
         if self._switch_note and self._switch_status == "ready":
@@ -116,11 +122,73 @@ class ModelSwitching:
             return None
         return DOCKER_UNAVAILABLE_MSG if is_frozen() else docker_ctl.unavailable_reason()
 
+    def _container_optional(self, model_id: str) -> bool:
+        """Whether the app may start and stop a container for a model that also runs without one (Parakeet Ultra)."""
+        return model_may_use_docker(model_id, self._device) and not is_frozen()
+
+    async def _stop_quietly(self, profile: str) -> None:
+        """Stop a container that may not be running; a failure only goes to the log."""
+        try:
+            await asyncio.get_running_loop().run_in_executor(None, docker_ctl.stop_profile, profile)
+        except Exception as exc:
+            logger.info("Could not stop the %s container: %s", profile, exc)
+
+    async def _container_runs(self, profile: str) -> bool:
+        """Whether a container is up, as far as Docker says."""
+        try:
+            return await asyncio.get_running_loop().run_in_executor(None, docker_ctl.is_running, profile)
+        except Exception as exc:
+            logger.info("Could not look for the %s container: %s", profile, exc)
+            return False
+
+    async def _watch_optional_container(self) -> None:
+        """Stop the active model's optional container when it gives up loading its model, and say so.
+
+        It may do that long after the switch (its first start takes minutes), and would hold its port for good. Runs
+        until another engine is active.
+        """
+        engine, info = self._transcriber, MODEL_REGISTRY[self._config.inference.model]
+        loop = asyncio.get_running_loop()
+        look = functools.partial(docker_ctl.model_state, info["health_url"], info["hf_name"])
+        while self._transcriber is engine:
+            state, error = await loop.run_in_executor(None, look)
+            if state == "error" and self._transcriber is engine:
+                message = f"The {info['display_name']} container could not get ready, using the CPU"
+                logger.warning("%s: %s", message, error)
+                await self._stop_quietly(str(info["docker_profile"]))
+                engine.container_error = " ".join(error.split()).rstrip(".")[:200] or "unknown error"  # for the card
+                self._tray.notify(message)
+            await asyncio.sleep(CONTAINER_WATCH_S)
+
+    async def _start_optional_container(self, info: dict) -> tuple[bool, str | None]:
+        """Start the container of a model that also runs without it: whether it stays up, and a note for the user.
+
+        One that is still getting its model ready stays up and is not waited for: the first start takes many minutes,
+        a switch blocks dictation, and the engine moves to the container by itself once it answers.
+        """
+        loop = asyncio.get_running_loop()
+        name, profile = info["display_name"], str(info["docker_profile"])
+        self._switch_status = "starting"
+        try:
+            await loop.run_in_executor(None, functools.partial(docker_ctl.start_profile, profile, build=False))
+            self._switch_status = "waiting"
+            state = await loop.run_in_executor(None, docker_ctl.wait_for_model, info["health_url"], info["hf_name"])
+        except Exception as exc:
+            logger.warning("The %s container could not be started: %s", name, exc)
+            state = "failed"
+        if state == "ready":
+            return True, None
+        if state == "preparing":
+            return True, f"The {name} container is getting ready, using the CPU until it is"
+        await self._stop_quietly(profile)  # do not leave a half-started container behind
+        return False, f"The {name} container did not start, using the CPU"
+
     async def switch_model(self, model_id: str) -> None:
         """Switch to a different transcription model.
 
         In-process (Parakeet or Whisper on CPU) and custom-server switches skip Docker entirely;
-        GPU-backed switches stop the old container, start the new one, and wait for health.
+        GPU-backed switches stop the old container, start the new one, and wait for health. Parakeet Ultra's container
+        is optional: it is started when it can be, and without it the switch goes to the CPU (`_container_optional`).
         The switch holds `_transcriber_lock` throughout, as a dictation cycle does for its take: a switch is
         refused during a dictation (one that has waited long for its text is abandoned instead), and a press during
         a switch records nothing (`_take_during_switch`).
@@ -163,26 +231,65 @@ class ModelSwitching:
             new_needs_docker = False
             old_was_docker = False  # nothing of ours can be running without Docker
 
+        new_optional, old_optional = self._container_optional(model_id), self._container_optional(old_model)
+
         self._cancel_switch_reset()
+        started = ""  # the profile this switch started, stopped again if the switch fails
+        old_ran = False  # whether the old model's optional container was up although the engine was on the CPU
         replaced = False  # whether `self._transcriber` already serves the new model
         old_transcriber = self._transcriber
         # Free (checked above, and nothing was awaited since), so this takes it at once.
         async with self._transcriber_lock:
             try:
                 self._switch_status = "stopping"
-                await self._transcriber.disconnect()
-
-                if old_was_docker and not new_needs_docker:
+                if new_optional or old_optional or (old_was_docker and not new_needs_docker):
                     # A model that runs without Docker needs none to switch to: out of reach, there is nothing to stop.
                     gone = await loop.run_in_executor(None, docker_ctl.unavailable_reason)
                     if gone:
-                        logger.info("The container of %s is not stopped: %s", old_model, gone)
-                        old_was_docker = False
-                if old_was_docker:
-                    await loop.run_in_executor(None, docker_ctl.stop_profile, old_info["docker_profile"])
+                        logger.info("No container of %s or %s is stopped or started: %s", old_model, model_id, gone)
+                        old_was_docker = old_optional = new_optional = False
+                shares_port = new_optional or old_optional
+                # Asked before anything is stopped: without the image the model runs on the CPU, without a word (the
+                # user never asked for the container).
+                if new_optional and not await loop.run_in_executor(
+                    None, docker_ctl.image_built, new_info["docker_profile"]
+                ):
+                    logger.info("The image of the %s container is not built; it runs on the CPU", model_id)
+                    new_optional = False
 
+                new_profile = str(new_info["docker_profile"]) if new_needs_docker or new_optional else ""
+                leftovers = []
+                if old_optional:  # it may be up although the engine is on the CPU: still getting ready
+                    leftovers.append(str(old_info["docker_profile"]))
+                if new_profile:  # whatever else could hold the port of the new one
+                    leftovers += [
+                        str(info["docker_profile"])
+                        for info in MODEL_REGISTRY.values()
+                        if info["default_url"] == new_info["default_url"]
+                    ]
+                old_profile = str(old_info["docker_profile"]) if old_was_docker else ""
+                leftovers = [p for p in dict.fromkeys(leftovers) if p not in (old_profile, new_profile)]
+                if shares_port and any(container_in_use(p) for p in (old_profile, *leftovers)):
+                    # Stopping it would end a meeting's or an upload's transcription.
+                    self._end_switch("error", "A recording is being transcribed with speakers; switch when it is done")
+                    return
+                await self._transcriber.disconnect()
+                if old_optional and not old_was_docker:
+                    old_ran = await self._container_runs(str(old_info["docker_profile"]))
+                if old_was_docker:
+                    await loop.run_in_executor(None, docker_ctl.stop_profile, old_profile)
+                for profile in leftovers:
+                    await self._stop_quietly(profile)
+
+                optional_note = None
+                if new_optional:
+                    started = new_profile
+                    stays, optional_note = await self._start_optional_container(new_info)
+                    if not stays:
+                        started = ""
                 if new_needs_docker:
                     self._switch_status = "starting"
+                    started = new_profile
                     await loop.run_in_executor(None, docker_ctl.start_profile, new_info["docker_profile"])
                     self._switch_status = "waiting"
                     healthy = await loop.run_in_executor(None, docker_ctl.wait_for_healthy, new_info["health_url"])
@@ -191,23 +298,26 @@ class ModelSwitching:
                             raise RuntimeError(f"Container for {model_id} did not become healthy")
                         cpu_reason = "The Docker container did not become healthy"
                         new_needs_docker = False
+                        started = ""
                         try:  # do not leave a half-started container behind
                             await loop.run_in_executor(None, docker_ctl.stop_profile, new_info["docker_profile"])
                         except Exception:
                             logger.info("Could not stop the unhealthy %s container", model_id)
 
                 self._config.inference.model = model_id
-                if new_needs_docker:
+                if new_needs_docker or (new_optional and started):
                     self._config.inference.server_url = str(new_info["default_url"])
-                elif new_info.get("inprocess_only") and loopback_url(old_url) in _CONTAINER_URLS:
-                    # An older version does not know this model and starts v3 at the URL it finds: not at Whisper's.
-                    # A config saved before the URLs became 127.0.0.1 says localhost.
+                elif new_info.get("docker_optional") and loopback_url(old_url) in _CONTAINER_URLS:
+                    # Its container is looked for there, and an older version, which does not know this model, starts
+                    # v3 at the URL it finds: not at Whisper's. A config saved before the URLs became 127.0.0.1 says
+                    # localhost.
                     self._config.inference.server_url = _DEFAULT_SERVER_URL
                 if cpu_reason:
                     self._switch_note = f"{cpu_reason}, using the CPU"
                     logger.info("Model %s runs on the CPU: %s", model_id, cpu_reason)
                     self._transcriber = self._create_cpu_fallback_transcriber()
                 else:
+                    self._switch_note = optional_note
                     self._transcriber = self._build_transcriber()
                 replaced = True
                 # The last step that can fail: once the file names the new model the switch stands, so memory
@@ -225,13 +335,19 @@ class ModelSwitching:
                 # disconnected and serves again; it is rebuilt only when the new one had already replaced it.
                 # The lock stays held meanwhile, so no dictation starts against a transcriber about to change.
                 try:
+                    if started:  # it may hold the port of the old one, and one GPU container runs at a time
+                        await self._stop_quietly(started)
+                    if old_was_docker or old_ran:
+                        start = docker_ctl.start_profile
+                        if old_optional:
+                            start = functools.partial(start, build=False)
+                        await loop.run_in_executor(None, start, old_info["docker_profile"])
                     if old_was_docker:
-                        await loop.run_in_executor(None, docker_ctl.start_profile, old_info["docker_profile"])
                         await loop.run_in_executor(None, docker_ctl.wait_for_healthy, old_info["health_url"])
                     if replaced:
                         self._transcriber = self._build_transcriber()
                         if self._warms_up():  # else the next dictation pays the cold load
-                            self._spawn(self._preload_transcriber())
+                            self._warm_up_engine()
                 except Exception:
                     logger.exception("Fallback restart also failed")
                 self._end_switch("error", str(exc))
@@ -247,7 +363,7 @@ class ModelSwitching:
         old_transcriber.release_model()  # before the new model loads: the two are never both needed in memory
         self._transcriber.keep_model()
         if self._warms_up():
-            self._spawn(self._preload_transcriber())
+            self._warm_up_engine()
 
     def _create_cpu_fallback_transcriber(self):
         """The transcriber for a switch that Docker could not serve.
@@ -267,6 +383,12 @@ class ModelSwitching:
     def _warms_up(self) -> bool:
         """Whether the active engine is warmed up in the background: in-process models load, "auto" warms the server."""
         return self._is_inprocess() or self._transcriber.warms_up_at_start
+
+    def _warm_up_engine(self) -> None:
+        """Start what the active engine needs in the background (`_warms_up`)."""
+        self._spawn(self._preload_transcriber())
+        if self._container_optional(self._config.inference.model):
+            self._spawn(self._watch_optional_container())
 
     async def _preload_transcriber(self) -> None:
         """Warm up an in-process transcriber so the first hotkey press is snappy.

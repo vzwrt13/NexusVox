@@ -70,7 +70,7 @@ def server(monkeypatch):
     """A switchable Parakeet server: `state["up"]` decides what the health probe sees."""
     state = {"up": True, "hang": False, "probes": 0, "clock": 100.0, "posted": 0, "preloads": 0}
 
-    def fake_probe(url: str, timeout: float = 0.5) -> bool:
+    def fake_probe(url: str, timeout: float = 0.5, *, model_id: str) -> bool:
         state["probes"] += 1
         return state["up"]
 
@@ -101,7 +101,7 @@ def make(warm: bool = True) -> tuple[AutoParakeetTranscriber, FakeCpu]:
     """A transcriber with a fake CPU engine; `warm=True` means the server was already warmed up."""
     cpu = FakeCpu()
     transcriber = AutoParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"), cpu=cpu)
-    auto_parakeet._set_warm(transcriber._health_url, warm)
+    auto_parakeet._set_warm(transcriber._server, warm)
     return transcriber, cpu
 
 
@@ -237,7 +237,7 @@ async def test_server_returning_after_an_outage_is_warmed_before_use(server):
     server["up"] = False
     transcriber._apply(False)
     assert not auto_parakeet._is_warm(
-        transcriber._health_url
+        transcriber._server
     )  # an outage may be a restart: the server must be warmed again
     server["up"] = True
     transcriber._apply(True)
@@ -272,7 +272,7 @@ async def test_warm_up_result_is_void_if_the_server_went_down_meanwhile(server):
     transcriber._apply(False)  # seen down while the warm-up request is still running
     gate.set()
     join_warm_up(transcriber)
-    assert not auto_parakeet._is_warm(transcriber._health_url)
+    assert not auto_parakeet._is_warm(transcriber._server)
     assert transcriber.engine == CPU
 
 
@@ -310,8 +310,8 @@ def test_word_timestamps_follow_to_both_engines():
 
 
 def test_probe_server_false_without_url_or_on_error():
-    assert auto_parakeet.probe_server("") is False
-    assert auto_parakeet.probe_server("http://127.0.0.1:9/health", timeout=0.2) is False
+    assert auto_parakeet.probe_server("", model_id="parakeet-tdt-0.6b") is False
+    assert auto_parakeet.probe_server("http://127.0.0.1:9/health", timeout=0.2, model_id="parakeet-tdt-0.6b") is False
 
 
 def test_health_url_follows_the_configured_server():
@@ -490,7 +490,7 @@ async def test_a_failed_take_on_a_busy_server_does_not_make_it_cold_for_the_othe
     await job.send_audio_chunk(b"\x00\x01" * 100)
     await job.finish()  # no result: this instance goes to the CPU
     assert job.engine == CPU
-    assert auto_parakeet._is_warm(job._health_url)  # but the server is not cold for the dictation
+    assert auto_parakeet._is_warm(job._server)  # but the server is not cold for the dictation
     dictation._apply(True)
     assert dictation.engine == GPU
 
@@ -504,7 +504,7 @@ async def test_one_instances_outage_voids_anothers_running_warm_up(server):
     b._apply(False)  # an outage seen by another instance
     gate.set()
     join_warm_up(a)
-    assert not auto_parakeet._is_warm(a._health_url)
+    assert not auto_parakeet._is_warm(a._server)
 
 
 async def test_a_failed_warm_up_is_not_waited_for_again_and_keeps_the_cpu_reason(server, monkeypatch):
@@ -545,7 +545,7 @@ async def test_an_unprobed_transcriber_does_not_claim_the_gpu_or_docker(server):
 async def test_a_restarted_engine_warms_the_server_again(server):
     """A container stopped and started again (a model switch back) is cold: warm_up does not trust old state."""
     old, _ = make(warm=True)
-    assert auto_parakeet._is_warm(old._health_url)
+    assert auto_parakeet._is_warm(old._server)
     fresh = AutoParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"), cpu=FakeCpu())
     await fresh.warm_up()
     assert server["posted"] == 1

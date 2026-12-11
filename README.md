@@ -72,7 +72,7 @@ The full list, with the settings behind each feature.
 - **Your own hotkey** — any modifiers, optionally ending in a key (`Ctrl+Shift+A`, `F9`, ...), set in Settings → Dictation with a *Record* button or in `config.toml`. A bound letter is swallowed while it is held as part of the combo, so it never lands in the app you are dictating into
 - **GPU-backed transcription** — Parakeet runs on an NVIDIA GPU via Docker; Whisper Large V3 Turbo runs there too and is far quicker than on CPU
 - **CPU fallback** — Parakeet (ONNX, int8) and Whisper Large V3 Turbo run in-process with no Docker and no GPU, for machines that have no other option
-- **Three transcription models and a custom slot** — Parakeet (default), Parakeet Ultra (more accurate, on the CPU) and Whisper Large V3 Turbo for other languages; the dashboard marks which are already downloaded
+- **Three transcription models and a custom slot** — Parakeet (default), Parakeet Ultra (more accurate) and Whisper Large V3 Turbo for other languages; the dashboard marks which are already downloaded
 - **Voice commands** — spoken formatting shortcuts (new line, new paragraph, tab, all caps, punctuation symbols), and an opt-in "press enter" / "Enter drücken" at the end of a dictation that sends a chat message
 - **Paste the last text again** — hold the hotkey, tap `V` (`Ctrl+Win+V`), let go: nothing is transcribed, the text NexusVox pasted last is pasted once more. The key is set in Settings → Text & Polish (or `[hotkey].paste_key`)
 - **Rewrite selected text by voice** — select text, hold the hotkey, tap your polish key and say what to do ("make it shorter", "mach es formeller") or nothing for a general clean-up; a local language model rewrites the selection in place (Ctrl+Z undoes it). Needs a model server you run — [Ollama](https://ollama.com) by default, `ollama pull gemma4:e4b` (~4.6 GB VRAM; `gemma4:e2b` without an NVIDIA GPU, which is what an unset `[llm].model` picks there) — or any OpenAI-compatible one under `[llm]`. Off until you pick a key in Settings → Text & Polish
@@ -130,7 +130,7 @@ python -m nexusvox
 
 The inference servers are local-only (published on `127.0.0.1`: Parakeet 8002, Whisper 8003). For LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml`, at your own risk: they have no password.
 
-Parakeet is the default because it is the fastest model measured and the only one with speaker detection (see [Performance](#performance)), and it needs only ~2 GB of VRAM. Parakeet Ultra is as fast and as large (~670 MB on the CPU) and made fewer mistakes in the same tests, but it always runs on the CPU, and uploads or meetings with speakers use Parakeet's container. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
+Parakeet is the default because it is the fastest model measured (see [Performance](#performance)), its container detects speakers, and it needs only ~2 GB of VRAM. Parakeet Ultra is as fast and as large (~670 MB on the CPU) and made fewer mistakes in the same tests. It runs on the CPU, unless you build its own GPU container (optional, see [GettingStarted.md](GettingStarted.md)); without that, uploads or meetings with speakers use Parakeet's container. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
 
 ### CPU
 
@@ -141,7 +141,7 @@ python -m nexusvox
 
 Without a usable GPU, Parakeet runs in-process on the CPU (ONNX, int8 — no Docker). A config that names a model that no longer exists (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) falls back to Parakeet with one log line. Open the dashboard from the tray icon → Settings → **Models** to pick `whisper-large-v3-turbo` for languages Parakeet does not cover, or set `[inference].model = "whisper-large-v3-turbo"` in `config.toml` before the first run.
 
-An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet or Parakeet Ultra on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs the Parakeet GPU container.
+An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet or Parakeet Ultra on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs a Parakeet GPU container.
 
 See [GettingStarted.md](GettingStarted.md) for the full setup guide including configuration, model selection, and troubleshooting.
 
@@ -153,12 +153,12 @@ See [GettingStarted.md](GettingStarted.md) for the full setup guide including co
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
 | Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
-| Parakeet Ultra | `moondream/parakeet-ultra` ³ | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) | CPU (~670 MB download) | **No** |
+| Parakeet Ultra | `moondream/parakeet-ultra` ³ | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) / Docker (GPU, optional) | CPU (~670 MB download), or ~2 GB VRAM | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
 ¹ **Attribution required.** CC-BY-4.0 obliges you to credit NVIDIA (for Parakeet Ultra also Moondream) if you redistribute the model.
 ² **Your own backend.** Any server that speaks the OpenAI-compatible HTTP or realtime WebSocket protocol, set under `[inference.custom]`. Audio leaves this PC if the server is remote — see [docs/CUSTOM_SERVER.md](docs/CUSTOM_SERVER.md).
-³ Parakeet v3 post-trained by Moondream; downloaded as the ONNX copy `Masterx/parakeet-tdt-0.6b-ultra-onnx`, pinned to one revision and checked against known checksums. Measurements: [docs/parakeet-ultra.md](docs/parakeet-ultra.md).
+³ Parakeet v3 post-trained by Moondream; downloaded as the ONNX copy `Masterx/parakeet-tdt-0.6b-ultra-onnx`, pinned to one revision and checked against known checksums. Its optional GPU container (from source) is started once with `docker compose --profile parakeet-ultra up --build`: [GettingStarted.md](GettingStarted.md). Measurements: [docs/parakeet-ultra.md](docs/parakeet-ultra.md).
 
 Model licenses are **separate from NexusVox's own license** — NexusVox is PolyForm Noncommercial 1.0.0, but no model weights ship with it; each model is downloaded from Hugging Face under its own terms. Check the license of the model you pick, especially for commercial use.
 

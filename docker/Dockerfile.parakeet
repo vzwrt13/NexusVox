@@ -8,7 +8,9 @@ RUN pip install --no-cache-dir fastapi uvicorn python-multipart
 # (unused for ASR), so it is removed rather than left to fail the import.
 RUN pip install --no-cache-dir "nemo_toolkit[asr]==2.7.3"     && pip uninstall -y nvidia-modelopt nvidia-modelopt-core
 
-COPY parakeet_server.py /app/server.py
+# The build context is the repository root, because the conversion script lies outside docker/ (see /.dockerignore).
+COPY docker/parakeet_server.py /app/server.py
+COPY docker/parakeet_ultra.py scripts/parakeet_ultra_convert.py /app/
 
 WORKDIR /app
 EXPOSE 8000

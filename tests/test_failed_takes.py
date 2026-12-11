@@ -552,19 +552,18 @@ async def test_a_gpu_server_that_was_given_up_is_not_used_until_it_has_answered(
     from nexusvox.transcribers import auto_parakeet
 
     config = InferenceConfig(model="parakeet-tdt-0.6b")
-    health = auto_parakeet.health_url_for(config)
     monkeypatch.setattr(auto_parakeet, "_servers", {})
-    monkeypatch.setattr(auto_parakeet, "probe_server", lambda url, timeout=0.5: True)  # hung, but /health answers
+    monkeypatch.setattr(auto_parakeet, "probe_server", lambda url, **kw: True)  # hung, but /health answers
     monkeypatch.setattr(AutoParakeetTranscriber, "_preload_cpu", lambda self: None)
     monkeypatch.setattr(AutoParakeetTranscriber, "_cpu_missing", lambda self: False)
     warm_ups = []
     monkeypatch.setattr(AutoParakeetTranscriber, "_run_warm_up", lambda self, generation: warm_ups.append(generation))
-    auto_parakeet._set_warm(health, True)
     transcriber = AutoParakeetTranscriber(config, cpu=MagicMock(connect=AsyncMock(), model="cpu"))
+    auto_parakeet._set_warm(transcriber._server, True)
     await transcriber.connect()
     assert transcriber._cycle == GPU
     transcriber.abandoned()
-    transcriber._apply(auto_parakeet.probe_server(health))  # the monitor, 3 s later
+    transcriber._apply(auto_parakeet.probe_server(transcriber._health_url))  # the monitor, 3 s later
     await transcriber.connect()
     assert transcriber._cycle == "cpu"
     assert len(warm_ups) == 1  # what brings the GPU back once the server works

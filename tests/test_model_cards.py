@@ -1,5 +1,6 @@
 """Settings > Models: one card per Parakeet model with its state, size and progress; Ultra downloads while v3 stays
-active; the page says where Ultra runs and that speaker jobs use v3's container. Nothing here downloads."""
+active; the page says where Ultra runs (its container, or the CPU) and where speaker jobs run. Nothing here
+downloads."""
 
 from __future__ import annotations
 
@@ -41,10 +42,10 @@ def _on_disk(monkeypatch, present: dict[str, bool]) -> None:
 
 
 class _Engine:
-    needs_docker = False
-
-    def __init__(self, local_model: str = V3) -> None:
+    def __init__(self, local_model: str = V3, *, on_server: bool = False, error: str | None = None) -> None:
         self.local_model = local_model
+        self.needs_docker = on_server
+        self.container_error = error
 
     def download_model(self) -> None:
         pass
@@ -96,7 +97,9 @@ def test_both_models_are_listed_with_size_and_ultra_is_not_downloaded(db, sessio
     assert list(rows) == [V3, ULTRA]  # Whisper has no card
     assert (rows[V3]["active"], rows[V3]["state"], rows[V3]["size"]) == (True, "ready", "~670 MB")
     assert (rows[ULTRA]["active"], rows[ULTRA]["state"], rows[ULTRA]["size"]) == (False, "missing", "~670 MB")
-    assert (rows[ULTRA]["runs"], rows[ULTRA]["inprocess_only"], rows[ULTRA]["speakers"]) == ("local", True, "fallback")
+    ultra = rows[ULTRA]  # device "cpu": no container either
+    assert (ultra["runs"], ultra["optional_container"], ultra["speakers"]) == ("local", False, "fallback")
+    assert rows[V3]["optional_container"] is False
 
 
 def test_without_an_nvidia_gpu_a_source_run_promises_no_speaker_fallback(db, session_factory, cpu_pc, monkeypatch):
@@ -104,6 +107,7 @@ def test_without_an_nvidia_gpu_a_source_run_promises_no_speaker_fallback(db, ses
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     rows = _rows(_api(db, session_factory, _Engine(), model=V3, device="cpu"))
     assert (rows[ULTRA]["speakers"], rows[V3]["speakers"]) == ("none", "none")
+    assert rows[ULTRA]["optional_container"] is False
     assert "needs the Parakeet TDT 0.6B GPU container" in rows[ULTRA]["speakers_note"]
 
 
@@ -132,6 +136,39 @@ def test_a_downloaded_ultra_is_ready_and_the_active_model_can_be_ultra(db, sessi
     assert (rows[V3]["active"], rows[V3]["state"]) == (False, "ready")
 
 
+@pytest.mark.parametrize("active", [True, False])
+def test_on_a_gpu_pc_without_its_container_ultra_runs_on_the_cpu_and_may_get_one(
+    db, session_factory, gpu_pc, monkeypatch, active
+):
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    model = ULTRA if active else V3
+    ultra = _rows(_api(db, session_factory, _Engine(model), model=model, device="auto"))[ULTRA]
+    assert (ultra["runs"], ultra["optional_container"], ultra["speakers"]) == ("local", True, "fallback")
+
+
+@pytest.mark.parametrize("copy", [True, False])
+def test_ultra_on_its_container_says_so_and_detects_speakers_itself(db, session_factory, gpu_pc, monkeypatch, copy):
+    _on_disk(monkeypatch, {V3: True, ULTRA: copy})
+    engine = _Engine(ULTRA, on_server=True)
+    rows = _rows(_api(db, session_factory, engine, model=ULTRA, device="cuda"))
+    ultra = rows[ULTRA]
+    assert (ultra["runs"], ultra["backup"], ultra["optional_container"]) == ("docker", True, False)
+    assert (ultra["speakers"], ultra["state"]) == ("own", "ready" if copy else "missing")
+
+
+def test_v3_on_its_container_says_nothing_about_ultras(db, session_factory, gpu_pc, monkeypatch):
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    rows = _rows(_api(db, session_factory, _Engine(V3, on_server=True), model=V3, device="auto"))
+    assert (rows[V3]["runs"], rows[ULTRA]["runs"]) == ("docker", "local")
+
+
+def test_a_container_that_gave_up_is_named_on_its_own_card(db, session_factory, gpu_pc, monkeypatch):
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    engine = _Engine(ULTRA, error="out of memory")
+    rows = _rows(_api(db, session_factory, engine, model=ULTRA, device="auto"))
+    assert (rows[ULTRA]["container_error"], rows[V3]["container_error"]) == ("out of memory", None)
+
+
 def test_ultra_runs_on_the_cpu_on_a_gpu_pc_and_v3_there_has_a_backup_copy_to_download(
     db, session_factory, gpu_pc, monkeypatch
 ):
@@ -151,7 +188,7 @@ def _installed(monkeypatch, api, *, server: bool, pro: bool | None):
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: True)
     monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: True)
     monkeypatch.setattr("nexusvox.transcription.speaker_fallback.cuda_available", lambda: True)
-    monkeypatch.setattr(api, "_server_answers", lambda url: server)
+    monkeypatch.setattr(api, "_server_answers", lambda url, model_id: server)
     monkeypatch.setattr(api.extensions, "pro_licensed", lambda: pro)
 
 
@@ -173,8 +210,9 @@ def test_a_v3_that_runs_on_the_cpu_for_lack_of_a_server_promises_no_speakers(db,
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     api = _api(db, session_factory, _Engine(), model=V3, device="auto")
     _installed(monkeypatch, api, server=False, pro=None)
-    row = _rows(api)[V3]
-    assert (row["runs"], row["speakers"]) == ("local", "none")
+    rows = _rows(api)
+    assert (rows[V3]["runs"], rows[V3]["speakers"]) == ("local", "none")
+    assert rows[ULTRA]["optional_container"] is False  # the installed app ships no containers
 
 
 def test_the_installed_app_names_pro_not_docker(db, session_factory, patch_api, monkeypatch):
@@ -286,7 +324,8 @@ ULTRA_ROW = {
     "runs": "local",
     "backup": False,
     "active": False,
-    "inprocess_only": True,
+    "optional_container": False,
+    "container_error": None,
     "speakers": "fallback",
     "fallback_name": "Parakeet TDT 0.6B",
     "progress": None,
@@ -298,10 +337,27 @@ ULTRA_ROW = {
 @needs_node
 def test_a_card_before_the_download_says_where_ultra_runs_and_what_it_costs():
     got = _card({**ULTRA_ROW, "state": "missing"})
-    text = " ".join(got["lines"])
-    assert "Always runs on the CPU, also on a PC whose Parakeet TDT 0.6B uses the GPU server" in text
-    assert "Uploads and meetings with speaker detection run in Parakeet TDT 0.6B's container" in text
+    assert got["lines"] == [
+        "Runs on this PC's processor (CPU).",
+        "Uploads and meetings with speaker detection run in Parakeet TDT 0.6B's container instead.",
+    ]
     assert got["action"] == {"kind": "download", "label": "Download (~670 MB)"} and got["use"] is False
+
+
+@needs_node
+def test_a_card_whose_container_is_optional_says_that_it_can_have_one():
+    got = _card({**ULTRA_ROW, "state": "ready", "optional_container": True})
+    assert "or on the GPU while its own Docker container runs (optional" in got["lines"][0]
+    assert got["lines"][1].endswith("run in that container, or else in Parakeet TDT 0.6B's.")
+    failed = _card({**ULTRA_ROW, "state": "ready", "optional_container": True, "container_error": "no memory"})
+    assert failed["lines"][1] == "Its Docker container could not get ready and was stopped: no memory."
+
+
+@needs_node
+def test_a_card_on_its_container_promises_nothing_about_v3s():
+    row = {**ULTRA_ROW, "state": "ready", "active": True, "runs": "docker", "backup": True, "speakers": "own"}
+    lines = _card(row)["lines"]
+    assert len(lines) == 1 and lines[0].startswith("Runs in its Docker container on the GPU.")
 
 
 @needs_node
@@ -338,7 +394,6 @@ V3_ROW = {
     **ULTRA_ROW,
     "id": V3,
     "name": "Parakeet TDT 0.6B",
-    "inprocess_only": False,
     "speakers": "own",
     "speakers_note": "",
 }

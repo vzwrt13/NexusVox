@@ -44,7 +44,7 @@ To stay on CPU even if you later add a GPU, open the dashboard from the tray ico
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
 | Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
-| Parakeet Ultra | `moondream/parakeet-ultra` | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) | CPU (~670 MB download) | **No** |
+| Parakeet Ultra | `moondream/parakeet-ultra` | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) / Docker (GPU, optional) | CPU (~670 MB download), or ~2 GB VRAM | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
 ¹ **Attribution required** — CC-BY-4.0 obliges you to credit NVIDIA (for Parakeet Ultra also Moondream) if you redistribute the model.
@@ -52,7 +52,7 @@ To stay on CPU even if you later add a GPU, open the dashboard from the tray ico
 
 Model licenses are separate from NexusVox's own PolyForm Noncommercial 1.0.0 license; no model weights ship with NexusVox. Check the terms of the model you pick, especially for commercial use.
 
-**Parakeet** is the default: the fastest of the measured models, 25 European languages with automatic detection. **Parakeet Ultra** has the same speed and size (~670 MB) and makes fewer mistakes in the same languages; it always runs on the CPU, also on a PC with a GPU, and uploads or meetings with speakers use Parakeet's container. Settings → Models shows both with their state; you can download Ultra while Parakeet stays active and switch when it is ready. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
+**Parakeet** is the default: the fastest of the measured models, 25 European languages with automatic detection. **Parakeet Ultra** has the same speed and size (~670 MB) and makes fewer mistakes in the same languages; it runs on the CPU, also on a PC with a GPU, unless you have built its own GPU container (section 1.1). Uploads or meetings with speakers need an NVIDIA GPU: they use Ultra's container while it runs, else Parakeet's. Settings → Models shows both with their state; you can download Ultra while Parakeet stays active and switch when it is ready. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
 
 ---
 
@@ -68,7 +68,10 @@ Use `--profile` to select your model:
 cd docker
 docker compose --profile parakeet up --build  # Parakeet (HTTP, port 8002) -- default
 docker compose --profile whisper up --build   # Whisper Large V3 Turbo (HTTP, port 8003)
+docker compose --profile parakeet-ultra up --build  # Parakeet Ultra (HTTP, port 8002, in place of Parakeet)
 ```
+
+Parakeet and Parakeet Ultra share port 8002, so only one of the two runs at a time: stop the other first (`docker compose --profile parakeet stop`). Once the Parakeet Ultra image is built, switching the model in the dashboard stops and starts the containers for you; until then Parakeet Ultra runs on the CPU. Its first start downloads 1.3 GB (plus 2.5 GB if you never ran the Parakeet container) and converts the model, which takes several minutes; dictation uses the CPU meanwhile. The result is kept in the Docker volume (2.5 GB).
 
 Both servers are local-only: their ports are published on `127.0.0.1`, so other devices on your network cannot reach them. If you want LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml` and recreate the container, at your own risk: the server has no password. A container created before this binding stays open to the network until you recreate it with `docker compose --profile parakeet up -d` (or `--profile whisper`).
 
@@ -151,7 +154,7 @@ server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
 # Transcription model: "parakeet-tdt-0.6b" (default; in-process on CPU or a Docker container on a GPU),
-# "parakeet-tdt-0.6b-ultra" (more accurate; always in-process on CPU)
+# "parakeet-tdt-0.6b-ultra" (more accurate; in-process on CPU, or in its own container on a GPU)
 # or "whisper-large-v3-turbo" (99 languages; same two ways to run).
 # Your own server (see [inference.custom] below): "custom-server".
 model = "parakeet-tdt-0.6b"
@@ -296,6 +299,7 @@ NexusVox/
 │   ├── Dockerfile.whisper      # faster-whisper image
 │   ├── docker-compose.yml      # Container orchestration (4 profiles)
 │   ├── parakeet_server.py      # FastAPI wrapper for Parakeet
+│   ├── parakeet_ultra.py       # First start of Parakeet Ultra: download, check, convert
 │   └── whisper_server.py       # FastAPI wrapper for Whisper
 └── src/nexusvox/
     ├── __main__.py             # Entry point

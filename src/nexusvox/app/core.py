@@ -268,7 +268,7 @@ class NexusVoxApp(
         # A custom server is remote and has nothing to preload.
         # Engine "auto" on a GPU machine warms up the Docker server (or the CPU model while it is down).
         if self._warms_up():
-            self._spawn(self._preload_transcriber())
+            self._warm_up_engine()
 
         if self._config.remote_mic.enabled:
             self._remote_mic = RemoteMicServer(

@@ -1,4 +1,9 @@
-"""Minimal OpenAI-compatible transcription server for NVIDIA Parakeet TDT 0.6B v3.
+"""Minimal OpenAI-compatible transcription server for Parakeet TDT 0.6B: NVIDIA's v3, or Moondream's Ultra.
+
+The environment variable PARAKEET_MODEL picks the model, "v3" (the default) or "ultra". `/health` and every
+transcription name the model that is loaded: both containers use one port, and the app sends nothing to the wrong one.
+v3 loads before the server answers at all. Ultra's first start downloads and converts it (`parakeet_ultra.py`), which
+takes minutes, so it happens in the background and `/health` says "preparing" meanwhile.
 
 Also serves speaker diarization for file uploads (`/v1/audio/diarization`, NVIDIA Streaming
 Sortformer, at most 4 speakers). That model is loaded on the first diarization request only, and
@@ -6,20 +11,43 @@ lives in CPU memory between runs, so the GPU holds only Parakeet unless a diariz
 Loading it also turns off Parakeet's CUDA-graph decoder (see `_disable_cuda_graph_decoding`).
 """
 
+import logging
+import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import nemo.collections.asr as nemo_asr
 import soundfile as sf
 import torch
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+logger = logging.getLogger("uvicorn.error")  # the one that prints in this container
+
 app = FastAPI()
 
+MODELS = {"v3": "nvidia/parakeet-tdt-0.6b-v3", "ultra": "moondream/parakeet-ultra"}
+
+
+def model_name(setting: str | None) -> str:
+    """The Hugging Face name of the model PARAKEET_MODEL asks for."""
+    key = (setting or "v3").strip().lower()
+    if key not in MODELS:
+        raise ValueError(f"PARAKEET_MODEL is {setting!r}; it must be one of {', '.join(MODELS)}")
+    return MODELS[key]
+
+
+MODEL_NAME = model_name(os.environ.get("PARAKEET_MODEL"))
+# How often Ultra's preparation is tried before the container gives up (a dropped connection resumes the download).
+ULTRA_ATTEMPTS = 5
+ULTRA_RETRY_S = 30.0
+
 model = None
+# What `/health` says while `model` is None: "loading", "preparing" (download and conversion) or "error".
+load_state = {"status": "loading"}
 
 DIARIZATION_MODEL = "nvidia/diar_streaming_sortformer_4spk-v2"
 diar_model = None
@@ -32,20 +60,49 @@ _gpu_lock = threading.Lock()
 @app.on_event("startup")
 def load_model() -> None:
     global model  # noqa: PLW0603
-    model = nemo_asr.models.ASRModel.from_pretrained("nvidia/parakeet-tdt-0.6b-v3")
+    if MODEL_NAME == MODELS["ultra"]:
+        threading.Thread(target=_load_ultra, name="load-ultra", daemon=True).start()
+        return
+    model = nemo_asr.models.ASRModel.from_pretrained(MODEL_NAME)
+
+
+def _load_ultra() -> None:
+    """Get Ultra ready and load it; a failure that may pass (the network) is tried again, the last one is kept."""
+    global model  # noqa: PLW0603
+    import parakeet_ultra
+
+    for attempt in range(1, ULTRA_ATTEMPTS + 1):
+        try:
+            load_state["status"] = "loading" if parakeet_ultra.converted_file().exists() else "preparing"
+            path = parakeet_ultra.prepare()
+            load_state["status"] = "loading"
+            model = nemo_asr.models.ASRModel.restore_from(str(path))
+            return
+        except Exception as exc:
+            logger.exception("Parakeet Ultra could not be loaded (attempt %d of %d)", attempt, ULTRA_ATTEMPTS)
+            if attempt == ULTRA_ATTEMPTS or isinstance(exc, parakeet_ultra.ChecksumMismatch):
+                load_state.update(status="error", error=str(exc) or type(exc).__name__)
+                return
+        time.sleep(ULTRA_RETRY_S)
 
 
 @app.get("/health")
 def health() -> dict:
     if model is None:
-        return JSONResponse(status_code=503, content={"status": "loading"})
-    return {"status": "ok"}
+        status_code = 500 if load_state["status"] == "error" else 503
+        return JSONResponse(status_code=status_code, content={**load_state, "model": MODEL_NAME})
+    return {"status": "ok", "model": MODEL_NAME}
+
+
+def _require_model() -> None:
+    if model is None:
+        raise HTTPException(status_code=503, detail="The model is not loaded yet")
 
 
 @app.post("/v1/audio/transcriptions")
 async def transcribe(
     file: UploadFile = File(...),
-    model: str = Form(default="nvidia/parakeet-tdt-0.6b-v3"),
+    model: str = Form(default=""),  # ignored: the answer names the model that was used
     response_format: str = Form(default="json"),
     timestamp_granularities: list[str] = Form(default=[], alias="timestamp_granularities[]"),
 ) -> dict:
@@ -59,6 +116,7 @@ async def transcribe(
 
 
 def _transcribe(audio_bytes: bytes, suffix: str, want_words: bool) -> dict:
+    _require_model()
     # Write to a temp file — NeMo transcribe() expects file paths
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
@@ -75,9 +133,10 @@ def _transcribe(audio_bytes: bytes, suffix: str, want_words: bool) -> dict:
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
-    if words is None:
-        return {"text": text}
-    return {"text": text, "words": words}
+    reply = {"text": text, "model": MODEL_NAME}
+    if words is not None:
+        reply["words"] = words
+    return reply
 
 
 @app.post("/v1/audio/diarization")
@@ -89,6 +148,7 @@ def diarize(file: UploadFile = File(...)) -> dict:
     downloaded) outside the GPU lock, so transcriptions keep running meanwhile; only the run itself
     holds the GPU, and the model goes back to CPU memory afterwards.
     """
+    _require_model()
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
         tmp.write(file.file.read())
         tmp_path = tmp.name

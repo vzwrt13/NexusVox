@@ -278,7 +278,7 @@ def test_the_server_probe_is_reused_between_polls(db, session_factory, monkeypat
     patch_api("cuda_available", lambda: True)
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: True)
     probes: list[str] = []
-    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: bool(probes.append(url)))
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url, **kw: bool(probes.append(url)))
     monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
     api = _api(db, session_factory, _Engine(), model=PARAKEET, device="cuda")
 
@@ -309,7 +309,7 @@ def test_where_the_model_runs_on_a_gpu_pc(
 ):
     patch_api("cuda_available", lambda: True)
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: frozen)
-    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url: answers)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.probe_server", lambda url, **kw: answers)
     monkeypatch.setattr("nexusvox.transcription.model_download.is_downloaded", lambda model_id: False)
 
     api = _api(db, session_factory, _Engine(local_model=local), model=PARAKEET, device="cuda")

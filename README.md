@@ -130,7 +130,7 @@ python -m nexusvox
 
 The inference servers are local-only (published on `127.0.0.1`: Parakeet 8002, Whisper 8003). For LAN access, remove `127.0.0.1:` from the port line in `docker/docker-compose.yml`, at your own risk: they have no password.
 
-Parakeet is the default because it is both the fastest and the most accurate model measured (see [Performance](#performance)) and needs only ~2 GB of VRAM. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
+Parakeet is the default because it is the fastest model measured (see [Performance](#performance)), its container detects speakers, and it needs only ~2 GB of VRAM. Parakeet Ultra is as fast and as large (~670 MB on the CPU) and made fewer mistakes in the same tests. It runs on the CPU, unless you build its own GPU container (optional, see [GettingStarted.md](GettingStarted.md)); without that, uploads or meetings with speakers use Parakeet's container. Choose **Whisper Large V3 Turbo** in the dashboard Settings tab for languages Parakeet does not cover (it knows 25 European languages); the server URL follows automatically.
 
 ### CPU
 
@@ -141,7 +141,7 @@ python -m nexusvox
 
 Without a usable GPU, Parakeet runs in-process on the CPU (ONNX, int8 — no Docker). A config that names a model that no longer exists (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) falls back to Parakeet with one log line. Open the dashboard from the tray icon → Settings → **Models** to pick `whisper-large-v3-turbo` for languages Parakeet does not cover, or set `[inference].model = "whisper-large-v3-turbo"` in `config.toml` before the first run.
 
-An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet or Parakeet Ultra on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs the Parakeet GPU container.
+An in-process model is downloaded only when you click *Download* in the first-run setup or under Settings → **Models** (~670 MB for Parakeet or Parakeet Ultra on CPU, ~1.6 GB for `whisper-large-v3-turbo`); it caches under `%USERPROFILE%\.cache\huggingface`, and the box shows the progress, a *Retry* after a failure and a note when the PC is offline. Until then a hotkey press plays the error sound and opens the dashboard where the button is. Speaker detection for uploads needs a Parakeet GPU container.
 
 See [GettingStarted.md](GettingStarted.md) for the full setup guide including configuration, model selection, and troubleshooting.
 

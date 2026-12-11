@@ -36,9 +36,14 @@ def register(app: Flask, api: DashboardAPI) -> None:
     def model_download_state():
         return jsonify(api.get_model_download())
 
+    @app.route("/api/models/downloads")
+    def model_downloads():
+        return jsonify(api.get_model_downloads())
+
     @app.route("/api/models/download", methods=["POST"])
     def model_download_start():
-        result = api.start_model_download()
+        model = _json_object().get("model")
+        result = api.start_model_download(model if isinstance(model, str) else None)
         return jsonify(result), (400 if "refused" in result else 200)
 
     # ---- Device endpoints --------------------------------------------------

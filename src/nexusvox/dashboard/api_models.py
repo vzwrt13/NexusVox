@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from ..config import (
     CUSTOM_PROTOCOLS,
+    DEFAULT_MODEL,
     MODEL_REGISTRY,
     cuda_available,
     model_download_state,
@@ -13,8 +15,10 @@ from ..config import (
     resolve_device,
     save_config,
 )
+from ..config_sections.inference import model_may_use_docker
 from ..system.paths import is_frozen, models_dir
 from ..transcribers.auto_parakeet import health_url_for, probe_server
+from ..transcribers.local_parakeet import LocalParakeetTranscriber
 from ..transcription import model_download
 from ..transcription.diarization import speaker_detection_models
 from ..transcription.speaker_fallback import fallback_available, installed_app_notice
@@ -122,19 +126,23 @@ class ModelsMixin(DashboardState):
 
     def _server_answers(self, url: str, model_id: str) -> bool:
         """`probe_server`, asked once per `SERVER_PROBE_TTL_S`, server and model."""
-        cached = self._server_probe
-        if cached and cached[0] == (url, model_id) and time.monotonic() - cached[1] < SERVER_PROBE_TTL_S:
-            return cached[2]
+        cached = self._server_probes.get((url, model_id))
+        if cached and time.monotonic() - cached[0] < SERVER_PROBE_TTL_S:
+            return cached[1]
         answers = probe_server(url, model_id=model_id)
-        self._server_probe = ((url, model_id), time.monotonic(), answers)
+        self._server_probes[url, model_id] = (time.monotonic(), answers)
         return answers
 
-    def _on_optional_container(self) -> bool:
-        """Whether a model that runs with or without its container (Parakeet Ultra) is on it right now."""
-        if not MODEL_REGISTRY.get(self._config.inference.model, {}).get("docker_optional"):
-            return False
-        transcriber = self._get_transcriber() if self._get_transcriber else None
-        return transcriber is not None and transcriber.needs_docker
+    def _optional_engine(self, model_id: str):
+        """The running engine of `model_id` when that is active and its container optional (Parakeet Ultra)."""
+        if model_id != self._config.inference.model or not self._get_transcriber:
+            return None
+        return self._get_transcriber() if MODEL_REGISTRY.get(model_id, {}).get("docker_optional") else None
+
+    def _on_optional_container(self, model_id: str) -> bool:
+        """Whether a model that runs with or without its container is on it right now."""
+        engine = self._optional_engine(model_id)
+        return engine is not None and engine.needs_docker
 
     def _local_model(self) -> str | None:
         """The model this PC loads in-process and may have to download: the running engine's, or the config's."""
@@ -146,8 +154,11 @@ class ModelsMixin(DashboardState):
         needs_docker = model_needs_docker(inference.model, resolve_device(inference.device))
         return None if info.get("custom") or needs_docker else inference.model
 
-    def get_model_download(self) -> dict:
+    def get_model_download(self, model_id: str | None = None) -> dict:
         """What the setup's model step and Settings > Models show before anything is downloaded.
+
+        `model_id` is another Parakeet model than the active one (a card of Settings > Models): it is answered the
+        way it would be if it were active, so its card says what a switch to it would do.
 
         `hardware` is "gpu" (an NVIDIA GPU) or "cpu". `runs` is "local" (in this process), "docker" (the model's
         container), "custom" (the user's server) or "no_server" (the installed app, a model with no copy to run here
@@ -158,52 +169,127 @@ class ModelsMixin(DashboardState):
         `error`, and `offline` when there was no connection).
         """
         inference = self._config.inference
-        model_id = inference.model
+        if model_id is None or model_id == inference.model:
+            model_id = inference.model
+            local = self._local_model()
+        else:
+            local = model_id
         info = MODEL_REGISTRY.get(model_id, {})
         resolved = resolve_device(inference.device)
-        local = self._local_model()
-        backup = bool(local) and (model_needs_docker(model_id, resolved) or self._on_optional_container())
+        backup = bool(local) and (model_needs_docker(model_id, resolved) or self._on_optional_container(model_id))
         if info.get("custom"):
             runs = "custom"
         else:
             runs = "local" if local and not backup else "docker"
-        if runs == "docker" and is_frozen() and not self._server_answers(health_url_for(inference), model_id):
+        if (
+            runs == "docker"
+            and is_frozen()
+            and not self._server_answers(health_url_for(replace(inference, model=model_id)), model_id)
+        ):
             runs, backup = ("local" if local else "no_server"), False
-        result: dict = {
-            "hardware": "gpu" if cuda_available() else "cpu",
-            "model": model_id,
-            "name": str(info.get("display_name", model_id)),
-            "size": str(info.get("download_size", "")),
-            "runs": runs,
-            "backup": backup,
-            "state": "none",
-            "progress": None,
-            "error": None,
-            "offline": False,
-        }
+        result = {**self._download_base(model_id), "runs": runs, "backup": backup}
         if not local:
             return result
-        job = model_download.job(local)
+        self._copy_state(local, result)
+        return result
+
+    def _copy_state(self, model_id: str, result: dict) -> None:
+        """Put the state of `model_id`'s in-process copy into `result` (`state`, `progress`, `error`, `offline`)."""
+        job = model_download.job(model_id)
         if job["state"] == "downloading":
-            done = model_download.downloaded_bytes(local)
+            done = model_download.downloaded_bytes(model_id)
             result.update(
                 state="downloading",
-                progress=model_download.progress(local, done),
+                progress=model_download.progress(model_id, done),
                 downloaded_mb=done // 1_000_000,
             )
         elif job["state"] == "error":
             # Before the probe: a download that broke off may have left the probe file, but not the rest.
             result.update(state="error", error=job["error"], offline=job["offline"])
-        elif job["state"] == "ready" or model_download.is_downloaded(local) is not False:
+        elif job["state"] == "ready" or model_download.is_downloaded(model_id) is not False:
             result["state"] = "ready"
             if job["state"] == "ready":
-                self._download_cache.pop(local, None)  # the Settings list marks it downloaded at once
+                self._download_cache.pop(model_id, None)  # the Settings list marks it downloaded at once
         else:
             result["state"] = "missing"
-        return result
 
-    def start_model_download(self) -> dict:
-        """The user's click on Download (or Retry): the one way a speech model gets downloaded."""
+    def _speaker_fallback(self) -> bool:
+        """Whether a job of a model without speaker detection gets it from Parakeet's GPU container.
+
+        `fallback_available` says yes for every source run; without an NVIDIA GPU the container cannot start, so the
+        job would end without labels. The installed app's server probe is the cached one: the cards poll every second.
+        """
+        return cuda_available() and fallback_available(self._config.inference, probe=self._server_answers)
+
+    def _speakers_note(self, fallback_name: str) -> str:
+        """What a card says about speakers when the model cannot get them here ("" for nothing to say)."""
+        if is_frozen():
+            return installed_app_notice(self.extensions.pro_licensed())
+        return f"No speaker detection: it needs the {fallback_name} GPU container."
+
+    def get_model_downloads(self) -> list[dict]:
+        """One box per Parakeet model for Settings > Models: `get_model_download` for each, so Ultra can be
+        downloaded while v3 stays active and a card says what a switch to its model would do.
+
+        Each row adds `id`, `active`, `optional_container` (a source run on a GPU, where the model also has a container
+        that is not in use now: Ultra), `container_error` (why the active model's optional container gave up) and
+        `speakers`: "own" (the model runs in its container, which detects speakers), "fallback" (a job that wants them
+        runs on `fallback_name` instead) or "none" (`speakers_note` says why, or is empty when nothing is to be said:
+        a licensed NexusVox Pro asks for the speaker count itself).
+        """
+        inference = self._config.inference
+        fallback_name = str(MODEL_REGISTRY[DEFAULT_MODEL]["display_name"])
+        fallback = self._speaker_fallback()
+        rows = []
+        for model_id, info in MODEL_REGISTRY.items():
+            if info.get("inprocess_engine") != "parakeet-onnx":
+                continue
+            row = self.get_model_download(model_id)
+            optional = bool(info.get("docker_optional"))
+            if info.get("diarization") and row["runs"] == "docker":
+                speakers = "own"
+            elif info.get("diarization") and not optional:
+                speakers = "none"  # in-process, it cannot
+            else:
+                speakers = "fallback" if fallback else "none"
+            may_use_docker = model_may_use_docker(model_id, resolve_device(inference.device)) and not is_frozen()
+            rows.append(
+                {
+                    **row,
+                    "id": model_id,
+                    "active": model_id == inference.model,
+                    "optional_container": may_use_docker and row["runs"] != "docker",
+                    "container_error": getattr(self._optional_engine(model_id), "container_error", None),
+                    "speakers": speakers,
+                    "speakers_note": self._speakers_note(fallback_name) if speakers == "none" else "",
+                    "fallback_name": fallback_name,
+                }
+            )
+        return rows
+
+    def _download_base(self, model_id: str) -> dict:
+        """The fields of a download box that do not depend on where the model runs."""
+        info = MODEL_REGISTRY.get(model_id, {})
+        return {
+            "hardware": "gpu" if cuda_available() else "cpu",
+            "model": model_id,
+            "name": str(info.get("display_name", model_id)),
+            "size": str(info.get("download_size", "")),
+            "backup": False,
+            "state": "none",
+            "progress": None,
+            "error": None,
+            "offline": False,
+        }
+
+    def start_model_download(self, model_id: str | None = None) -> dict:
+        """The user's click on Download (or Retry): the one way a speech model gets downloaded.
+
+        `model_id` names another Parakeet model than the active one (Ultra while v3 stays active); it is downloaded
+        and checked, not loaded into memory.
+        """
+        if model_id and model_id != self._config.inference.model:
+            return self._start_other_download(model_id)
         transcriber = self._get_transcriber() if self._get_transcriber else None
         local = transcriber.local_model if transcriber is not None else None
         if not local:
@@ -212,6 +298,16 @@ class ModelsMixin(DashboardState):
             return self.get_model_download()
         model_download.start(local, transcriber.download_model)
         return self.get_model_download()
+
+    def _start_other_download(self, model_id: str) -> dict:
+        info = MODEL_REGISTRY.get(model_id, {})
+        if info.get("inprocess_engine") != "parakeet-onnx":
+            return {**self.get_model_download(), "refused": "This model has nothing to download on this PC"}
+        box = self.get_model_download(model_id)
+        if box["state"] in ("missing", "error"):
+            model_download.start(model_id, lambda: LocalParakeetTranscriber.download_unloaded(model_id))
+            box = self.get_model_download(model_id)
+        return box
 
     def get_model_status(self) -> dict:
         status = self._get_switch_status() if self._get_switch_status else {"status": "idle"}

@@ -82,7 +82,7 @@ class DashboardAPI(
         self._file_jobs = FileJobs()
         self._level_meter = LevelMeter()
         self._download_cache: dict[str, tuple[float, dict]] = {}
-        self._server_probe: tuple[tuple[str, str], float, bool] | None = None  # url and model, when asked, answer
+        self._server_probes: dict[tuple[str, str], tuple[float, bool]] = {}  # (url, model) -> when asked, answer
         self._llm_server_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
         self.extensions = extensions if extensions is not None else ExtensionRegistry()
         self._meeting = meeting or MeetingSession(

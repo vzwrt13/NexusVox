@@ -19,7 +19,7 @@ pip install -e .
 python -m nexusvox
 ```
 
-That runs the model in-process — Parakeet (ONNX, int8) by default, Whisper if you pick it. The model downloads from HuggingFace when you click *Download* in the first-run setup or under Settings → Models (~670 MB for Parakeet, ~1.6 GB for `whisper-large-v3-turbo`), never before, and caches under `%USERPROFILE%\.cache\huggingface`; the box shows the progress, and *Retry* after a failure. Parakeet on CPU has no speaker detection for uploads — that needs the GPU container.
+That runs the model in-process — Parakeet (ONNX, int8) by default, Whisper if you pick it. The model downloads from HuggingFace when you click *Download* in the first-run setup or under Settings → Models (~670 MB for Parakeet or Parakeet Ultra, ~1.6 GB for `whisper-large-v3-turbo`), never before, and caches under `%USERPROFILE%\.cache\huggingface`; the box shows the progress, and *Retry* after a failure. Parakeet on CPU has no speaker detection for uploads — that needs the GPU container.
 
 To stay on CPU even if you later add a GPU, open the dashboard from the tray icon → Settings → **Advanced** → **Compute Device** → set to `CPU`.
 
@@ -52,7 +52,7 @@ To stay on CPU even if you later add a GPU, open the dashboard from the tray ico
 
 Model licenses are separate from NexusVox's own PolyForm Noncommercial 1.0.0 license; no model weights ship with NexusVox. Check the terms of the model you pick, especially for commercial use.
 
-**Parakeet** is the default: the fastest and most accurate of the measured models, 25 European languages with automatic detection. **Parakeet Ultra** makes fewer mistakes in the same languages; it runs on the CPU, and on a GPU once you have built its container (section 1.1). **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
+**Parakeet** is the default: the fastest of the measured models, 25 European languages with automatic detection. **Parakeet Ultra** has the same speed and size (~670 MB) and makes fewer mistakes in the same languages; it runs on the CPU, also on a PC with a GPU, unless you have built its own GPU container (section 1.1). Uploads or meetings with speakers need an NVIDIA GPU: they use Ultra's container while it runs, else Parakeet's. Settings → Models shows both with their state; you can download Ultra while Parakeet stays active and switch when it is ready. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
 
 ---
 

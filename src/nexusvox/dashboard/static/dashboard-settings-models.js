@@ -945,11 +945,193 @@ function mountModelDownload(host, onChange = () => {}) {
   return { refresh };
 }
 
+// ── Model cards (Settings > Models) ─────────────────────────────────
+// One card per Parakeet model (GET /api/models/downloads): its state, size and progress, where it runs, and what
+// that means for speaker detection. A model that is not active can be downloaded while the active one keeps
+// dictating (POST /api/models/download with its id) and then be switched to with "Use this model".
+
+// What a card says about row `d` of /api/models/downloads: `lines` (where it runs, speakers), `status` (a
+// `describeModelDownload` line or null), `action` (a "download" button with its label, or null) and `use` (whether
+// "Use this model" shows: the model is not active, and a switch to it would work now).
+function describeModelCard(d) {
+  const lines = [];
+  if (d.runs === "docker") {
+    lines.push("Runs in its Docker container on the GPU." + (d.backup
+      ? " While the container is not running, NexusVox transcribes on the processor with a copy of the model on " +
+        `this PC (optional, ${d.size} from Hugging Face).`
+      : ""));
+  } else if (d.runs === "no_server") {
+    lines.push("Needs a GPU server, and none is answering. To dictate on this PC's processor, set Compute Device " +
+      "to CPU under Settings > Advanced, then restart NexusVox.");
+  } else if (d.optional_container) {
+    lines.push("Runs on this PC's processor (CPU), or on the GPU while its own Docker container runs (optional, " +
+      "once you have built it).");
+  } else {
+    lines.push("Runs on this PC's processor (CPU).");
+  }
+  if (d.container_error) lines.push(`Its Docker container could not get ready and was stopped: ${d.container_error}.`);
+  if (d.speakers === "fallback") {
+    lines.push(d.optional_container
+      ? `Uploads and meetings with speaker detection run in that container, or else in ${d.fallback_name}'s.`
+      : `Uploads and meetings with speaker detection run in ${d.fallback_name}'s container instead.`);
+  } else if (d.speakers === "none" && d.speakers_note) {
+    lines.push(d.speakers_note);
+  }
+  let status = describeModelDownload(d);
+  // The active model dictates meanwhile: a model that is not in use is not a problem when it is missing.
+  if (!d.active && d.state === "missing") status = { state: "", text: "○ Not downloaded yet." };
+  if (d.active && d.state === "ready") {
+    status = { state: "ok", text: d.backup ? "● The copy for when the container is down is on this PC." : "● In use, and on this PC." };
+  }
+  let action = null;
+  if (d.state === "missing") action = { kind: "download", label: `Download${d.size ? ` (${d.size})` : ""}` };
+  else if (d.state === "error") action = { kind: "download", label: "Retry" };
+  const use = !d.active && d.state !== "downloading" &&
+    (d.state === "ready" || d.state === "none" || Boolean(d.backup));
+  return { lines, status, action, use };
+}
+
+// Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onReady(d)` when a model finished downloading.
+function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
+  const cards = new Map(); // model id -> its elements
+  const covered = document.getElementById("model-download"); // the single-model box: the cards say the same
+  let timer = null;
+  let run = 0; // bumped by every refresh: only the newest one schedules the next poll
+  let failures = 0;
+  let lastStates = {};
+
+  const add = (parent, tag, className) => {
+    const el = document.createElement(tag);
+    el.className = className;
+    parent.append(el);
+    return el;
+  };
+
+  function cardFor(id) {
+    if (cards.has(id)) return cards.get(id);
+    const root = add(host, "div", "model-card");
+    const head = add(root, "div", "model-card-head");
+    const parts = {
+      root,
+      name: add(head, "span", "model-card-name"),
+      size: add(head, "span", "model-card-size"),
+      description: add(root, "p", "settings-hint"),
+      where: add(root, "p", "settings-hint"),
+      status: add(root, "p", "status-line"),
+      bar: add(root, "progress", "model-download-progress"),
+      actions: add(root, "div", "model-card-actions"),
+      button: null,
+      useButton: null,
+    };
+    root.dataset.model = id;
+    parts.status.setAttribute("role", "status");
+    parts.bar.max = 100;
+    parts.bar.setAttribute("aria-label", "Download progress");
+    parts.button = add(parts.actions, "button", "btn btn-primary btn-sm");
+    parts.button.type = "button";
+    parts.button.addEventListener("click", () => act(id, parts));
+    parts.useButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.useButton.type = "button";
+    parts.useButton.textContent = "Use this model";
+    parts.useButton.addEventListener("click", () => onUse(id));
+    cards.set(id, parts);
+    return parts;
+  }
+
+  function render(rows) {
+    host.hidden = false;
+    for (const id of [...cards.keys()]) {
+      if (!rows.some((d) => d.id === id)) { cards.get(id).root.remove(); cards.delete(id); }
+    }
+    for (const d of rows) {
+      const parts = cardFor(d.id);
+      const card = describeModelCard(d);
+      const spec = modelSpecs[d.id] || {};
+      parts.root.classList.toggle("active", Boolean(d.active));
+      parts.name.textContent = d.active ? `${d.name} (active)` : d.name;
+      parts.size.textContent = d.size ? `Download ${d.size}` : "";
+      parts.description.textContent = spec.description || "";
+      parts.description.hidden = !spec.description;
+      parts.where.textContent = card.lines.join(" ");
+      parts.status.hidden = !card.status;
+      if (card.status) setStatus(parts.status, card.status.state, card.status.text);
+      parts.bar.hidden = d.state !== "downloading";
+      if (!d.progress) parts.bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
+      else parts.bar.value = d.progress;
+      parts.button.hidden = !card.action;
+      parts.button.disabled = false;
+      if (card.action) parts.button.textContent = card.action.label;
+      parts.useButton.hidden = !card.use;
+    }
+    // The single-model box would repeat the active Parakeet card; it stays for a model the cards do not cover.
+    if (covered) covered.dataset.covered = rows.some((d) => d.active) ? "1" : "";
+  }
+
+  function showFailure(parts, text) {
+    parts.status.hidden = false;
+    setStatus(parts.status, "down", "✕ " + text);
+    parts.button.disabled = false;
+  }
+
+  async function act(id, parts) {
+    parts.button.disabled = true;
+    try {
+      const d = await postSetting("/api/models/download", { model: id }).then((r) => r.json());
+      if (d.refused) {
+        showFailure(parts, d.refused);
+        return;
+      }
+    } catch (err) {
+      showFailure(parts, "The dashboard could not reach the app.");
+      return;
+    }
+    refresh();
+  }
+
+  async function refresh() {
+    const mine = ++run;
+    clearTimeout(timer);
+    let rows;
+    try {
+      rows = await fetch("/api/models/downloads").then((r) => r.json());
+    } catch (err) {
+      if (mine !== run) return;
+      // A download goes on in the app: keep asking, so the bar resumes and the card still turns ready.
+      if (Object.values(lastStates).includes("downloading")) {
+        failures++;
+        timer = setTimeout(refresh, Math.min(MODEL_DOWNLOAD_POLL_MS * 2 ** failures, MODEL_DOWNLOAD_RETRY_MAX_MS));
+      }
+      return;
+    }
+    if (mine !== run || !Array.isArray(rows)) return;
+    failures = 0;
+    render(rows);
+    if (rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    const before = lastStates;
+    lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
+    for (const d of rows) {
+      if (d.state === "ready" && before[d.id] && before[d.id] !== "ready") onReady(d);
+    }
+  }
+
+  return { refresh };
+}
+
 // ── Model Switcher ──────────────────────────────────────────────────
 const modelSelect = document.getElementById("model-select");
 // Settings > Models: a finished download redraws the list, so the model's "downloaded" mark follows.
 const settingsModelDownload = mountModelDownload(document.getElementById("model-download"), (d) => {
   if (d.state === "ready") loadModelSwitcher();
+});
+
+// Settings > Models: the Parakeet cards. A finished download redraws the list; "Use this model" is the select's own switch.
+const modelCards = mountModelCards(document.getElementById("model-cards"), {
+  onUse: (id) => {
+    if (modelSelect.disabled) return; // a switch is running
+    modelSelect.value = id;
+    modelSelect.dispatchEvent(new Event("change"));
+  },
+  onReady: () => loadModelSwitcher(),
 });
 
 // " ✓ downloaded" or " · not downloaded (~670 MB)" for a model with a copy on this PC; nothing for the
@@ -972,6 +1154,7 @@ async function loadModelSwitcher() {
   modelSelect.dataset.prev = current.model; // what a refused or failed switch goes back to
   renderModelOverview(current.model);
   settingsModelDownload.refresh();
+  modelCards.refresh();
   // An in-process model (Parakeet on CPU) may still be downloading or loading from the start.
   const status = await fetch("/api/models/status").then((r) => r.json()).catch(() => null);
   if (status && (status.status === "downloading" || status.status === "loading")) {
@@ -1090,6 +1273,8 @@ function pollModelStatus(prevModel) {
         modelSelect.disabled = false;
         showModelStatus("Error: " + (data.error || "Unknown"));
         hideModelStatusLater(5000);
+        // The config may name the new model already (its load failed): the page shows what the app really has.
+        loadModelSwitcher();
       } else if (data.status === "idle" || data.status === "missing") {
         // Switch already completed or was no-op; "missing": the new model waits for its Download button
         clearInterval(interval);
@@ -1097,6 +1282,7 @@ function pollModelStatus(prevModel) {
         modelSelect.disabled = false;
         hideModelStatus();
         settingsModelDownload.refresh();
+        modelCards.refresh();
       }
     } catch {
       // Network error during poll, keep trying

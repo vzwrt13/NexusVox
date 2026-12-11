@@ -655,6 +655,21 @@ canvas { width: 100% !important; max-height: 260px; }
 .model-download-progress:indeterminate::-moz-progress-bar { background: transparent; }
 @keyframes progress-slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
+/* Settings > Models: one card per Parakeet model, so Ultra can be downloaded while v3 stays active. */
+.model-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; min-width: 0; max-width: 100%; }
+.model-cards:empty { display: none; }
+.model-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.model-card.active { border-color: var(--accent-light); }
+.model-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.model-card-name { font-weight: 600; }
+.model-card-size { color: var(--text-dim); font-size: 12px; }
+.model-card p { margin: 0; }
+.model-card .status-line { margin-top: 0; }
+.model-card .model-download-progress { max-width: 100%; }
+.model-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.model-card [hidden] { display: none; }
+.model-download[data-covered="1"] { display: none; }
+
 /* Upload tab */
 .upload-zone {
   border: 2px dashed var(--border-strong);

@@ -75,10 +75,11 @@ def _gpu_config(config: InferenceConfig) -> InferenceConfig:
     return replace(config, model=DEFAULT_MODEL, server_url=url, compute_type=None, device="cuda")
 
 
-def fallback_available(config: InferenceConfig) -> bool:
+def fallback_available(config: InferenceConfig, probe: Callable[[str], bool] | None = None) -> bool:
     """Whether a job of a model without speaker detection can get it from Parakeet: always offered from source (the
-    container is started for the job), in the installed app only while one already answers (blocking probe)."""
-    return not is_frozen() or (cuda_available() and probe_server(health_url_for(_gpu_config(config))))
+    container is started for the job), in the installed app only while one already answers (`probe`: a blocking
+    one unless the caller passes a cached one)."""
+    return not is_frozen() or (cuda_available() and (probe or probe_server)(health_url_for(_gpu_config(config))))
 
 
 def installed_app_notice(pro_licensed: bool | None) -> str:

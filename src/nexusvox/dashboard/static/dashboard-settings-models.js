@@ -857,6 +857,32 @@ function describeModelDownload(d) {
   return null; // "none": nothing to download here
 }
 
+// "Downloading Parakeet v3... 40% (268 MB)" for a move to another model (`state` downloading or switching), "" for none.
+function describeModelMove(m) {
+  if (m.state === "switching") return `Switching to ${m.name}...`;
+  if (m.state !== "downloading") return "";
+  const pct = m.progress ? ` ${m.progress}%` : "";
+  return `Downloading ${m.name}...${pct}` + (m.downloaded_mb ? (pct ? ` (${m.downloaded_mb} MB)` : ` ${m.downloaded_mb} MB so far`) : "");
+}
+
+// The way out when the active model cannot be fetched (`way_out` of a download box or a card, null for none): the
+// model to use instead, in one click. `button` is null while it is on its way; `status` is its progress, or why that failed.
+function describeModelWayOut(w) {
+  if (!w) return null;
+  const moving = describeModelMove(w);
+  if (moving) return { button: null, status: { state: "", text: moving } };
+  return {
+    button: `Use ${w.name} instead` + (w.downloaded || !w.size ? "" : ` (${w.size} download)`),
+    status: w.state === "error" ? { state: "down", text: `✕ ${w.name}: ${w.error || "That did not work."}` } : null,
+  };
+}
+
+// The click on it: the app downloads the model if need be and switches to it, also when this page is closed.
+async function moveToModel(id) {
+  const answer = await postSetting("/api/models/move", { model: id }).then((r) => r.json());
+  if (answer.refused) throw new Error(answer.refused);
+}
+
 // Builds the box inside `host`; `onChange(d)` runs when the state changes (for example once the download is done).
 function mountModelDownload(host, onChange = () => {}) {
   const add = (tag, className) => {
@@ -874,6 +900,11 @@ function mountModelDownload(host, onChange = () => {}) {
   bar.setAttribute("aria-label", "Download progress");
   const button = add("button", "btn btn-primary btn-sm model-download-button");
   button.type = "button";
+  const wayOutStatus = add("p", "status-line");
+  wayOutStatus.setAttribute("role", "status");
+  const wayOutButton = add("button", "btn btn-ghost btn-sm");
+  wayOutButton.type = "button";
+  let wayOut = null; // the model the button moves to
   host.hidden = true; // until the first answer
   let timer = null;
   let lastState = null;
@@ -887,11 +918,20 @@ function mountModelDownload(host, onChange = () => {}) {
     const line = describeModelDownload(d);
     status.hidden = !line;
     if (line) setStatus(status, line.state, line.text);
-    bar.hidden = d.state !== "downloading";
-    if (!d.progress) bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
-    else bar.value = d.progress;
-    button.hidden = d.state !== "missing" && d.state !== "error";
+    wayOut = d.way_out || null;
+    const out = describeModelWayOut(wayOut);
+    const moving = Boolean(out) && !out.button;
+    const progress = moving ? wayOut.progress : d.progress;
+    bar.hidden = d.state !== "downloading" && !moving;
+    if (!progress) bar.removeAttribute("value"); // a moving bar, never one stuck at 0%
+    else bar.value = progress;
+    button.hidden = moving || (d.state !== "missing" && d.state !== "error");
     button.disabled = false;
+    wayOutStatus.hidden = !out || !out.status;
+    if (out && out.status) setStatus(wayOutStatus, out.status.state, out.status.text);
+    wayOutButton.hidden = !out || moving;
+    wayOutButton.disabled = false;
+    if (out && out.button) wayOutButton.textContent = out.button;
     button.textContent = d.state === "error" ? "Retry" : `Download${d.size ? ` (${d.size})` : ""}`;
   }
 
@@ -922,9 +962,11 @@ function mountModelDownload(host, onChange = () => {}) {
     failures = 0;
     clearTimeout(timer);
     render(d);
-    if (d.state === "downloading") timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
-    const changed = lastState !== null && lastState !== d.state;
-    lastState = d.state;
+    const moving = wayOut !== null && describeModelMove(wayOut) !== "";
+    if (d.state === "downloading" || moving) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    const state = moving ? "downloading" : d.state;
+    const changed = lastState !== null && lastState !== state;
+    lastState = state;
     if (changed) onChange(d);
   }
 
@@ -939,6 +981,20 @@ function mountModelDownload(host, onChange = () => {}) {
       }
     } catch (err) {
       showFailure("The dashboard could not reach the app.");
+      return;
+    }
+    refresh();
+  });
+
+  wayOutButton.addEventListener("click", async () => {
+    if (!wayOut) return;
+    wayOutButton.disabled = true;
+    try {
+      await moveToModel(wayOut.model);
+    } catch (err) {
+      wayOutStatus.hidden = false;
+      setStatus(wayOutStatus, "down", "✕ " + err.message);
+      wayOutButton.disabled = false;
       return;
     }
     refresh();
@@ -964,7 +1020,7 @@ function describeModelDiskSize(bytes) {
 // What a card says about row `d` of /api/models/downloads. On the card itself: `badge` ("Recommended" or the other
 // model's own word), `summary` (one sentence), `state` ({state, text}: In use, On this PC, Not downloaded, progress),
 // `problem` (what the user must act on, one sentence, or null), `action` (a "download" button with its label, or
-// null), `use` (whether "Use this model" shows: the model is not active, and a switch to it would work now) and
+// null), `wayOut` (the model to use instead when this one cannot be fetched: `describeModelWayOut`), `use` (whether "Use this model" shows: the model is not active, and a switch to it would work now) and
 // `remove` (the Delete button: whether it shows, why it is off (`blocked`, "" when it works), what it says and what
 // the confirmation asks). Behind the (i): `details` (where it runs, the CPU copy, speakers, the size on disk).
 // "Docker" and "container" are written only for a PC that can use Docker (`docker_possible`).
@@ -1027,8 +1083,10 @@ function describeModelCard(d) {
   } else if (d.active && d.state === "missing" && !d.backup) {
     problem = { state: "warn", text: "Download it, then dictation works." }; // only the active model's absence matters
   }
+  const wayOut = describeModelWayOut(d.way_out);
   let action = null;
-  if (d.state === "missing") action = { kind: "download", label: "Download" };
+  if (wayOut && !wayOut.button) action = null; // the app is on its way to the other model
+  else if (d.state === "missing") action = { kind: "download", label: "Download" };
   else if (d.state === "error") action = { kind: "download", label: "Retry" };
   const use = !d.active && d.state !== "downloading" &&
     (d.state === "ready" || d.state === "none" || Boolean(d.backup));
@@ -1043,18 +1101,20 @@ function describeModelCard(d) {
   };
   return {
     badge: d.badge || "", summary: d.summary || "", state, problem, details: details.filter(Boolean),
-    action, use, remove,
+    action, use, remove, wayOut,
   };
 }
 
 // Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onReady(d)` when a model finished downloading.
-function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
+// `onMoved()` when a move to the way out (`way_out`) has ended.
+function mountModelCards(host, { onUse = () => {}, onReady = () => {}, onMoved = () => {} } = {}) {
   const cards = new Map(); // model id -> its elements
   const covered = document.getElementById("model-download"); // the single-model box: the cards say the same
   let timer = null;
   let run = 0; // bumped by every refresh: only the newest one schedules the next poll
   let failures = 0;
   let lastStates = {};
+  let moving = false; // whether the app is on its way to the model a card offered instead of its own
 
   const add = (parent, tag, className) => {
     const el = document.createElement(tag);
@@ -1081,6 +1141,8 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       bar: add(root, "progress", "model-download-progress"),
       actions: add(root, "div", "model-card-actions"),
       button: null,
+      wayOutButton: null,
+      wayOutStatus: add(root, "p", "status-line"),
       useButton: null,
       removeButton: null,
       removeNote: add(root, "p", "settings-hint"),
@@ -1127,6 +1189,11 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     parts.button = add(parts.actions, "button", "btn btn-primary btn-sm");
     parts.button.type = "button";
     parts.button.addEventListener("click", () => act(id, parts));
+    parts.wayOutStatus.hidden = true;
+    parts.wayOutStatus.setAttribute("role", "status");
+    parts.wayOutButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.wayOutButton.type = "button";
+    parts.wayOutButton.addEventListener("click", () => leave(parts));
     parts.useButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
     parts.useButton.type = "button";
     parts.useButton.textContent = "Use this model";
@@ -1173,6 +1240,14 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       parts.button.hidden = !card.action;
       parts.button.disabled = false;
       if (card.action) parts.button.textContent = card.action.label;
+      parts.wayOut = d.way_out || null;
+      parts.wayOutButton.hidden = !card.wayOut || !card.wayOut.button;
+      parts.wayOutButton.disabled = false;
+      if (card.wayOut && card.wayOut.button) parts.wayOutButton.textContent = card.wayOut.button;
+      parts.wayOutStatus.hidden = !card.wayOut || !card.wayOut.status;
+      if (card.wayOut && card.wayOut.status) {
+        setStatus(parts.wayOutStatus, card.wayOut.status.state, card.wayOut.status.text);
+      }
       parts.useButton.hidden = !card.use;
       parts.card = card;
       const asking = !parts.confirm.hidden;
@@ -1268,6 +1343,20 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     refresh();
   }
 
+  async function leave(parts) {
+    if (!parts.wayOut) return;
+    parts.wayOutButton.disabled = true;
+    try {
+      await moveToModel(parts.wayOut.model);
+    } catch (err) {
+      parts.wayOutStatus.hidden = false;
+      setStatus(parts.wayOutStatus, "down", "✕ " + err.message);
+      parts.wayOutButton.disabled = false;
+      return;
+    }
+    refresh();
+  }
+
   async function refresh() {
     const mine = ++run;
     clearTimeout(timer);
@@ -1277,7 +1366,7 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     } catch (err) {
       if (mine !== run) return;
       // A download goes on in the app: keep asking, so the bar resumes and the card still turns ready.
-      if (Object.values(lastStates).includes("downloading")) {
+      if (moving || Object.values(lastStates).includes("downloading")) {
         failures++;
         timer = setTimeout(refresh, Math.min(MODEL_DOWNLOAD_POLL_MS * 2 ** failures, MODEL_DOWNLOAD_RETRY_MAX_MS));
       }
@@ -1286,7 +1375,9 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     if (mine !== run || !Array.isArray(rows)) return;
     failures = 0;
     render(rows);
-    if (rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    const wasMoving = moving;
+    moving = rows.some((d) => d.way_out && describeModelMove(d.way_out));
+    if (moving || rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
     // A Delete that is off for a passing reason (a job uses the model, a switch runs) is read again, so it comes back.
     else if (rows.some((d) => d.delete_busy)) timer = setTimeout(refresh, MODEL_DELETE_RECHECK_MS);
     const before = lastStates;
@@ -1294,6 +1385,7 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     for (const d of rows) {
       if (d.state === "ready" && before[d.id] && before[d.id] !== "ready") onReady(d);
     }
+    if (wasMoving && !moving) onMoved(); // the app runs on another model now, or the move failed
   }
 
   return { refresh };
@@ -1313,6 +1405,7 @@ const modelCards = mountModelCards(document.getElementById("model-cards"), {
     switchModel(id);
   },
   onReady: () => loadModelSwitcher(),
+  onMoved: () => loadModelSwitcher(),
 });
 
 // " ✓ downloaded" or " · not downloaded (~670 MB)" for a model with a copy on this PC; nothing for the

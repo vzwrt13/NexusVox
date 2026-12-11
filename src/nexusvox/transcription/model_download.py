@@ -23,7 +23,7 @@ import os
 import socket
 import stat as stat_flags
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ..config import MODEL_REGISTRY, model_download_state
@@ -52,10 +52,14 @@ _OFFLINE_NAMES = frozenset(
         "NewConnectionError",
         "MaxRetryError",
         "NameResolutionError",
-        "LocalEntryNotFoundError",
         "OfflineModeIsEnabled",
     }
 )
+# huggingface_hub's name for "not cached, and the server could not give it": no connection, unless what it was raised
+# from says that the server did answer (a 403, a 503, ...).
+_MAYBE_OFFLINE_NAME = "LocalEntryNotFoundError"
+# The answers that mean the files are not to be had; any other (a busy or broken server, a proxy) may pass.
+_GONE_STATUSES = frozenset({401, 403, 404, 410})
 
 
 class DeleteRefused(RuntimeError):
@@ -84,7 +88,7 @@ class ModelNotDownloaded(RuntimeError):
 
 _lock = threading.Lock()
 _allowed: set[str] = set()
-# model id -> {"state": "downloading" | "ready" | "error", "error": str | None, "offline": bool}
+# model id -> {"state": "downloading" | "ready" | "error", "error": str | None, "offline": bool, "temporary": bool}
 _jobs: dict[str, dict] = {}
 # model id -> the partial files (path -> size) that were there when its last download was started
 _leftovers: dict[str, dict[str, int]] = {}
@@ -146,14 +150,18 @@ def fetch_pinned(model_id: str) -> Path | None:
 def job(model_id: str) -> dict:
     """The last download the user started for `model_id`: `state` is idle, downloading, ready or error."""
     with _lock:
-        return dict(_jobs.get(model_id) or {"state": "idle", "error": None, "offline": False})
+        return dict(_jobs.get(model_id) or _job("idle"))
+
+
+def _job(state: str, error: str | None = None, offline: bool = False, temporary: bool = False) -> dict:
+    return {"state": state, "error": error, "offline": offline, "temporary": temporary}
 
 
 def start(model_id: str, load: Callable[[], object]) -> bool:
     """Allow the download of `model_id` and run `load` (the engine's model load) in a thread.
 
     False when a download of it is already running. `load` raises on failure; the reason is kept for the dashboard,
-    with `offline` set when there was no connection.
+    with `offline` set when there was no connection, and `temporary` when a later try may work (offline included).
     """
     leftovers = {path: stat.st_size for path, stat in _files(model_id, "blobs") if path.endswith(".incomplete")}
     with _lock:
@@ -161,7 +169,7 @@ def start(model_id: str, load: Callable[[], object]) -> bool:
             return False
         _allowed.add(model_id)
         _leftovers[model_id] = leftovers
-        _jobs[model_id] = {"state": "downloading", "error": None, "offline": False}
+        _jobs[model_id] = _job("downloading")
     logger.info("Download of the speech model %s started by the user", model_id)
     threading.Thread(target=_run, args=(model_id, load), name="model-download", daemon=True).start()
     return True
@@ -177,29 +185,68 @@ def _run(model_id: str, load: Callable[[], object]) -> None:
         )
         with _lock:
             _allowed.discard(model_id)  # the next attempt is the user's click again
-            _jobs[model_id] = {
-                "state": "error",
-                "error": OFFLINE_MESSAGE if offline else f"The download failed: {exc}",
-                "offline": offline,
-            }
+            error = OFFLINE_MESSAGE if offline else f"The download failed: {_reason(exc)}"
+            _jobs[model_id] = _job("error", error, offline, offline or _is_temporary(exc))
         return
     logger.info("Speech model %s downloaded and loaded", model_id)
     with _lock:
-        _jobs[model_id] = {"state": "ready", "error": None, "offline": False}
+        _jobs[model_id] = _job("ready")
 
 
 def is_offline(exc: BaseException) -> bool:
-    """Whether `exc`, or an exception it was raised from, says that the network could not be reached."""
+    """Whether `exc`, or an exception it was raised from, says that the network could not be reached.
+
+    A server that answered, only not with the file, is not "offline": going online would not help.
+    """
+    maybe = False
+    for current in _chain(exc):
+        names = {cls.__name__ for cls in type(current).__mro__}
+        if _http_status(current) is not None or "FileMetadataError" in names:
+            return False
+        if isinstance(current, (ConnectionError, socket.gaierror, TimeoutError)) or names & _OFFLINE_NAMES:
+            return True
+        maybe = maybe or _MAYBE_OFFLINE_NAME in names
+    return maybe
+
+
+def _chain(exc: BaseException) -> Iterator[BaseException]:
+    """`exc` and what it was raised from."""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, (ConnectionError, socket.gaierror, TimeoutError)):
-            return True
-        if any(cls.__name__ in _OFFLINE_NAMES for cls in type(current).__mro__):
-            return True
+        yield current
         current = current.__cause__ or current.__context__
-    return False
+
+
+def _http_status(exc: BaseException) -> int | None:
+    """The status of the server's answer an HTTP error carries (requests, httpx, huggingface_hub), else None."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _refusal(exc: BaseException) -> int | None:
+    """The status the server refused the download with; None when the failure was something else."""
+    return next((status for status in map(_http_status, _chain(exc)) if status is not None), None)
+
+
+def _is_temporary(exc: BaseException) -> bool:
+    """Whether a later try may work, so the files are not to be called gone: a busy or broken server, a proxy."""
+    status = _refusal(exc)
+    if status is not None:
+        return status not in _GONE_STATUSES
+    # huggingface_hub: something answered, but not with what Hugging Face sends (a proxy, a login page).
+    return any(cls.__name__ == "FileMetadataError" for current in _chain(exc) for cls in type(current).__mro__)
+
+
+def _reason(exc: BaseException) -> str:
+    """Why a download failed, for the user: huggingface_hub's own text for an HTTP error is a page about tokens."""
+    status = _refusal(exc)
+    if status is None:
+        return str(exc)
+    if status in _GONE_STATUSES:
+        return f"Hugging Face does not have the model's files available (error {status})."
+    return f"Hugging Face cannot deliver the model's files right now (error {status}). Try again later."
 
 
 def _files(model_id: str, part: str) -> list[tuple[str, os.stat_result]]:

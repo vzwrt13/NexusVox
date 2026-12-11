@@ -131,6 +131,7 @@ tests/
 | `test_dashboard_api.py` | `dashboard/routes_*.py` | All `/api/*` HTTP endpoints return correct status codes and JSON shape |
 | `test_transcriber.py` | `transcription/transcriber.py` | BaseTranscriber ABC, factory function, VoxtralRealtimeTranscriber (the custom realtime client), OpenAIHttpTranscriber |
 | `test_docker_compose.py` | `docker/docker-compose.yml`, `config.py` | Ports published on 127.0.0.1 only; `localhost` container URLs sent to 127.0.0.1 |
+| `test_model_note.py` | `dashboard/api_model_move.py`, `dashboard/model_move.py`, `static/dashboard-model-note.js` | Who sees Home's note about Parakeet Ultra, closing it, the download that ends in a switch, the model of a new install, v3 as the way out when Ultra cannot be fetched |
 | `test_docker_ctl.py` | `system/docker_ctl.py` | Docker profile start/stop, health-check waiting |
 | `test_file_transcribe.py` | `transcription/file_transcribe.py` | Extension detection, WAV passthrough, audio conversion, chunking |
 | `test_file_cleanup.py` | `file_cleanup.py` | Chunking at paragraphs and sentences (English and German), speaker labels kept, per-passage fallback, giving up on a dead model, progress |

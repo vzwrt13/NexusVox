@@ -14,6 +14,9 @@
 //     page ("settings/vocabulary", "analytics/week"). An entry without a target has no "Show me" link.
 //   - pick the features worth a mention, not every change: three or four steps are plenty.
 const PIP_WHATS_NEW = {
+  "1.0.5": [
+    { title: "Meet Parakeet Ultra", text: "A newer speech model that makes fewer mistakes in longer speech; short dictations come out about the same. You find it under Settings > Models.", target: "settings/models" },
+  ],
   "1.0.2": [
     { title: "Install updates here", text: "Check for updates in the sidebar now offers Install update. NexusVox checks the installer's signature, installs it and restarts." },
   ],

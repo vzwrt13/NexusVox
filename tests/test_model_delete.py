@@ -661,7 +661,13 @@ MODELS_JS = (STATIC / "dashboard-settings-models.js").read_text(encoding="utf-8"
 def _describe(row: dict) -> dict:
     helpers = "".join(
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard")
+        for name in (
+            "describeModelDownload",
+            "describeModelMove",
+            "describeModelWayOut",
+            "describeModelDiskSize",
+            "describeModelCard",
+        )
     )
     out = subprocess.run(
         ["node", "-e", f"{helpers}\nconsole.log(JSON.stringify(describeModelCard({json.dumps(row)})))"],

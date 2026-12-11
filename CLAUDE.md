@@ -15,7 +15,7 @@ Anything that matches spoken words (voice commands, number words, OS/assistant t
 ## Quick Reference
 
 ```bash
-cd docker && docker compose --profile parakeet up --build   # inference server (NVIDIA GPU + Docker); or --profile whisper
+cd docker && docker compose --profile parakeet-ultra up --build  # inference server (NVIDIA GPU + Docker); or --profile parakeet (v3) / whisper
 pip install -e ".[dev]"                                     # Python 3.11+
 python -m nexusvox                                          # run
 ruff check src/ && ruff format --check src/                 # lint before pushing

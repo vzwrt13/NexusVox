@@ -94,7 +94,7 @@ def test_both_models_are_listed_with_size_and_ultra_is_not_downloaded(db, sessio
     _on_disk(monkeypatch, {V3: True, ULTRA: False})
     rows = _rows(_api(db, session_factory, _Engine(), model=V3, device="cpu"))
 
-    assert list(rows) == [V3, ULTRA]  # Whisper has no card
+    assert list(rows) == [ULTRA, V3]  # the recommended one first; Whisper has no card
     assert (rows[V3]["active"], rows[V3]["state"], rows[V3]["size"]) == (True, "ready", "~670 MB")
     assert (rows[ULTRA]["active"], rows[ULTRA]["state"], rows[ULTRA]["size"]) == (False, "missing", "~670 MB")
     ultra = rows[ULTRA]  # device "cpu": no container either
@@ -283,7 +283,7 @@ def test_only_a_parakeet_model_can_be_downloaded_by_id(db, session_factory, gpu_
 
 def test_the_routes(flask_client):
     rows = flask_client.get("/api/models/downloads").get_json()
-    assert [row["id"] for row in rows] == [V3, ULTRA]
+    assert [row["id"] for row in rows] == [ULTRA, V3]
     refused = flask_client.post("/api/models/download", json={"model": WHISPER})
     assert refused.status_code == 400 and refused.get_json()["refused"]
 
@@ -304,7 +304,13 @@ def test_the_cards_have_their_place_and_poll_their_endpoint():
 def _card(d: dict) -> dict:
     helpers = "".join(
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard")
+        for name in (
+            "describeModelDownload",
+            "describeModelMove",
+            "describeModelWayOut",
+            "describeModelDiskSize",
+            "describeModelCard",
+        )
     )
     out = subprocess.run(
         ["node", "-e", f"{helpers}\nconsole.log(JSON.stringify(describeModelCard({json.dumps(d)})))"],
@@ -499,20 +505,20 @@ def test_the_recommended_model_is_the_one_the_config_template_gives_a_new_instal
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
     rows = api.get_model_downloads()
-    assert config.recommended_model() == V3 and [r["id"] for r in rows] == [V3, ULTRA]
-    assert [(r["recommended"], r["badge"]) for r in rows] == [(True, "Recommended"), (False, "Newer version")]
-    assert rows[0]["summary"] == "Fast and reliable, 25 European languages. About 670 MB."
-
-    # #467 changes `model` in the template and nothing else: the cards follow.
-    template = config.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8").replace(
-        'model = "parakeet-tdt-0.6b"\n', f'model = "{ULTRA}"\n'
-    )
-    monkeypatch.setattr(config, "_read_text", lambda path: template)
-    rows = api.get_model_downloads()
-    assert [r["id"] for r in rows] == [ULTRA, V3]
+    assert config.recommended_model() == ULTRA and [r["id"] for r in rows] == [ULTRA, V3]
     assert [(r["recommended"], r["badge"]) for r in rows] == [(True, "Recommended"), (False, "Previous version")]
     assert rows[0]["summary"] == "Fewer mistakes, especially in longer speech."
     assert rows[1]["summary"] == "The earlier model, about 670 MB."
+
+    # The template's `model` line alone decides it: the cards follow another one.
+    template = config.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8").replace(
+        f'model = "{ULTRA}"\n', f'model = "{V3}"\n'
+    )
+    monkeypatch.setattr(config, "_read_text", lambda path: template)
+    rows = api.get_model_downloads()
+    assert [r["id"] for r in rows] == [V3, ULTRA]
+    assert [(r["recommended"], r["badge"]) for r in rows] == [(True, "Recommended"), (False, "Newer version")]
+    assert rows[0]["summary"] == "Fast and reliable, 25 European languages. About 670 MB."
 
 
 def test_a_template_that_cannot_be_read_or_names_no_model_recommends_the_default(monkeypatch):
@@ -593,7 +599,14 @@ def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_
     pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
     pieces += [
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard", "mountModelCards")
+        for name in (
+            "describeModelDownload",
+            "describeModelMove",
+            "describeModelWayOut",
+            "describeModelDiskSize",
+            "describeModelCard",
+            "mountModelCards",
+        )
     ]
     rows = [
         {
@@ -697,7 +710,14 @@ def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_b
     pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
     pieces += [
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard", "mountModelCards")
+        for name in (
+            "describeModelDownload",
+            "describeModelMove",
+            "describeModelWayOut",
+            "describeModelDiskSize",
+            "describeModelCard",
+            "mountModelCards",
+        )
     ]
     script = (
         FAKE_DOM.replace("const fetch =", "var fetch =")

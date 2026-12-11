@@ -1609,6 +1609,11 @@ canvas { width: 100% !important; max-height: 260px; }
 .home-recent-row:hover, .home-recent-row:focus-visible { background: var(--surface2); }
 .home-recent-title { font-size: 14px; }
 .home-recent-meta { font-size: 12px; color: var(--text-dim); }
+.model-note { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-bottom: 20px; padding-right: 52px; font-size: 14px; }
+.model-note[hidden], .model-note [hidden] { display: none; }
+.model-note p { margin: 0; max-width: 100%; }
+.model-note .model-download-progress { max-width: 100%; }
+.model-note-close { position: absolute; top: 12px; right: 12px; min-width: 28px; padding-left: 8px; padding-right: 8px; }
 .failed-takes { margin-bottom: 20px; }
 .failed-takes[hidden] { display: none; }
 .failed-takes .settings-hint { margin: 0 0 12px; }

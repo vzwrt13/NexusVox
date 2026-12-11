@@ -4,8 +4,10 @@ Measured 2026-12-10 (issue #449) to decide whether Parakeet Ultra can ship in 1.
 nothing in the app. **Since then** Ultra can be picked under Settings > Models and runs on the CPU (items 1, 2, 3 and 7
 of [What shipping needs](#what-shipping-needs), issue #464) and, from source, in a GPU container of its own (items 4
 and 5, issue #466). Settings > Models shows v3 and Ultra as cards with state, size and progress, and says where Ultra
-runs (item 6; issue #465). How it works: [internals/transcription.md](internals/transcription.md). The default model is
-unchanged.
+runs (item 6; issue #465). How it works: [internals/transcription.md](internals/transcription.md). After a hand test on
+2026-12-11 (dictation on CPU and GPU, meetings with two speakers on both) the maintainer made Ultra the model of **new**
+installations (issue #467); an existing one keeps its model and is told about Ultra once on Home. The recommendation
+below, not to make it the default, was written before that test.
 
 **Verdict: ship Ultra as a selectable model on 2026-12-16, not as the default.** On FLEURS it makes fewer mistakes than
 v3 in German and English, on CPU and on GPU, at the same speed and the same size, and it behaves like v3 in the other

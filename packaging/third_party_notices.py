@@ -256,8 +256,16 @@ def ffmpeg_section(bundle: Path, libraries: dict[str, dict[str, str]] | None = N
 FOOTER = """\
 Speech models
 -------------
-No model is installed with NexusVox. A model is downloaded from Hugging Face when you first dictate and is covered by
-its own licence (for Parakeet TDT 0.6B v3: CC-BY-4.0, (c) NVIDIA). See THIRD_PARTY_LICENSES.md.
+No model is installed with NexusVox. A model is downloaded from Hugging Face when you ask for it and is covered by its
+own licence:
+
+    Parakeet Ultra - CC-BY-4.0, (c) Moondream and NVIDIA: moondream/parakeet-ultra, post-trained by Moondream from
+    NVIDIA's parakeet-tdt-0.6b-v3. On the CPU, NexusVox downloads it as the ONNX copy
+    Masterx/parakeet-tdt-0.6b-ultra-onnx (converted to ONNX, int8).
+    Parakeet TDT 0.6B v3 - CC-BY-4.0, (c) NVIDIA: nvidia/parakeet-tdt-0.6b-v3. On the CPU, NexusVox downloads it as the
+    ONNX copy istupakov/parakeet-tdt-0.6b-v3-onnx (converted to ONNX, int8).
+
+CC-BY-4.0: https://creativecommons.org/licenses/by/4.0/legalcode. See THIRD_PARTY_LICENSES.md.
 """
 
 

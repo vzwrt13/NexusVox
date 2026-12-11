@@ -7,7 +7,7 @@ import functools
 import time
 from dataclasses import replace
 
-from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, model_needs_docker, save_config
+from ..config import DEFAULT_MODEL, MODEL_REGISTRY, ULTRA_MODEL, InferenceConfig, model_needs_docker, save_config
 from ..config_sections.inference import loopback_url, model_may_use_docker
 from ..system import docker_ctl
 from ..system.paths import DOCKER_UNAVAILABLE_MSG, is_frozen
@@ -23,6 +23,8 @@ _DEFAULT_SERVER_URL = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
 
 # A press without the speech model opens the dashboard at most this often; the error cue sounds every time.
 MODEL_HINT_INTERVAL_S = 60.0
+# How often a switch that waits for a dictation to end looks again (seconds).
+SWITCH_WAIT_POLL_S = 0.2
 # How often a model's optional container is asked whether it gave up loading its model.
 CONTAINER_WATCH_S = 10.0
 
@@ -43,6 +45,7 @@ def apply_startup_fallback(inference: InferenceConfig, device: str) -> None:
         fallback,
     )
     inference.model = fallback
+    inference.stands_in = True
     if model_needs_docker(fallback, device):
         inference.server_url = str(MODEL_REGISTRY[fallback]["default_url"])
 
@@ -83,6 +86,10 @@ class ModelSwitching:
     def _switch_in_progress(self) -> bool:
         """Whether a model switch is tearing down or building the transcriber right now."""
         return self._switch_status not in ("idle", "ready", "error")
+
+    def _must_wait_to_switch(self) -> bool:
+        """Whether a dictation that is not to be abandoned yet, or another switch, is in the way of a switch."""
+        return self._switch_in_progress() or (self._transcriber_lock.locked() and not self._waits_too_long())
 
     def _build_transcriber(self):
         """The transcriber for `[inference]` as it stands, on the resolved device."""
@@ -183,7 +190,7 @@ class ModelSwitching:
         await self._stop_quietly(profile)  # do not leave a half-started container behind
         return False, f"The {name} container did not start, using the CPU"
 
-    async def switch_model(self, model_id: str) -> None:
+    async def switch_model(self, model_id: str, wait: bool = False, cpu_only: bool = False) -> None:
         """Switch to a different transcription model.
 
         In-process (Parakeet or Whisper on CPU) and custom-server switches skip Docker entirely;
@@ -191,19 +198,36 @@ class ModelSwitching:
         is optional: it is started when it can be, and without it the switch goes to the CPU (`_container_optional`).
         The switch holds `_transcriber_lock` throughout, as a dictation cycle does for its take: a switch is
         refused during a dictation (one that has waited long for its text is abandoned instead), and a press during
-        a switch records nothing (`_take_during_switch`).
+        a switch records nothing (`_take_during_switch`). With `wait` (a switch that follows a download, long after
+        the user's click) it is not refused: it waits until the dictation or the other switch is over, or until the
+        dictation may be abandoned. A model the user has chosen by then stays: the wait ends without a switch. With
+        `cpu_only` no container is started: a model that can run on the CPU does (engine "auto" still moves to a server
+        that answers).
         """
         if model_id not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model: {model_id}")
-        if model_id != self._config.inference.model and not self._switch_in_progress() and self._waits_too_long():
+        chosen = self._config.inference.model
+        while wait and self._must_wait_to_switch():
+            await asyncio.sleep(SWITCH_WAIT_POLL_S)
+        if (
+            model_id != chosen
+            and self._config.inference.model == chosen
+            and not self._switch_in_progress()
+            and self._waits_too_long()
+        ):
             # A take stuck on a hung engine must not keep the user from a working one. It is not given up for a
             # switch that is refused anyway.
             blocked = await asyncio.get_running_loop().run_in_executor(None, self._switch_blocked_by, model_id)
             if blocked:
                 raise RuntimeError(blocked)
             await self._free_transcriber()
+        if wait and self._config.inference.model != chosen:
+            return
         if self._switch_in_progress():
             raise RuntimeError("Model switch already in progress")
+        if wait and (model_download.is_deleting(model_id) or model_download.is_downloaded(model_id) is False):
+            # It was there when the wait began: the model that works stays.
+            raise RuntimeError("The model was deleted from this PC meanwhile")
 
         old_model = self._config.inference.model
         if old_model == model_id:
@@ -226,12 +250,19 @@ class ModelSwitching:
             raise RuntimeError(DOCKER_UNAVAILABLE_MSG)
         # Set once the switch runs on the CPU although Docker was wanted. Checked before the old container
         # is stopped: with Docker out of reach `compose stop` would fail first.
-        cpu_reason = docker_ctl.unavailable_reason() if new_needs_docker and cpu_fallback_ok else None
+        cpu_reason = None
+        skips_docker = cpu_only and new_needs_docker and cpu_fallback_ok
+        if skips_docker:
+            new_needs_docker = False
+        elif new_needs_docker and cpu_fallback_ok:
+            cpu_reason = docker_ctl.unavailable_reason()
         if cpu_reason:
             new_needs_docker = False
             old_was_docker = False  # nothing of ours can be running without Docker
 
-        new_optional, old_optional = self._container_optional(model_id), self._container_optional(old_model)
+        new_optional = self._container_optional(model_id) and not cpu_only
+        old_optional = self._container_optional(old_model)
+        old_note_closed, old_stands_in = self._config.ultra_note_closed, self._config.inference.stands_in
 
         self._cancel_switch_reset()
         started = ""  # the profile this switch started, stopped again if the switch fails
@@ -316,10 +347,15 @@ class ModelSwitching:
                     self._switch_note = f"{cpu_reason}, using the CPU"
                     logger.info("Model %s runs on the CPU: %s", model_id, cpu_reason)
                     self._transcriber = self._create_cpu_fallback_transcriber()
+                elif skips_docker:
+                    self._transcriber = self._create_cpu_fallback_transcriber()
                 else:
                     self._switch_note = optional_note
                     self._transcriber = self._build_transcriber()
                 replaced = True
+                if ULTRA_MODEL in (old_model, model_id):  # whoever used Ultra needs no note about it
+                    self._config.ultra_note_closed = True
+                self._config.inference.stands_in = False
                 # The last step that can fail: once the file names the new model the switch stands, so memory
                 # and file never disagree on the model.
                 save_config(self._config)
@@ -331,6 +367,8 @@ class ModelSwitching:
                 # Keep the config on the model that is actually serving.
                 self._config.inference.model = old_model
                 self._config.inference.server_url = old_url
+                self._config.inference.stands_in = old_stands_in
+                self._config.ultra_note_closed = old_note_closed
                 # Fallback: restart the old container if it was Docker-backed. The old transcriber was only
                 # disconnected and serves again; it is rebuilt only when the new one had already replaced it.
                 # The lock stays held meanwhile, so no dictation starts against a transcriber about to change.

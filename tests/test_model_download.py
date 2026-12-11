@@ -106,7 +106,7 @@ def test_a_download_that_fails_offline_says_so_and_takes_the_permission_back(ask
     md.start(PARAKEET, offline)
     job = _wait_for(md, PARAKEET)
 
-    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True}
+    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True, "temporary": True}
     assert md.missing(PARAKEET)  # only the next click (Retry) downloads again
 
 
@@ -121,7 +121,8 @@ def test_retry_after_a_failure_downloads_again(ask_before_download, monkeypatch)
             raise OSError("disk full")
 
     md.start(PARAKEET, flaky)
-    assert _wait_for(md, PARAKEET) == {"state": "error", "error": "The download failed: disk full", "offline": False}
+    job = _wait_for(md, PARAKEET)
+    assert (job["state"], job["error"], job["offline"]) == ("error", "The download failed: disk full", False)
     md.start(PARAKEET, flaky)  # Retry
     assert _wait_for(md, PARAKEET)["state"] == "ready"
     assert len(attempts) == 2
@@ -156,6 +157,65 @@ def test_offline_is_told_from_the_exception_chain(exc):
         assert is_offline(exc)
     else:
         assert is_offline(exc) == (type(exc) is not OSError)
+
+
+def _http_error(status: int) -> Exception:
+    class HTTPError(OSError):
+        response = type("Response", (), {"status_code": status})()
+
+    return HTTPError(f"{status} Client Error, please log in with a token")
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 410, 407, 429, 500, 503])
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_a_server_that_answers_without_the_file_is_not_offline(ask_before_download, status, wrapped):
+    """huggingface_hub wraps a refused repository in the error it also raises without a connection."""
+    md = ask_before_download
+
+    class LocalEntryNotFoundError(FileNotFoundError):
+        pass
+
+    def load():
+        if not wrapped:
+            raise _http_error(status)
+        raise LocalEntryNotFoundError("please check your connection") from _http_error(status)
+
+    md.start(PARAKEET, load)
+    job = _wait_for(md, PARAKEET)
+    assert (job["state"], job["offline"]) == ("error", False)
+    gone = status in (401, 403, 404, 410)
+    assert job["temporary"] is not gone
+    assert job["error"] == "The download failed: Hugging Face " + (
+        f"does not have the model's files available (error {status})."
+        if gone
+        else f"cannot deliver the model's files right now (error {status}). Try again later."
+    )
+
+
+def test_a_proxys_own_page_is_no_reason_to_call_the_files_gone(ask_before_download):
+    md = ask_before_download
+
+    class FileMetadataError(OSError):  # huggingface_hub's, matched by name
+        pass
+
+    md.start(PARAKEET, lambda: (_ for _ in ()).throw(FileMetadataError("no ETag")))
+    job = _wait_for(md, PARAKEET)
+    assert (job["offline"], job["temporary"]) == (False, True)
+
+
+def test_the_real_huggingface_errors_are_told_apart():
+    import httpx
+    from huggingface_hub.errors import LocalEntryNotFoundError, RepositoryNotFoundError
+
+    from nexusvox.transcription.model_download import is_offline
+
+    request = httpx.Request("GET", "https://huggingface.co/x/y")
+    gone = RepositoryNotFoundError("gone", response=httpx.Response(404, request=request))
+    assert not is_offline(gone)
+    for cause, offline in ((gone, False), (httpx.ConnectError("no route"), True)):
+        error = LocalEntryNotFoundError("not cached")
+        error.__cause__ = cause
+        assert is_offline(error) is offline
 
 
 def test_progress_counts_the_bytes_in_the_cache(monkeypatch, tmp_path):
@@ -551,6 +611,7 @@ def test_the_box_shows_hardware_model_and_size_before_anything_downloads(
         "progress": None,
         "error": None,
         "offline": False,
+        "way_out": None,
     }
     assert engine.loads == 0
 
@@ -694,7 +755,7 @@ def test_the_box_shows_megabytes_and_never_zero_percent():
         "Downloading Parakeet... 4 MB so far",
         "Downloading Parakeet... 42% (281 MB)",
     ]
-    assert "if (!d.progress) bar.removeAttribute" in MODELS_JS
+    assert "if (!progress) bar.removeAttribute" in MODELS_JS
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert ".model-download-progress:indeterminate" in css and "@keyframes progress-slide" in css
 

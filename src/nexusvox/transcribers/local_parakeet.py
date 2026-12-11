@@ -26,6 +26,7 @@ import numpy as np
 from ..config import MODEL_REGISTRY, InferenceConfig, model_download_state
 from ..system.logsetup import Text
 from ..transcription import model_download
+from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.transcriber import SPEAKERS_NEED_GPU, BaseTranscriber, TranscriptionResult, Word
 
 logger = logging.getLogger(__name__)
@@ -207,9 +208,6 @@ class _LoadedModel:
         self.preloading = False
         # False once the app switched to another model: a load that ends after that is not kept in memory.
         self.kept = True
-        # How many transcribers are connected to this model (a dictation, an upload, a meeting window): it is not
-        # deleted while there is one.
-        self.users = 0
         # The transcribers that keep a reference to the loaded model; a delete lets go of it (Windows holds the files).
         self.holders: weakref.WeakSet[LocalParakeetTranscriber] = weakref.WeakSet()
 
@@ -323,17 +321,17 @@ class LocalParakeetTranscriber(BaseTranscriber):
         return self._model
 
     def _claim(self) -> None:
-        """Count this transcriber as a user of its model until `_unclaim`."""
+        """Count this transcriber as a user of its model until `_unclaim` (a take; a whole job holds its own)."""
         with self._state_lock:
             if not self._claimed:
                 self._claimed = True
-                self._entry(self.local_model).users += 1
+                model_download.acquire(self.local_model)
 
     def _unclaim(self) -> None:
         with self._state_lock:
             if self._claimed:
                 self._claimed = False
-                self._entry(self.local_model).users -= 1
+                model_download.release(self.local_model)
 
     @classmethod
     def set_kept(cls, model_id: str, kept: bool) -> None:
@@ -355,9 +353,8 @@ class LocalParakeetTranscriber(BaseTranscriber):
 
     @classmethod
     def in_use(cls, model_id: str) -> bool:
-        """Whether a dictation, an upload or a meeting has a transcriber connected to the model."""
-        with cls._state_lock:
-            return cls._entry(model_id).users > 0
+        """Whether a dictation, an upload or a meeting uses the model (`model_download.in_use`)."""
+        return model_download.in_use(model_id)
 
     @classmethod
     def is_loading(cls, model_id: str) -> bool:
@@ -377,9 +374,9 @@ class LocalParakeetTranscriber(BaseTranscriber):
         if not entry.lock.acquire(blocking=False):
             raise model_download.DeleteRefused("The model is being downloaded or loaded right now.")
         try:
+            if model_download.in_use(model_id):
+                raise model_download.DeleteRefused("A dictation, upload or meeting is using the model right now.")
             with cls._state_lock:
-                if entry.users > 0:
-                    raise model_download.DeleteRefused("A dictation, upload or meeting is using the model right now.")
                 entry.model = None
                 for holder in list(entry.holders):
                     holder._model = None
@@ -461,11 +458,19 @@ class LocalParakeetTranscriber(BaseTranscriber):
 
     async def connect(self) -> None:
         # A hotkey press without the model fails here, before anything is recorded, and the app says where to get it.
-        if not self._loaded():
-            model_download.require(self.local_model)
+        # Claim first, then look: a delete that starts meanwhile either sees the claim and refuses, or has marked the
+        # model as being deleted before this looks, and the press fails here, before anything is recorded.
+        self._claim()
+        try:
+            if model_download.is_deleting(self.local_model):
+                raise ModelNotDownloaded(self.local_model)
+            if not self._loaded():
+                model_download.require(self.local_model)
+        except BaseException:
+            self._unclaim()
+            raise
         self._audio_buffer = bytearray()
         self._connected = True
-        self._claim()
         # Trigger a background load so the first recording doesn't pay the full download and
         # load latency inside finish().
         if self._begin_preload():

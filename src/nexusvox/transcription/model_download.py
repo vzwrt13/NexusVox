@@ -90,6 +90,9 @@ _jobs: dict[str, dict] = {}
 _leftovers: dict[str, dict[str, int]] = {}
 # Models whose files are being deleted right now: no download starts for them meanwhile.
 _deleting: set[str] = set()
+# model id -> how many users it has: a transcriber connected for one take, or a whole upload or meeting
+# (`acquire` / `hold`). A model with a user is not deleted.
+_users: dict[str, int] = {}
 
 
 def is_allowed(model_id: str) -> bool:
@@ -382,6 +385,46 @@ def _remove_any(path: str, failures: list[str]) -> None:
         _remove_file(path, failures)
 
 
+def acquire(model_id: str | None) -> None:
+    """Count one more user of `model_id` (None: an engine without a local model, nothing to count)."""
+    if model_id:
+        with _lock:
+            _users[model_id] = _users.get(model_id, 0) + 1
+
+
+def release(model_id: str | None) -> None:
+    if model_id:
+        with _lock:
+            _users[model_id] = max(0, _users.get(model_id, 0) - 1)
+
+
+def hold(model_id: str | None) -> Callable[[], None]:
+    """`acquire` for as long as a job runs (an upload, a meeting): returns the function that ends it, once.
+
+    A job connects and finishes once per piece, and the model must stay between two pieces too.
+    """
+    acquire(model_id)
+    done = threading.Event()
+
+    def end() -> None:
+        if not done.is_set():
+            done.set()
+            release(model_id)
+
+    return end
+
+
+def in_use(model_id: str) -> bool:
+    """Whether a dictation, an upload or a meeting uses the model right now."""
+    with _lock:
+        return _users.get(model_id, 0) > 0
+
+
+def is_deleting(model_id: str) -> bool:
+    with _lock:
+        return model_id in _deleting
+
+
 def begin_delete(model_id: str) -> bool:
     """Claim the deletion of `model_id`; False when it is downloading or already being deleted."""
     with _lock:
@@ -437,3 +480,4 @@ def _reset() -> None:
         _jobs.clear()
         _leftovers.clear()
         _deleting.clear()
+        _users.clear()

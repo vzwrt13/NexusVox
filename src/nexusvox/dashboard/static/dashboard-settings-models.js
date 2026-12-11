@@ -945,6 +945,9 @@ function mountModelDownload(host, onChange = () => {}) {
   return { refresh };
 }
 
+// How often the cards look again while a Delete is off for a reason that passes (ms).
+const MODEL_DELETE_RECHECK_MS = 3000;
+
 // ── Model cards (Settings > Models) ─────────────────────────────────
 // One card per Parakeet model (GET /api/models/downloads): its state, size and progress, where it runs, and what
 // that means for speaker detection. A model that is not active can be downloaded while the active one keeps
@@ -996,7 +999,8 @@ function describeModelCard(d) {
     (d.state === "ready" || d.state === "none" || Boolean(d.backup));
   const freed = describeModelDiskSize(d.disk_bytes || 0);
   const remove = {
-    show: d.state === "ready" && d.disk_bytes > 0,
+    // Whatever is on disk can go, also a copy that is not complete (half deleted, a download that broke off).
+    show: d.state !== "downloading" && d.state !== "none" && d.disk_bytes > 0,
     blocked: d.delete_blocked || "",
     label: `Delete (frees ${freed})`,
     ask: `Delete ${d.name} from this PC? This frees ${freed}. You can download it again later.` +
@@ -1197,6 +1201,8 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     failures = 0;
     render(rows);
     if (rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    // A Delete that is off for a passing reason (a job uses the model, a switch runs) is read again, so it comes back.
+    else if (rows.some((d) => d.delete_busy)) timer = setTimeout(refresh, MODEL_DELETE_RECHECK_MS);
     const before = lastStates;
     lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
     for (const d of rows) {

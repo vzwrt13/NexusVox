@@ -253,7 +253,9 @@ class ModelsMixin(DashboardState):
             else:
                 speakers = "fallback" if fallback else "none"
             may_use_docker = model_may_use_docker(model_id, resolve_device(inference.device)) and not is_frozen()
-            disk_bytes = model_download.size_on_disk(model_id) if row["state"] == "ready" else 0
+            # What is on disk also when the copy is not (or no longer) complete: a half-deleted one can be removed.
+            disk_bytes = model_download.size_on_disk(model_id) if row["state"] in ("ready", "missing", "error") else 0
+            blocked, busy = self._delete_block(model_id, row) if disk_bytes else ("", False)
             rows.append(
                 {
                     **row,
@@ -267,7 +269,8 @@ class ModelsMixin(DashboardState):
                     # Delete: the bytes it frees, why it cannot be deleted now ("" when it can), and whether the model
                     # is the active one running in its container (dictation then needs the container).
                     "disk_bytes": disk_bytes,
-                    "delete_blocked": self._delete_block(model_id, row) if disk_bytes else "",
+                    "delete_blocked": blocked,
+                    "delete_busy": busy,
                     "delete_needs_docker": model_id == inference.model and bool(row["backup"]),
                 }
             )
@@ -278,18 +281,30 @@ class ModelsMixin(DashboardState):
         status = self._get_switch_status() if self._get_switch_status else {"status": "idle"}
         return status.get("status") in ("stopping", "starting", "waiting")
 
-    def _delete_block(self, model_id: str, row: dict) -> str:
-        """Why the downloaded copy of `model_id` cannot be deleted right now; "" when it can. `row` is its box."""
+    def _on_server_now(self, model_id: str) -> bool:
+        """Whether the active model's dictation runs on its GPU server right now, so the CPU copy is only a backup.
+
+        `backup` in a card's box only says that the model needs Docker on this GPU, not that the container answers:
+        with Docker down the engine is on the CPU and that copy is what dictates."""
+        transcriber = self._get_transcriber() if self._get_transcriber else None
+        return model_id == self._config.inference.model and transcriber is not None and bool(transcriber.needs_docker)
+
+    def _delete_block(self, model_id: str, row: dict) -> tuple[str, bool]:
+        """Why the copy of `model_id` cannot be deleted right now ("" when it can), and whether that reason is a passing
+        one (a job, a switch, a download: the cards look again soon) and not one that lasts until the user acts.
+        `row` is the model's box."""
         name = str(MODEL_REGISTRY[model_id]["display_name"])
         if self._switch_running():
-            return "A model switch is running. Delete it when the switch is done."
+            return "A model switch is running. Delete it when the switch is done.", True
         if row["state"] == "downloading" or LocalParakeetTranscriber.is_loading(model_id):
-            return f"{name} is downloading or loading right now."
-        if model_id == self._config.inference.model and not row["backup"]:
-            return f"{name} is the model in use. Switch to another model first."
+            return f"{name} is downloading or loading right now.", True
+        # A copy that is not complete (missing, error) dictates nothing, so what is left of it may go.
+        active = model_id == self._config.inference.model and row["state"] not in ("missing", "error")
+        if active and not self._on_server_now(model_id):
+            return f"{name} is the model in use. Switch to another model first.", False
         if LocalParakeetTranscriber.in_use(model_id):
-            return f"A dictation, upload or meeting is using {name} right now."
-        return ""
+            return f"A dictation, upload or meeting is using {name} right now.", True
+        return "", False
 
     def delete_model(self, model_id: object) -> dict:
         """The user's click on Delete: remove the downloaded copy of one Parakeet model from this PC.
@@ -302,7 +317,7 @@ class ModelsMixin(DashboardState):
         if info is None or info.get("inprocess_engine") != "parakeet-onnx":
             return {"refused": "This model has no copy on this PC that can be deleted."}
         row = self.get_model_download(model_id)
-        refused = self._delete_block(model_id, row)
+        refused, _busy = self._delete_block(model_id, row)
         if not refused and not model_download.size_on_disk(model_id):
             refused = f"{info['display_name']} is not on this PC."
         if not refused and not model_download.begin_delete(model_id):

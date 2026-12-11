@@ -100,10 +100,11 @@ def _api(db, session_factory, engine=None, **inference):
 
 
 class _Engine:
-    needs_docker = False
+    """The running engine; `on_server` is an engine that sends its takes to the GPU container right now."""
 
-    def __init__(self, local_model: str = V3) -> None:
+    def __init__(self, local_model: str = V3, *, on_server: bool = False) -> None:
         self.local_model = local_model
+        self.needs_docker = on_server
 
 
 @pytest.fixture
@@ -322,6 +323,125 @@ def test_a_connected_transcriber_uses_its_model_until_it_disconnects(cache, monk
     assert asyncio.run(run()) == (True, False)
 
 
+def test_a_press_while_the_model_is_being_deleted_is_refused_and_leaves_no_claim(cache, monkeypatch):
+    make_v3(cache)
+    transcriber = LocalParakeetTranscriber(InferenceConfig(model=V3))
+    assert md.begin_delete(V3)
+    try:
+        with pytest.raises(ModelNotDownloaded):
+            asyncio.run(transcriber.connect())
+    finally:
+        md.end_delete(V3)
+    assert not md.in_use(V3) and transcriber._connected is False
+
+
+def test_a_connect_that_fails_the_consent_leaves_no_claim(ask_before_download):
+    transcriber = LocalParakeetTranscriber(InferenceConfig(model=V3))
+    with pytest.raises(ModelNotDownloaded):
+        asyncio.run(transcriber.connect())
+    assert not md.in_use(V3)
+
+
+def test_a_connect_that_comes_first_holds_off_a_delete(cache, monkeypatch):
+    repo = make_v3(cache)
+    monkeypatch.setattr(LocalParakeetTranscriber, "_load", classmethod(lambda cls, model_id: object()))
+    transcriber = LocalParakeetTranscriber(InferenceConfig(model=V3))
+    asyncio.run(transcriber.connect())  # the take began
+
+    with pytest.raises(DeleteRefused):
+        LocalParakeetTranscriber.delete_downloaded(V3)
+    assert repo.exists()
+
+
+class _JobEngine:
+    """An engine of an upload or a meeting: it connects and finishes once per piece, like the real ones."""
+
+    needs_docker = False
+    supports_word_timestamps = False
+    word_timestamps = False
+    local_model = V3
+
+    def __init__(self) -> None:
+        self.in_use_between_pieces: list[bool] = []
+        self.disconnects = 0
+
+    async def prepare(self):
+        pass
+
+    async def connect(self):
+        self.in_use_between_pieces.append(md.in_use(V3))
+
+    async def send_audio_chunk(self, pcm):
+        pass
+
+    async def finish(self, timeout=None):
+        from nexusvox.transcription.transcriber import TranscriptionResult
+
+        result = TranscriptionResult()
+        result.finalize(text="ok")
+        return result
+
+    async def disconnect(self):
+        self.disconnects += 1
+
+
+def test_an_upload_keeps_its_model_between_two_pieces_and_lets_go_when_it_ends(monkeypatch):
+    import nexusvox.transcription.file_transcribe as ft
+    from nexusvox.transcription.transcriber import pcm16_to_wav_bytes
+
+    engine = _JobEngine()
+    monkeypatch.setattr(ft, "create_transcriber", lambda *a, **kw: engine)
+    wav = pcm16_to_wav_bytes(bytes(2) * 16_000, sample_rate=16_000)
+
+    asyncio.run(ft.transcribe_file([wav, wav, wav], InferenceConfig(model=V3)))
+
+    assert engine.in_use_between_pieces == [True, True, True]  # from the first piece to the last, not per piece
+    assert not md.in_use(V3) and engine.disconnects == 1
+
+
+def test_an_upload_that_fails_still_lets_go_of_its_model(monkeypatch):
+    import nexusvox.transcription.file_transcribe as ft
+    from nexusvox.transcription.transcriber import pcm16_to_wav_bytes
+
+    engine = _JobEngine()
+
+    async def broken(timeout=None):
+        raise RuntimeError("boom")
+
+    engine.finish = broken
+    monkeypatch.setattr(ft, "create_transcriber", lambda *a, **kw: engine)
+    wav = pcm16_to_wav_bytes(bytes(2) * 16_000, sample_rate=16_000)
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(ft.transcribe_file([wav], InferenceConfig(model=V3)))
+    assert not md.in_use(V3)
+
+
+def test_a_meeting_keeps_its_model_between_windows_until_it_closes():
+    from nexusvox.meetings.live import WindowTranscriber
+
+    engine = _JobEngine()
+    windows = WindowTranscriber(lambda: engine)
+    windows(bytes(3200))
+    assert md.in_use(V3)  # between two windows: nothing connected, still in use
+    windows(bytes(3200))
+    windows.close()
+    assert not md.in_use(V3)
+    windows.close()  # twice is harmless
+    assert not md.in_use(V3)
+
+
+def test_a_model_held_by_a_job_cannot_be_deleted_and_hold_ends_once():
+    end = md.hold(V3)
+    assert md.in_use(V3)
+    with pytest.raises(DeleteRefused):
+        LocalParakeetTranscriber.delete_downloaded(V3)
+    end()
+    end()
+    assert not md.in_use(V3)
+    md.hold(None)()  # an engine without a local model counts nothing
+
+
 # ── The dashboard ───────────────────────────────────────────────────────────────────────────────
 
 
@@ -411,7 +531,7 @@ def test_v3_active_on_the_gpu_keeps_a_cpu_copy_that_may_be_deleted_with_a_warnin
 ):
     repo = make_v3(cache)
     monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: False)
-    api = _api(db, session_factory, _Engine(), model=V3, device="cuda")
+    api = _api(db, session_factory, _Engine(on_server=True), model=V3, device="cuda")
 
     row = _rows(api)[V3]
     assert (row["runs"], row["backup"], row["active"]) == ("docker", True, True)
@@ -419,6 +539,22 @@ def test_v3_active_on_the_gpu_keeps_a_cpu_copy_that_may_be_deleted_with_a_warnin
 
     assert api.delete_model(V3)["ok"] is True
     assert not repo.exists()
+
+
+def test_a_copy_that_dictates_because_the_container_is_down_is_not_a_backup(
+    db, session_factory, gpu_pc, cache, monkeypatch
+):
+    """On a GPU PC `backup` only says that the model needs Docker; with Docker down the engine is on the CPU."""
+    repo = make_v3(cache)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: False)
+    api = _api(db, session_factory, _Engine(on_server=False), model=V3, device="cuda")
+
+    row = _rows(api)[V3]
+    assert row["backup"] is True and "model in use" in row["delete_blocked"] and row["delete_busy"] is False
+    assert "model in use" in api.delete_model(V3)["refused"]
+    assert repo.exists()
+    # Without a running engine nothing can be said for the copy either.
+    assert "model in use" in _api(db, session_factory, None, model=V3, device="cuda").delete_model(V3)["refused"]
 
 
 def test_unknown_and_other_models_and_odd_ids_are_refused(db, session_factory, cpu_pc, cache):
@@ -455,6 +591,51 @@ def test_a_delete_blocks_a_download_of_the_same_model_meanwhile(cache):
     release = threading.Event()
     assert md.start(ULTRA, lambda: release.wait(2)) is True
     release.set()
+
+
+def test_a_half_deleted_copy_still_offers_delete_and_can_be_removed_once_the_file_is_free(
+    db, session_factory, cpu_pc, cache, monkeypatch, ask_before_download
+):
+    make_ultra(cache)
+    api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
+    with monkeypatch.context() as patch:
+        _lock_file(patch, "encoder-model.int8.onnx")
+        assert api.delete_model(ULTRA)["locked"] is True
+
+    row = _rows(api)[ULTRA]
+    assert row["state"] == "missing" and row["disk_bytes"] > 0 and row["delete_blocked"] == ""  # Delete stays
+    assert api.delete_model(ULTRA)["ok"] is True  # the program let go: now it is all gone
+    row = _rows(api)[ULTRA]
+    assert row["disk_bytes"] == 0 and not _repo(cache, ULTRA).exists()
+
+
+def test_a_broken_download_leaves_bytes_that_can_be_deleted(db, session_factory, cpu_pc, cache, ask_before_download):
+    repo = _repo(cache, ULTRA)
+    (repo / "blobs").mkdir(parents=True)
+    (repo / "blobs" / "abc.incomplete").write_bytes(b"x" * 600)
+    api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
+
+    row = _rows(api)[ULTRA]
+    assert row["state"] == "missing" and row["disk_bytes"] == 600
+    assert api.delete_model(ULTRA) == {"ok": True, "freed": 600}
+
+
+def test_a_reason_that_passes_is_marked_so_the_cards_look_again(db, session_factory, cpu_pc, cache):
+    make_ultra(cache)
+    api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
+    make_v3(cache)
+
+    rows = _rows(api)
+    assert rows[V3]["delete_blocked"] and rows[V3]["delete_busy"] is False  # the active model: until the user acts
+    assert rows[ULTRA]["delete_busy"] is False
+
+    end = md.hold(ULTRA)  # an upload starts
+    assert _rows(api)[ULTRA]["delete_busy"] is True and _rows(api)[ULTRA]["delete_blocked"]
+    end()  # and ends: the next look finds it free
+    assert _rows(api)[ULTRA]["delete_busy"] is False and _rows(api)[ULTRA]["delete_blocked"] == ""
+
+    api._get_switch_status = lambda: {"status": "waiting"}
+    assert _rows(api)[ULTRA]["delete_busy"] is True
 
 
 def test_the_route(flask_client):
@@ -524,7 +705,17 @@ def test_a_card_that_cannot_delete_says_why_and_one_without_a_copy_offers_nothin
     reason = "Parakeet Ultra is the model in use. Switch to another model first."
     assert _describe({**ROW, "delete_blocked": reason})["remove"]["blocked"] == reason
     assert _describe({**ROW, "state": "missing", "disk_bytes": 0})["remove"]["show"] is False
+    # What a locked or broken copy leaves behind can be deleted, though the card says "not downloaded".
+    assert _describe({**ROW, "state": "missing", "disk_bytes": 300_000_000})["remove"]["show"] is True
+    assert _describe({**ROW, "state": "error", "disk_bytes": 300_000_000})["remove"]["show"] is True
     assert _describe({**ROW, "state": "downloading"})["remove"]["show"] is False
+
+
+def test_the_cards_look_again_while_a_delete_is_off_for_a_passing_reason():
+    assert "MODEL_DELETE_RECHECK_MS" in MODELS_JS
+    block = MODELS_JS[MODELS_JS.index("async function refresh() {", MODELS_JS.index("function mountModelCards")) :]
+    block = block[: block.index("return { refresh };")]
+    assert "d.delete_busy" in block and "MODEL_DELETE_RECHECK_MS" in block
 
 
 def test_the_page_posts_the_id_and_asks_in_the_card_never_in_a_browser_dialog():

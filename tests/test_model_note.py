@@ -656,7 +656,9 @@ def test_pip_introduces_ultra_in_the_release_that_brings_it():
     from test_dashboard_fixes_js import run
 
     data = (STATIC / "dashboard-pip-whats-new.js").read_text(encoding="utf-8")
-    (entry,) = run("const out = (v) => console.log(JSON.stringify(v));\n" + data + "out(PIP_WHATS_NEW['1.0.5']);")
+    entries = run("const out = (v) => console.log(JSON.stringify(v));\n" + data + "out(PIP_WHATS_NEW['1.0.5']);")
+    entry = entries[0]  # Ultra comes first; the other entries name the release's other changes
+    assert len(entries) > 1
     assert "Parakeet Ultra" in entry["title"] and entry["target"] == "settings/models"
 
 

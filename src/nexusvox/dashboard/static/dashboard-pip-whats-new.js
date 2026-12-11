@@ -16,6 +16,9 @@
 const PIP_WHATS_NEW = {
   "1.0.5": [
     { title: "Meet Parakeet Ultra", text: "A newer speech model that makes fewer mistakes in longer speech; short dictations come out about the same. You find it under Settings > Models.", target: "settings/models" },
+    { title: "Commands in one place", text: "Voice commands that rewrite selected text now live on one Settings page, with nine starters to try.", target: "settings/commands" },
+    { title: "No dictation lost", text: "A dictation that fails or takes too long is kept on Home, so you can transcribe it again.", target: "home" },
+    { title: "Delete models you do not use", text: "Each speech model card in Settings now has a Delete button that frees the disk space.", target: "settings/models" },
   ],
   "1.0.2": [
     { title: "Install updates here", text: "Check for updates in the sidebar now offers Install update. NexusVox checks the installer's signature, installs it and restarts." },

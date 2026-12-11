@@ -671,6 +671,8 @@ canvas { width: 100% !important; max-height: 260px; }
 .info-tip-btn { width: 18px; height: 18px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: none; color: var(--text-dim); font: italic 600 11px/16px Georgia, serif; text-align: center; cursor: help; }
 .info-tip-btn:hover, .info-tip-btn:focus-visible { color: var(--text); border-color: var(--accent-light); }
 .info-tip-text { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 300px; max-width: min(300px, 80vw); box-sizing: border-box; padding: 10px 12px; font-size: 12px; line-height: 1.45; color: var(--text); background: var(--surface3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
+/* A strip above the text bridges the gap to the button, so the pointer can travel to the text without closing it. */
+.info-tip-text::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
 .info-tip-line { display: block; }
 .info-tip-line + .info-tip-line { margin-top: 6px; }
 .info-tip:not(.closed):hover .info-tip-text, .info-tip:not(.closed):focus-within .info-tip-text { display: block; }

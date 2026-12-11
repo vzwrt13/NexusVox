@@ -432,6 +432,8 @@ def test_docker_is_named_only_on_a_source_install_with_a_gpu():
         {"runs": "docker", "state": "missing", "backup": True, "speakers": "own"},
         {"runs": "no_server", "state": "none"},
         {"runs": "local", "state": "ready", "speakers": "fallback", "optional_container": True},
+        # The installed app on an NVIDIA PC: a server answers and the CPU copy is on disk (Delete says what it costs).
+        {"runs": "docker", "state": "ready", "backup": True, "delete_needs_docker": True, "disk_bytes": 670_000_000},
     ],
 )
 def test_no_docker_words_anywhere_on_a_pc_that_cannot_use_docker(row):
@@ -446,7 +448,7 @@ def test_no_docker_words_anywhere_on_a_pc_that_cannot_use_docker(row):
 @needs_node
 def test_no_server_keeps_one_plain_sentence_on_the_card_that_says_how_to_get_dictation_back():
     got = _card({**V3_ROW, "active": True, "runs": "no_server", "state": "none"})
-    assert got["state"] == {"state": "down", "text": "Not working"}
+    assert got["state"] == {"state": "down", "text": "In use · Not working"}
     assert got["problem"]["text"] == (
         "✕ No GPU server is answering. Set Compute Device to CPU under Settings > Advanced, then restart NexusVox."
     )
@@ -639,3 +641,93 @@ def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_
     v3 = {p[0]: p[1] for p in cards[1]["parts"]}
     assert (v3["model-card-badge"], v3["model-card-state"]) == ("Previous version", "Not downloaded")
     assert cards[1]["buttons"] == ["Download"]  # a switch to a model that is not on this PC would only wait
+
+
+# ── Review fixes ────────────────────────────────────────────────────────────────────────────────
+
+
+@needs_node
+def test_the_model_in_use_says_so_while_it_downloads_fails_or_has_no_server():
+    state = lambda **kw: _card({**V3_ROW, "active": True, **kw})["state"]  # noqa: E731
+    assert state(state="downloading", progress=42)["text"] == "In use · Downloading 42%"
+    assert state(state="error", error="x") == {"state": "down", "text": "In use · Download failed"}
+    assert state(state="missing")["text"] == "In use · Not downloaded"
+    assert state(state="missing", runs="docker", backup=True)["text"] == "In use"
+    assert "In use" not in _card({**V3_ROW, "state": "error", "error": "x"})["state"]["text"]  # not the active one
+
+
+@needs_node
+def test_the_delete_question_names_the_gpu_server_where_docker_cannot_be_used():
+    row = {**V3_ROW, "active": True, "state": "ready", "disk_bytes": 670_000_000, "delete_needs_docker": True}
+    assert _card(row)["remove"]["ask"].endswith("Dictation then needs the GPU server.")
+    assert _card({**row, **SOURCE_GPU})["remove"]["ask"].endswith("Dictation then needs the Docker container.")
+
+
+def test_the_speech_model_choice_is_one_block_the_settings_search_finds_as_a_whole():
+    card = HTML[HTML.index('id="settings-card-models"') : HTML.index('id="llm-model-title"')]
+    block = card[card.index('id="speech-model-block"') :]
+    for part in ('id="model-switch-status"', 'id="model-cards"', 'id="other-models-row"', 'id="model-select"'):
+        assert part in block
+    assert "<h3>Speech model</h3>" in block and "Transcription" in block  # both words find it
+    # A direct child of the card (the search filters those): it shows or hides as one.
+    assert card.index('id="speech-model-block"') < card.index('id="model-cards"')
+    assert (
+        card[: card.index('id="speech-model-block"')].count("<div")
+        == card[: card.index('id="speech-model-block"')].count("</div>") + 1
+    )
+
+
+def test_a_running_switch_leaves_the_note_on_the_model_really_in_use():
+    switch = MODELS_JS[MODELS_JS.index("async function switchModel") :][:500]
+    assert "showModelInSelect(id, prev);" in switch
+    assert "const spec = modelSpecs[usedId];" in MODELS_JS
+    idle = MODELS_JS[MODELS_JS.index('data.status === "idle"') :][:700]
+    assert "showModelInSelect(modelSelect.dataset.prev);" in idle  # done: the note names the new model
+
+
+def test_the_way_back_from_another_model_says_to_download_a_missing_parakeet_first():
+    assert "(download it first if the card says Not downloaded)" in MODELS_JS
+
+
+@needs_node
+def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_both_are_gone():
+    from test_dashboard_fixes_js import FAKE_DOM, run
+
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
+    pieces += [
+        re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
+        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard", "mountModelCards")
+    ]
+    script = (
+        FAKE_DOM.replace("const fetch =", "var fetch =")
+        + "const MODEL_DOWNLOAD_POLL_MS = 1000, MODEL_DOWNLOAD_RETRY_MAX_MS = 10000, MODEL_DELETE_RECHECK_MS = 3000;\n"
+        + 'function postSetting() {}\nlet modelSpecs = {};\nconst STATUS_STATES = ["ok", "warn", "down"];\n'
+        + "".join(pieces)
+        + f"""
+    page([["cards"], ["model-download"], ["model-caution", "p"]]);
+    fetch = async () => ({{ json: async () => [{json.dumps({**V3_ROW, "state": "ready"})}] }});
+    const cards = mountModelCards(document.getElementById("cards"));
+    const all = (el) => el.children.flatMap((c) => [c, ...all(c)]);
+    (async () => {{
+      await cards.refresh();
+      const tip = all(document.getElementById("cards")).find((el) => el.className === "info-tip");
+      const button = all(tip).find((el) => el.tagName === "BUTTON");
+      const closed = () => tip.classList.contains("closed");
+      const fire = (el, type, e = {{}}) => (el.listeners[type] || []).forEach((f) => f(e));
+      const steps = [];
+      fire(tip, "mouseenter");                                   // hover only
+      fire(button, "keydown", {{ key: "Escape" }});
+      steps.push(closed());                                      // Escape on the button closes it
+      fire(button, "focus"); fire(tip, "mouseleave");            // the pointer leaves, focus stays
+      steps.push(closed());                                      // still closed: focus remains
+      fire(button, "blur");
+      steps.push(closed());                                      // both gone: it may open again
+      out(steps);
+    }})();
+    """
+    )
+    assert run(script) == [True, True, False]
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ".info-tip-text::before" in css  # the strip that bridges the gap to the button
+    assert 'document.addEventListener("keydown", closeOnEscape)' in MODELS_JS  # Escape while only hovering

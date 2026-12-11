@@ -697,7 +697,9 @@ def test_a_card_offers_delete_with_what_it_frees_and_a_confirmation_that_names_t
 
 @needs_node
 def test_the_confirmation_of_a_backup_copy_says_dictation_then_needs_the_container():
-    remove = _describe({**ROW, "active": True, "backup": True, "runs": "docker", "delete_needs_docker": True})["remove"]
+    remove = _describe(
+        {**ROW, "active": True, "backup": True, "runs": "docker", "delete_needs_docker": True, "docker_possible": True}
+    )["remove"]
     assert "Dictation then needs the Docker container." in remove["ask"]
 
 

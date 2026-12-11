@@ -1014,6 +1014,8 @@ function describeModelCard(d) {
   } else {
     state = { state: "", text: "Ready to use" }; // runs on its server, or in a container: the CPU copy is optional
   }
+  // The model in use says so whatever its download or server is doing: dictation may work all the while.
+  if (d.active && state.text !== "In use") state = { state: state.state, text: `In use · ${state.text}` };
   let problem = null;
   if (d.state === "error") {
     problem = { state: "down", text: "✕ " + (d.error || "The download failed.") };
@@ -1037,7 +1039,7 @@ function describeModelCard(d) {
     blocked: d.delete_blocked || "",
     label: "Delete",
     ask: `Delete ${d.name} from this PC? This frees ${freed}. You can download it again later.` +
-      (d.delete_needs_docker ? " Dictation then needs the Docker container." : ""),
+      (d.delete_needs_docker ? ` Dictation then needs ${docker ? "the Docker container" : "the GPU server"}.` : ""),
   };
   return {
     badge: d.badge || "", summary: d.summary || "", state, problem, details: details.filter(Boolean),
@@ -1094,10 +1096,30 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     parts.tipText.id = `model-tip-${id}`;
     parts.tipText.setAttribute("role", "tooltip");
     parts.tip.setAttribute("aria-describedby", parts.tipText.id);
-    parts.tip.addEventListener("keydown", (e) => {
+    // Escape closes it while the pointer is on it or the button has focus; it opens again only once neither is left.
+    let hovering = false;
+    let focused = false;
+    const closeOnEscape = (e) => {
       if (e.key === "Escape") tip.classList.add("closed");
+    };
+    const reopenWhenLeft = () => {
+      if (!hovering && !focused) tip.classList.remove("closed");
+    };
+    tip.addEventListener("mouseenter", () => {
+      hovering = true;
+      document.addEventListener("keydown", closeOnEscape);
     });
-    for (const type of ["mouseleave", "blur"]) parts.tip.addEventListener(type, () => tip.classList.remove("closed"));
+    tip.addEventListener("mouseleave", () => {
+      hovering = false;
+      document.removeEventListener("keydown", closeOnEscape);
+      reopenWhenLeft();
+    });
+    parts.tip.addEventListener("keydown", closeOnEscape);
+    parts.tip.addEventListener("focus", () => { focused = true; });
+    parts.tip.addEventListener("blur", () => {
+      focused = false;
+      reopenWhenLeft();
+    });
     root.dataset.model = id;
     parts.problem.setAttribute("role", "status");
     parts.bar.max = 100;
@@ -1327,13 +1349,15 @@ async function loadModelSwitcher() {
 
 // The list shows the model in use when it is one of the others, else the "Choose" line; the note under "Other models"
 // says which of the two it is, and the overview describes the model.
-function showModelInSelect(modelId) {
+function showModelInSelect(modelId, usedId = modelId) {
   modelSelect.value = [...modelSelect.options].some((o) => o.value === modelId) ? modelId : "";
-  const spec = modelSpecs[modelId];
+  // The note and the highlight say what is really in use: while a switch runs that is still the old model.
+  const spec = modelSpecs[usedId];
   const other = Boolean(spec) && !spec.card;
   const note = document.getElementById("other-models-note");
   note.textContent = other
-    ? `In use: ${spec.name}. To go back, click "Use this model" on a card above.`
+    ? `In use: ${spec.name}. To go back, click "Use this model" on a Parakeet card above ` +
+      "(download it first if the card says Not downloaded)."
     : "Whisper (99 languages) or your own server.";
   note.classList.toggle("in-use", other);
   modelSelect.classList.toggle("in-use", other);
@@ -1378,7 +1402,7 @@ modelSelect.addEventListener("change", () => {
 async function switchModel(id) {
   const prev = modelSelect.dataset.prev || id;
   modelSelect.dataset.target = id; // what the switch is going to; the poll below makes it the model to go back to
-  showModelInSelect(id);
+  showModelInSelect(id, prev);
   modelSelect.disabled = true;
   showModelStatus("Initiating switch...");
 
@@ -1465,6 +1489,7 @@ function pollModelStatus(prevModel) {
         modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
         modelSelect.dataset.target = "";
         modelSelect.disabled = false;
+        showModelInSelect(modelSelect.dataset.prev); // the switch is done: the note names the new model
         hideModelStatus();
         settingsModelDownload.refresh();
         modelCards.refresh();

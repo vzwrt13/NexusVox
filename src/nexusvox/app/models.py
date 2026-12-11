@@ -7,12 +7,17 @@ import time
 from dataclasses import replace
 
 from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, model_needs_docker, save_config
+from ..config_sections.inference import loopback_url
 from ..system import docker_ctl
 from ..system.paths import DOCKER_UNAVAILABLE_MSG, is_frozen
 from ..transcription import model_download
 from ..transcription.model_download import ModelNotDownloaded
 from ..transcription.transcriber import create_transcriber
 from .common import logger
+
+# The URLs of the models' own containers, and the one of Parakeet v3: what a model without a server leaves behind.
+_CONTAINER_URLS = frozenset(info["default_url"] for info in MODEL_REGISTRY.values())
+_DEFAULT_SERVER_URL = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
 
 # A press without the speech model opens the dashboard at most this often; the error cue sounds every time.
 MODEL_HINT_INTERVAL_S = 60.0
@@ -160,12 +165,19 @@ class ModelSwitching:
 
         self._cancel_switch_reset()
         replaced = False  # whether `self._transcriber` already serves the new model
+        old_transcriber = self._transcriber
         # Free (checked above, and nothing was awaited since), so this takes it at once.
         async with self._transcriber_lock:
             try:
                 self._switch_status = "stopping"
                 await self._transcriber.disconnect()
 
+                if old_was_docker and not new_needs_docker:
+                    # A model that runs without Docker needs none to switch to: out of reach, there is nothing to stop.
+                    gone = await loop.run_in_executor(None, docker_ctl.unavailable_reason)
+                    if gone:
+                        logger.info("The container of %s is not stopped: %s", old_model, gone)
+                        old_was_docker = False
                 if old_was_docker:
                     await loop.run_in_executor(None, docker_ctl.stop_profile, old_info["docker_profile"])
 
@@ -187,6 +199,10 @@ class ModelSwitching:
                 self._config.inference.model = model_id
                 if new_needs_docker:
                     self._config.inference.server_url = str(new_info["default_url"])
+                elif new_info.get("inprocess_only") and loopback_url(old_url) in _CONTAINER_URLS:
+                    # An older version does not know this model and starts v3 at the URL it finds: not at Whisper's.
+                    # A config saved before the URLs became 127.0.0.1 says localhost.
+                    self._config.inference.server_url = _DEFAULT_SERVER_URL
                 if cpu_reason:
                     self._switch_note = f"{cpu_reason}, using the CPU"
                     logger.info("Model %s runs on the CPU: %s", model_id, cpu_reason)
@@ -228,6 +244,8 @@ class ModelSwitching:
                     self._end_switch("error", "The model switch was interrupted")
 
         logger.info("Switched to model: %s", model_id)
+        old_transcriber.release_model()  # before the new model loads: the two are never both needed in memory
+        self._transcriber.keep_model()
         if self._warms_up():
             self._spawn(self._preload_transcriber())
 

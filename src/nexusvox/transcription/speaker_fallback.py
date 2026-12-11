@@ -1,10 +1,10 @@
 """Speaker detection for a meeting or an upload, whatever model dictation uses.
 
-Only Parakeet on its GPU container detects speakers. A job that wants them while another model is active
-(Whisper, a custom server) runs its speaker-detected audio on Parakeet instead: `speaker_detection_job` picks the
-config for it, starts the Parakeet container when it is not running (and stops it again afterwards, only when it
-started it), and returns a short notice for the user. Dictation never sees any of this: it keeps the active model,
-and the job's config is a copy.
+Only Parakeet v3 on its GPU container detects speakers. A job that wants them while another model is active
+(Parakeet Ultra, Whisper, a custom server) runs its speaker-detected audio on Parakeet v3 instead:
+`speaker_detection_job` picks the config for it, starts the Parakeet container when it is not running (and stops it
+again afterwards, only when it started it), and returns a short notice for the user. Dictation never sees any of this:
+it keeps the active model, and the job's config is a copy.
 
 When the container cannot be had (no NVIDIA GPU, Docker missing, not enough VRAM) the job keeps
 the user's own model: Parakeet on the CPU cannot detect speakers either, so switching would only change the
@@ -116,7 +116,7 @@ def _start(config: InferenceConfig, profile: str, started: list[bool]) -> bool:
 
 def _unavailable(config: InferenceConfig, why: str, what: str) -> SpeakerJob:
     logger.warning("No speaker detection for the %s: %s", what, why)
-    notice = f"Speaker detection needs the Parakeet GPU container ({why}); {NO_SPEAKER_LABELS}"
+    notice = f"Speaker detection needs the Parakeet v3 GPU container ({why}); {NO_SPEAKER_LABELS}"
     return SpeakerJob(config, notice, failed=True)
 
 
@@ -165,7 +165,7 @@ def speaker_detection_job(
                 yield _unavailable(config, reason, what)
             return
         logger.info("The %s uses the Parakeet container for speaker detection", what)
-        yield SpeakerJob(gpu, f"This {what} uses Parakeet for speaker detection.", bool(started))
+        yield SpeakerJob(gpu, f"This {what} uses Parakeet v3 for speaker detection.", bool(started))
     finally:
         if started:
             # No probe here: the server answers because this job started it. Only a switch of the dictation model

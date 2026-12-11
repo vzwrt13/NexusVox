@@ -50,7 +50,7 @@ def test_incompatible_model_uses_running_container(docker, monkeypatch, model):
         assert job.config.model == "parakeet-tdt-0.6b"
         assert job.config.device == "cuda"  # pinned to the server: no cold CPU engine
         assert job.config.server_url.startswith("http://127.0.0.1:8002/")
-        assert job.notice == "This meeting uses Parakeet for speaker detection."
+        assert job.notice == "This meeting uses Parakeet v3 for speaker detection."
     assert config.model == model  # dictation's config is untouched
     docker.start_profile.assert_not_called()
     docker.warm.assert_not_called()  # a running server needs no warm-up (it may be busy)
@@ -152,7 +152,7 @@ def test_parakeet_on_the_cpu_takes_the_container_path(docker, monkeypatch):
     with sf.speaker_detection_job(_config("parakeet-tdt-0.6b", device="cpu"), wanted=True, what="upload") as job:
         assert job.config.model == "parakeet-tdt-0.6b"
         assert job.config.device == "cuda"
-        assert job.notice == "This upload uses Parakeet for speaker detection."
+        assert job.notice == "This upload uses Parakeet v3 for speaker detection."
 
 
 def test_auto_parakeet_with_the_server_down_starts_the_container(docker, monkeypatch):
@@ -181,7 +181,7 @@ def test_a_cpu_only_machine_with_a_reachable_server_still_takes_the_container_pa
     monkeypatch.setattr(sf, "resolve_device", lambda requested: "cpu")
     monkeypatch.setattr(sf, "probe_server", lambda url: True)
     with sf.speaker_detection_job(_config("parakeet-tdt-0.6b"), wanted=True, what="upload") as job:
-        assert job.notice == "This upload uses Parakeet for speaker detection."
+        assert job.notice == "This upload uses Parakeet v3 for speaker detection."
 
 
 def test_container_stopped_when_dictation_runs_parakeet_on_the_cpu(docker, monkeypatch):
@@ -221,7 +221,7 @@ def test_the_installed_app_uses_a_container_that_already_runs(docker, monkeypatc
     monkeypatch.setattr(sf, "probe_server", lambda url: True)
     with sf.speaker_detection_job(_config(), wanted=True, what="meeting") as job:
         assert job.config.model == "parakeet-tdt-0.6b"
-        assert job.notice == "This meeting uses Parakeet for speaker detection."
+        assert job.notice == "This meeting uses Parakeet v3 for speaker detection."
         assert not job.installed_app
     assert docker.method_calls == []
 

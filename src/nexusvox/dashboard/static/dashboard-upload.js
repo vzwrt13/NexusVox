@@ -202,7 +202,7 @@ async function refreshDiarizeToggle() {
   // A model without speaker detection still gets it: the upload runs on Parakeet (its GPU container is
   // started for the job when needed), so the toggle stays on and the hint says what will happen.
   diarizeHint.textContent = viaParakeet
-    ? DIARIZE_HINT + " This upload is transcribed by Parakeet, because the active model has no speaker detection."
+    ? DIARIZE_HINT + " This upload is transcribed by Parakeet v3, because the active model has no speaker detection."
     : supported
       ? DIARIZE_HINT
       : current.diarization_hint || "Requires " + models + " as the active model.";

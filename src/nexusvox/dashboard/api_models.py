@@ -68,6 +68,8 @@ class ModelsMixin(DashboardState):
                 "vram_gb": info.get("vram_gb", "—"),
                 "hf_name": info["hf_name"],
                 "inprocess_supported": bool(info.get("inprocess_supported", False)),
+                # No container has it: it runs on the CPU whatever the device setting says.
+                "inprocess_only": bool(info.get("inprocess_only", False)),
                 # `downloaded` (None: not applicable or unknown) and `size` of the in-process copy.
                 **self._download_state(model_id, resolved),
             }

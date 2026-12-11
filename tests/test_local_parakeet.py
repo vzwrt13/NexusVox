@@ -18,6 +18,7 @@ from nexusvox.transcribers.local_parakeet import FRAME_S, LocalParakeetTranscrib
 from nexusvox.transcription.transcriber import create_transcriber
 
 SAMPLE_RATE = 16_000
+V3 = "parakeet-tdt-0.6b"
 
 
 @dataclass
@@ -55,13 +56,9 @@ class _FakeModel(_FakeAdapter):
 
 @pytest.fixture(autouse=True)
 def clean_class_state():
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
     yield
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
 
 
 def _install(monkeypatch, model: _FakeModel) -> None:
@@ -70,6 +67,11 @@ def _install(monkeypatch, model: _FakeModel) -> None:
 
 def _make() -> LocalParakeetTranscriber:
     return LocalParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"))
+
+
+def _status() -> dict:
+    """The load status the dashboard reads; a status reader must not be a new engine that clears an error."""
+    return LocalParakeetTranscriber(InferenceConfig(model=V3), retry_failed_load=False).load_status()
 
 
 def _pcm(seconds: float, amplitude: int = 1000) -> bytes:
@@ -120,11 +122,10 @@ def test_docker_is_only_needed_on_gpu(device, expected):
 def test_the_model_is_the_int8_onnx_build_of_v3():
     from nexusvox.config import MODEL_REGISTRY
 
-    t = _make()
+    entry = MODEL_REGISTRY[V3]
 
-    assert t._onnx_model == "nemo-parakeet-tdt-0.6b-v3"
-    assert t._quantization == "int8"
-    assert "requires_gpu" not in MODEL_REGISTRY["parakeet-tdt-0.6b"]
+    assert (entry["onnx_model"], entry["onnx_quantization"]) == ("nemo-parakeet-tdt-0.6b-v3", "int8")
+    assert "requires_gpu" not in entry
 
 
 # ---- Words from tokens -------------------------------------------------------
@@ -572,14 +573,14 @@ def test_the_model_is_loaded_once_and_shared(monkeypatch):
             return _FakeModel()
 
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", _Module)
-    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda: True))
+    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda model_id: True))
 
-    first = LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
-    second = LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
+    first = LocalParakeetTranscriber._get_model(V3)
+    second = LocalParakeetTranscriber._get_model(V3)
 
     assert first is second
     assert loaded == [("nemo-parakeet-tdt-0.6b-v3", {"quantization": "int8", "providers": ["CPUExecutionProvider"]})]
-    assert LocalParakeetTranscriber.load_status() == {"state": "ready", "error": None}
+    assert _status() == {"state": "ready", "error": None}
 
 
 def test_a_missing_download_is_reported_while_it_runs(monkeypatch):
@@ -588,13 +589,13 @@ def test_a_missing_download_is_reported_while_it_runs(monkeypatch):
     class _Module:
         @staticmethod
         def load_model(name, **kwargs):
-            seen.append(LocalParakeetTranscriber.load_status()["state"])
+            seen.append(_status()["state"])
             return _FakeModel()
 
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", _Module)
-    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda: False))
+    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda model_id: False))
 
-    LocalParakeetTranscriber._get_model("m", "int8")
+    LocalParakeetTranscriber._get_model(V3)
 
     assert seen == ["downloading"]
 
@@ -605,13 +606,13 @@ def test_a_cached_model_reports_loading(monkeypatch):
     class _Module:
         @staticmethod
         def load_model(name, **kwargs):
-            seen.append(LocalParakeetTranscriber.load_status()["state"])
+            seen.append(_status()["state"])
             return _FakeModel()
 
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", _Module)
-    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda: True))
+    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda model_id: True))
 
-    LocalParakeetTranscriber._get_model("m", "int8")
+    LocalParakeetTranscriber._get_model(V3)
 
     assert seen == ["loading"]
 
@@ -623,20 +624,20 @@ def test_a_failed_load_is_reported_and_not_cached(monkeypatch):
             raise OSError("no network")
 
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", _Module)
-    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda: False))
+    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda model_id: False))
 
     with pytest.raises(OSError, match="no network"):
-        LocalParakeetTranscriber._get_model("m", "int8")
+        LocalParakeetTranscriber._get_model(V3)
 
-    assert LocalParakeetTranscriber.load_status() == {"state": "error", "error": "no network"}
-    assert LocalParakeetTranscriber._model_cache == {}
+    assert _status() == {"state": "error", "error": "no network"}
+    assert LocalParakeetTranscriber._entry(V3).model is None
 
 
 def test_the_status_can_be_read_while_a_download_holds_the_cache_lock():
-    LocalParakeetTranscriber._set_status("downloading")
+    LocalParakeetTranscriber._set_status(V3, "downloading")
 
-    with LocalParakeetTranscriber._cache_lock:
-        assert LocalParakeetTranscriber.load_status()["state"] == "downloading"
+    with LocalParakeetTranscriber._entry(V3).lock:
+        assert _status()["state"] == "downloading"
 
 
 @pytest.mark.asyncio
@@ -651,9 +652,9 @@ async def test_connect_starts_a_background_load_only_when_the_model_is_missing(m
 
     await t.connect()
     await asyncio.sleep(0.1)
-    assert loads == [("nemo-parakeet-tdt-0.6b-v3", "int8")]
+    assert loads == [(V3,)]
 
-    LocalParakeetTranscriber._model_cache[("nemo-parakeet-tdt-0.6b-v3", "int8")] = object()
+    LocalParakeetTranscriber._entry(V3).model = object()
     await t.connect()
     await asyncio.sleep(0.1)
     assert len(loads) == 1
@@ -673,17 +674,17 @@ async def test_connect_queues_one_background_load_at_a_time(monkeypatch):
         return _FakeModel()
 
     monkeypatch.setattr(LocalParakeetTranscriber, "_get_model", classmethod(slow_load))
-    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda: False))
+    monkeypatch.setattr(LocalParakeetTranscriber, "_is_downloaded", staticmethod(lambda model_id: False))
 
     for _ in range(4):  # four hotkey presses while the first download runs
         await _make().connect()
     await asyncio.sleep(0.1)
     assert len(loads) == 1
-    assert LocalParakeetTranscriber.load_status()["state"] == "downloading"  # visible at once, before the load ends
+    assert _status()["state"] == "downloading"  # visible at once, before the load ends
 
     release.set()
     await asyncio.sleep(0.2)
-    assert LocalParakeetTranscriber._preloading is False
+    assert LocalParakeetTranscriber._entry(V3).preloading is False
 
 
 @pytest.mark.asyncio
@@ -694,12 +695,12 @@ async def test_connect_does_not_retry_a_failed_load_the_finish_retries_once(monk
 
     def failing(cls, *a):
         attempts.append("load")
-        cls._set_status("error", "offline")
+        cls._set_status(V3, "error", "offline")
         raise OSError("offline")
 
     monkeypatch.setattr(LocalParakeetTranscriber, "_get_model", classmethod(failing))
     t = _make()
-    LocalParakeetTranscriber._set_status("error", "offline")
+    LocalParakeetTranscriber._set_status(V3, "error", "offline")
 
     await t.connect()
     await asyncio.sleep(0.1)
@@ -712,11 +713,11 @@ async def test_connect_does_not_retry_a_failed_load_the_finish_retries_once(monk
 
 
 def test_a_new_transcriber_clears_an_earlier_failed_load():
-    LocalParakeetTranscriber._set_status("error", "offline")
+    LocalParakeetTranscriber._set_status(V3, "error", "offline")
 
     _make()
 
-    assert LocalParakeetTranscriber.load_status()["state"] == "idle"
+    assert _status()["state"] == "idle"
 
 
 @pytest.mark.asyncio
@@ -814,13 +815,13 @@ def test_parakeet_stays_the_model_on_cpu_and_an_unusable_custom_slot_falls_back(
 
 @pytest.mark.parametrize("state", ["downloading", "loading"])
 def test_the_dashboard_sees_the_model_load_while_no_switch_runs(state):
-    LocalParakeetTranscriber._set_status(state)
+    LocalParakeetTranscriber._set_status(V3, state)
 
     assert _bare_app(_make()).get_switch_status() == {"status": state, "error": None}
 
 
 def test_a_finished_switch_does_not_hide_a_running_download():
-    LocalParakeetTranscriber._set_status("downloading")
+    LocalParakeetTranscriber._set_status(V3, "downloading")
     app = _bare_app(_make())
     app._switch_status = "ready"  # switch_model sets this right before the preload starts
 
@@ -830,20 +831,20 @@ def test_a_finished_switch_does_not_hide_a_running_download():
 @pytest.mark.parametrize("switch_status", ["idle", "ready"])
 def test_a_failed_load_is_reported_with_its_reason(switch_status):
     app = _bare_app(_make())
-    LocalParakeetTranscriber._set_status("error", "HTTP 503 from huggingface.co")
+    LocalParakeetTranscriber._set_status(V3, "error", "HTTP 503 from huggingface.co")
     app._switch_status = switch_status
 
     assert app.get_switch_status() == {"status": "error", "error": "HTTP 503 from huggingface.co"}
 
 
 def test_a_ready_model_leaves_the_switch_status_alone():
-    LocalParakeetTranscriber._set_status("ready")
+    LocalParakeetTranscriber._set_status(V3, "ready")
 
     assert _bare_app(_make()).get_switch_status() == {"status": "idle", "error": None}
 
 
 def test_a_running_switch_wins_over_the_model_load():
-    LocalParakeetTranscriber._set_status("downloading")
+    LocalParakeetTranscriber._set_status(V3, "downloading")
     app = _bare_app(_make())
     app._switch_status = "stopping"
 
@@ -946,11 +947,11 @@ async def test_model_loading_does_not_count_against_the_transcription_timeout(mo
 
 
 def test_a_background_preloader_does_not_clear_a_failed_load():
-    LocalParakeetTranscriber._set_status("error", "offline")
+    LocalParakeetTranscriber._set_status(V3, "error", "offline")
 
     LocalParakeetTranscriber(InferenceConfig(model="parakeet-tdt-0.6b"), retry_failed_load=False)
 
-    assert LocalParakeetTranscriber.load_status() == {"state": "error", "error": "offline"}
+    assert _status() == {"state": "error", "error": "offline"}
 
 
 def test_analyse_returns_the_same_shape_for_empty_and_normal_audio():

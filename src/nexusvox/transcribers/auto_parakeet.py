@@ -23,6 +23,7 @@ import logging
 import threading
 import time
 import weakref
+from dataclasses import replace
 from typing import BinaryIO
 from urllib.parse import urlsplit, urlunsplit
 
@@ -157,6 +158,9 @@ class AutoParakeetTranscriber(BaseTranscriber):
     warms_up_at_start = True
 
     def __init__(self, config: InferenceConfig, cpu: BaseTranscriber | None = None) -> None:
+        # A copy: the caller's is the app's live one, and after a switch to another model the CPU side (built late)
+        # and a monitor still probing would load that model instead of their own.
+        config = replace(config)
         self._health_url = health_url_for(config)
         self._config = config
         self._gpu: BaseTranscriber = OpenAIHttpTranscriber(config)
@@ -383,6 +387,21 @@ class AutoParakeetTranscriber(BaseTranscriber):
     def download_model(self) -> None:
         """The CPU copy: what takes run on while the Docker server is down."""
         self._cpu_transcriber().download_model()
+
+    def keep_model(self) -> None:
+        from .local_parakeet import LocalParakeetTranscriber
+
+        LocalParakeetTranscriber.set_kept(self._config.model, True)
+
+    def release_model(self) -> None:
+        """The CPU copy, which a background preload may have loaded without this instance building its CPU engine."""
+        from .local_parakeet import LocalParakeetTranscriber
+
+        with self._lock:
+            cpu = self._cpu
+        if cpu is not None:
+            cpu.release_model()
+        LocalParakeetTranscriber.set_kept(self._config.model, False)
 
     # ---- Cycle --------------------------------------------------------------
 

@@ -9,6 +9,7 @@ from ..config import (
     CUSTOM_PROTOCOLS,
     DEFAULT_MODEL,
     MODEL_REGISTRY,
+    ULTRA_MODEL,
     cuda_available,
     model_download_state,
     model_needs_docker,
@@ -122,6 +123,8 @@ class ModelsMixin(DashboardState):
         default_url = info.get("default_url")
         if default_url:
             self._config.inference.server_url = str(default_url)
+        if model_id == ULTRA_MODEL:  # whoever used Ultra needs no note about it (`NexusVoxApp.switch_model`)
+            self._config.ultra_note_closed = True
         save_config(self._config)
         return {"ok": True, "model": model_id}
 
@@ -170,7 +173,8 @@ class ModelsMixin(DashboardState):
         while the container is down. The installed app never starts a container, so it says "docker" or `backup` only
         while a GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
         "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with
-        `error`, and `offline` when there was no connection).
+        `error`, and `offline` when there was no connection). `way_out` is the model to use instead when the copy
+        cannot be fetched (`_way_out`), else None.
         """
         inference = self._config.inference
         if model_id is None or model_id == inference.model:
@@ -192,9 +196,9 @@ class ModelsMixin(DashboardState):
         ):
             runs, backup = ("local" if local else "no_server"), False
         result = {**self._download_base(model_id), "runs": runs, "backup": backup}
-        if not local:
-            return result
-        self._copy_state(local, result)
+        if local:
+            self._copy_state(local, result)
+        result["way_out"] = self._way_out(model_id, result)
         return result
 
     def _copy_state(self, model_id: str, result: dict) -> None:

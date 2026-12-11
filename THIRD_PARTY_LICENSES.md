@@ -147,7 +147,7 @@ affiliated with Google, and nothing here implies endorsement by Google.
   in the Docker container.
 
 The weights are not distributed with NexusVox; onnx-asr downloads them (about 670 MB) from Hugging
-Face on first use. CC-BY-4.0 allows use, modification and redistribution, commercial use included,
+Face when the user asks for it. CC-BY-4.0 allows use, modification and redistribution, commercial use included,
 provided NVIDIA is credited; NexusVox credits the model here and in [README.md](README.md).
 
 ### Parakeet Ultra
@@ -160,7 +160,7 @@ provided NVIDIA is credited; NexusVox credits the model here and in [README.md](
   (https://huggingface.co/Masterx/parakeet-tdt-0.6b-ultra-onnx), int8 build, revision
   `99b09f030a5a6efeaa13cf2cf54592100ce2c3f1`, same license as the original model
 - Runtime: onnx-asr, as for Parakeet TDT 0.6B v3 above
-- Used by: `src/nexusvox/transcribers/local_parakeet.py`, when Parakeet Ultra is the selected model. Its optional
+- Used by: `src/nexusvox/transcribers/local_parakeet.py`, when Parakeet Ultra is the selected model (a new installation's). Its optional
   GPU container (`docker/parakeet_ultra.py`) uses Moondream's own `model.safetensors`, revision
   `73175eb7aeb0d82f1e2a6b53b3aabc10a90bcd0b`, converted on the user's PC onto NVIDIA's
   `parakeet-tdt-0.6b-v3.nemo` (NVIDIA NeMo, Apache-2.0).

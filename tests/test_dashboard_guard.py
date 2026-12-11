@@ -344,7 +344,7 @@ def test_a_switch_that_raises_before_settling_leaves_an_error_status(db, monkeyp
     loop = asyncio.new_event_loop()
     app = _switch_app(loop)
 
-    async def refuse(model_id):
+    async def refuse(model_id, wait=False):
         raise RuntimeError("Docker is not available")
 
     app.switch_model = refuse

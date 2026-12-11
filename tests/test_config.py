@@ -1212,6 +1212,7 @@ _SWITCHES = [
     ("general", "log_full_text", lambda c: c.log_full_text, False),
     ("general", "show_pip", lambda c: c.show_pip, True),
     ("general", "setup_done", lambda c: c.setup_done, True),
+    ("general", "ultra_note_closed", lambda c: c.ultra_note_closed, False),
     ("database", "store_audio", lambda c: c.database.store_audio, False),
     ("meeting", "store_audio", lambda c: c.meeting.store_audio, False),
     ("meeting", "consent_hint", lambda c: c.meeting.consent_hint, True),

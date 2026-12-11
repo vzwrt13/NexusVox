@@ -7,7 +7,7 @@ import functools
 import time
 from dataclasses import replace
 
-from ..config import DEFAULT_MODEL, MODEL_REGISTRY, InferenceConfig, model_needs_docker, save_config
+from ..config import DEFAULT_MODEL, MODEL_REGISTRY, ULTRA_MODEL, InferenceConfig, model_needs_docker, save_config
 from ..config_sections.inference import loopback_url, model_may_use_docker
 from ..system import docker_ctl
 from ..system.paths import DOCKER_UNAVAILABLE_MSG, is_frozen
@@ -23,6 +23,8 @@ _DEFAULT_SERVER_URL = str(MODEL_REGISTRY[DEFAULT_MODEL]["default_url"])
 
 # A press without the speech model opens the dashboard at most this often; the error cue sounds every time.
 MODEL_HINT_INTERVAL_S = 60.0
+# How often a switch that waits for a dictation to end looks again (seconds).
+SWITCH_WAIT_POLL_S = 0.2
 # How often a model's optional container is asked whether it gave up loading its model.
 CONTAINER_WATCH_S = 10.0
 
@@ -43,6 +45,7 @@ def apply_startup_fallback(inference: InferenceConfig, device: str) -> None:
         fallback,
     )
     inference.model = fallback
+    inference.stands_in = True
     if model_needs_docker(fallback, device):
         inference.server_url = str(MODEL_REGISTRY[fallback]["default_url"])
 
@@ -183,7 +186,7 @@ class ModelSwitching:
         await self._stop_quietly(profile)  # do not leave a half-started container behind
         return False, f"The {name} container did not start, using the CPU"
 
-    async def switch_model(self, model_id: str) -> None:
+    async def switch_model(self, model_id: str, wait: bool = False) -> None:
         """Switch to a different transcription model.
 
         In-process (Parakeet or Whisper on CPU) and custom-server switches skip Docker entirely;
@@ -191,10 +194,18 @@ class ModelSwitching:
         is optional: it is started when it can be, and without it the switch goes to the CPU (`_container_optional`).
         The switch holds `_transcriber_lock` throughout, as a dictation cycle does for its take: a switch is
         refused during a dictation (one that has waited long for its text is abandoned instead), and a press during
-        a switch records nothing (`_take_during_switch`).
+        a switch records nothing (`_take_during_switch`). With `wait` (a switch that follows a download, long after
+        the user's click) it is not refused: it waits until the dictation or the other switch is over. A model the
+        user has chosen by then stays: the wait ends without a switch.
         """
         if model_id not in MODEL_REGISTRY:
             raise ValueError(f"Unknown model: {model_id}")
+        if wait:
+            chosen = self._config.inference.model
+            while self._transcriber_lock.locked() or self._switch_in_progress():
+                await asyncio.sleep(SWITCH_WAIT_POLL_S)
+            if self._config.inference.model != chosen:
+                return
         if model_id != self._config.inference.model and not self._switch_in_progress() and self._waits_too_long():
             # A take stuck on a hung engine must not keep the user from a working one. It is not given up for a
             # switch that is refused anyway.
@@ -320,6 +331,9 @@ class ModelSwitching:
                     self._switch_note = optional_note
                     self._transcriber = self._build_transcriber()
                 replaced = True
+                if ULTRA_MODEL in (old_model, model_id):  # whoever used Ultra needs no note about it
+                    self._config.ultra_note_closed = True
+                self._config.inference.stands_in = False
                 # The last step that can fail: once the file names the new model the switch stands, so memory
                 # and file never disagree on the model.
                 save_config(self._config)

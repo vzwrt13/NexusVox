@@ -45,6 +45,9 @@
       <h2 class="visually-hidden">Home</h2>
       <p class="home-status status-line" id="home-status" role="status">Checking the speech model...</p>
 
+      <!-- Only for someone who dictates with the earlier speech model on the CPU; filled by dashboard-model-note.js -->
+      <section class="home-panel model-note" id="model-note" aria-label="A newer speech model" hidden></section>
+
       <!-- Only while there are any; filled by dashboard-failed-takes.js -->
       <section class="home-panel failed-takes" id="failed-takes" aria-labelledby="failed-takes-title" hidden>
         <div class="home-panel-head"><h3 id="failed-takes-title">Dictations without text</h3></div>
@@ -1425,6 +1428,7 @@
   <script src="dashboard-meetings.js"></script>
   <script src="dashboard-recordings.js"></script>
   <script src="dashboard-failed-takes.js"></script>
+  <script src="dashboard-model-note.js"></script>
   <script src="dashboard-home.js"></script>
   <script src="dashboard-setup.js"></script>
   <script src="dashboard-dev.js"></script>

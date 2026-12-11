@@ -138,9 +138,13 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
     },
 }
 
-# The model every config falls back to: one that names a model no longer in the registry, and a
+# The model every config falls back to: one that names no model or one no longer in the registry, and a
 # model that cannot start on this machine.
 DEFAULT_MODEL = "parakeet-tdt-0.6b"
+
+# The newer model Home tells users of `DEFAULT_MODEL` about (`[general].ultra_note_closed`). What a new install starts
+# with is not decided here but by `model` in `config.example.toml`.
+ULTRA_MODEL = "parakeet-tdt-0.6b-ultra"
 
 
 # Wire protocols a custom server can speak, mapped to the registry protocol they reuse.
@@ -195,3 +199,5 @@ class InferenceConfig:
     device: str = "auto"
     compute_type: str | None = None
     custom: CustomServerConfig = field(default_factory=CustomServerConfig)
+    # True while `model` only stands in for the configured one, which could not start. This session only, never saved.
+    stands_in: bool = field(default=False, repr=False, compare=False)

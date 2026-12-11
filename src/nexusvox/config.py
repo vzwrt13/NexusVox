@@ -46,6 +46,7 @@ from .config_sections.inference import (  # noqa: F401
     CUSTOM_PROTOCOLS,
     DEFAULT_MODEL,
     MODEL_REGISTRY,
+    ULTRA_MODEL,
     CustomServerConfig,
     InferenceConfig,
     model_needs_docker,
@@ -338,6 +339,9 @@ class Config:
     # False only in the config a fresh install creates from the template: the dashboard then opens the first-run
     # setup. A config without the key (every existing install) counts as set up.
     setup_done: bool = True
+    # True once Home's note about Parakeet Ultra was closed, or the app switched to Ultra or away from it. A config
+    # without the key (an install from before the note) shows it; the template of a new install says true.
+    ultra_note_closed: bool = False
     hotkey: HotkeyConfig = field(default_factory=HotkeyConfig)
     meeting: MeetingConfig = field(default_factory=MeetingConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -600,6 +604,7 @@ def load_config(path: Path | None = None) -> Config:
         log_full_text=_strict_flag(general, "log_full_text", "general"),
         show_pip=_strict_flag(general, "show_pip", "general", True, invalid=True),
         setup_done=_strict_flag(general, "setup_done", "general", True, invalid=True),
+        ultra_note_closed=_strict_flag(general, "ultra_note_closed", "general"),
         hotkey=HotkeyConfig(
             modifiers=hotkey_modifiers,
             key=normalize_hotkey_key(hotkey_key) or "",
@@ -902,6 +907,7 @@ def save_config(config: Config, path: Path | None = None) -> None:
                 ("log_full_text", config.log_full_text),
                 ("show_pip", config.show_pip),
                 ("setup_done", config.setup_done),
+                ("ultra_note_closed", config.ultra_note_closed),
             ),
             *_section(
                 "hotkey",

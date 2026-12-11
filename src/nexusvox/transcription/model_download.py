@@ -23,7 +23,7 @@ import os
 import socket
 import stat as stat_flags
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from ..config import MODEL_REGISTRY, model_download_state
@@ -52,10 +52,12 @@ _OFFLINE_NAMES = frozenset(
         "NewConnectionError",
         "MaxRetryError",
         "NameResolutionError",
-        "LocalEntryNotFoundError",
         "OfflineModeIsEnabled",
     }
 )
+# huggingface_hub's name for "not cached, and the server could not give it": no connection, unless what it was raised
+# from says that the server did answer (a 403, a 503, ...).
+_MAYBE_OFFLINE_NAME = "LocalEntryNotFoundError"
 
 
 class DeleteRefused(RuntimeError):
@@ -179,7 +181,7 @@ def _run(model_id: str, load: Callable[[], object]) -> None:
             _allowed.discard(model_id)  # the next attempt is the user's click again
             _jobs[model_id] = {
                 "state": "error",
-                "error": OFFLINE_MESSAGE if offline else f"The download failed: {exc}",
+                "error": OFFLINE_MESSAGE if offline else f"The download failed: {_reason(exc)}",
                 "offline": offline,
             }
         return
@@ -189,17 +191,45 @@ def _run(model_id: str, load: Callable[[], object]) -> None:
 
 
 def is_offline(exc: BaseException) -> bool:
-    """Whether `exc`, or an exception it was raised from, says that the network could not be reached."""
+    """Whether `exc`, or an exception it was raised from, says that the network could not be reached.
+
+    A server that answered, only not with the file (the repository or the revision is gone, access is refused), is
+    not "offline": going online would not help, so the dashboard offers another model then.
+    """
+    maybe = False
+    for current in _chain(exc):
+        names = {cls.__name__ for cls in type(current).__mro__}
+        if _http_status(current) is not None or "FileMetadataError" in names:
+            return False
+        if isinstance(current, (ConnectionError, socket.gaierror, TimeoutError)) or names & _OFFLINE_NAMES:
+            return True
+        maybe = maybe or _MAYBE_OFFLINE_NAME in names
+    return maybe
+
+
+def _chain(exc: BaseException) -> Iterator[BaseException]:
+    """`exc` and what it was raised from."""
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, (ConnectionError, socket.gaierror, TimeoutError)):
-            return True
-        if any(cls.__name__ in _OFFLINE_NAMES for cls in type(current).__mro__):
-            return True
+        yield current
         current = current.__cause__ or current.__context__
-    return False
+
+
+def _http_status(exc: BaseException) -> int | None:
+    """The status of the server's answer an HTTP error carries (requests, httpx, huggingface_hub), else None."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _reason(exc: BaseException) -> str:
+    """Why a download failed, for the user: huggingface_hub's own text for an HTTP error is a page about tokens."""
+    for current in _chain(exc):
+        status = _http_status(current)
+        if status is not None:
+            return f"Hugging Face does not have the model's files available (error {status})."
+    return str(exc)
 
 
 def _files(model_id: str, part: str) -> list[tuple[str, os.stat_result]]:

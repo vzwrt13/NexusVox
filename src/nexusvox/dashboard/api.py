@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,12 +28,14 @@ from .api_failed_takes import FailedTakesMixin
 from .api_files import FilesMixin
 from .api_meeting_transcript import MeetingTranscriptMixin
 from .api_meetings import MeetingsMixin
+from .api_model_move import ModelMoveMixin
 from .api_models import ModelsMixin
 from .api_review import ReviewMixin
 from .api_settings import SettingsMixin
 from .api_setup import SetupMixin
 from .api_vocabulary import VocabularyMixin
 from .file_jobs import FileJobs
+from .model_move import ModelMove
 
 if TYPE_CHECKING:
     from ..app.failed_takes import FailedDictations
@@ -40,6 +43,7 @@ if TYPE_CHECKING:
 
 class DashboardAPI(
     ModelsMixin,
+    ModelMoveMixin,
     SettingsMixin,
     SetupMixin,
     CommandsMixin,
@@ -58,7 +62,7 @@ class DashboardAPI(
         session_factory: sessionmaker,
         config: Config,
         db: Database | None = None,
-        on_model_switch: Callable[[str], None] | None = None,
+        on_model_switch: Callable[..., Future | None] | None = None,
         get_switch_status: Callable[[], dict] | None = None,
         get_learn_status: Callable[[], dict] | None = None,
         get_transcriber: Callable[[], BaseTranscriber] | None = None,
@@ -83,6 +87,7 @@ class DashboardAPI(
         self._level_meter = LevelMeter()
         self._download_cache: dict[str, tuple[float, dict]] = {}
         self._server_probes: dict[tuple[str, str], tuple[float, bool]] = {}  # (url, model) -> when asked, answer
+        self._model_move = ModelMove()  # a model that is downloaded and then switched to
         self._llm_server_cache: dict[tuple[str, str, str], tuple[float, dict]] = {}
         self.extensions = extensions if extensions is not None else ExtensionRegistry()
         self._meeting = meeting or MeetingSession(

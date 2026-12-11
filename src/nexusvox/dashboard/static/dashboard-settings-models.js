@@ -1126,12 +1126,14 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       className: "upload-delete-ask",
       textContent: parts.card.remove.ask,
     });
-    const yes = Object.assign(document.createElement("button"), {
-      type: "button", className: "btn btn-ghost btn-sm upload-delete-btn", textContent: "Delete",
-    });
-    const no = Object.assign(document.createElement("button"), {
-      type: "button", className: "btn btn-ghost btn-sm", textContent: "Cancel",
-    });
+    const yes = document.createElement("button");
+    yes.className = "btn btn-ghost btn-sm upload-delete-btn";
+    yes.type = "button";
+    yes.textContent = "Delete";
+    const no = document.createElement("button");
+    no.className = "btn btn-ghost btn-sm";
+    no.type = "button";
+    no.textContent = "Cancel";
     no.addEventListener("click", () => closeRemoveAsk(parts));
     yes.addEventListener("click", () => remove(id, parts, yes, no));
     parts.confirm.replaceChildren(ask, yes, no);

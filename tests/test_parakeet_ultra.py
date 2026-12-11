@@ -61,7 +61,7 @@ class Hub:
         self.served: list[str] = []
         self.asked: list[tuple] = []
 
-    def download(self, repo, names, revision, cache, transfer):
+    def download(self, repo, names, revision, cache, transfer, check=True):
         folder = Path(cache) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
         for name in names:
             self.asked.append((repo, revision, name))

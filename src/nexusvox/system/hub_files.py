@@ -2,12 +2,16 @@
 
 huggingface_hub's own download does not survive a connection that trickles: its timeouts are idle timeouts, which a
 few bytes a second keep resetting, and it throws the partial file away when it gives up. Here a partial file stays in
-the cache (`blobs/<etag>.incomplete`), every new connection goes on where the last one stopped (so does a Retry, or
-the next start of the app), and `transfer.Transfer` counts the bytes as they arrive, for the page.
+the cache (`blobs/<etag>.nexusvox-part`, a name only this module writes), every new connection goes on where the last
+one stopped (so does a Retry, or the next start of the app), and `transfer.Transfer` counts the bytes as they arrive,
+for the page.
 
 A connection is given up when nothing arrives for `STALL_S`, or next to nothing: less than `TRICKLE` of what this same
 download has managed before. A slow line is only ever compared with itself, so a slow but steady one is left alone
 whatever its speed; and when new connections turn out no faster, the slow pace is taken for the line's own.
+
+A file moves into the snapshot folder only once it is checked against the checksum Hugging Face names for it (the
+SHA-256 of a large file, the git blob id of a small one), so whatever this module put there is known to be good.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ logger = logging.getLogger(__name__)
 MAX_FAILURES = 5  # connections in a row that brought nothing at all
 MAX_ASKS = 3  # tries to learn a file's size and checksum
 MAX_RECONNECTS = 2  # new connections in a row against a trickle
+PART_SUFFIX = ".nexusvox-part"  # what is written to while a file arrives, next to its blob
 
 _RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 _COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -83,20 +88,24 @@ def sha256_of(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def download(repo: str, names: Iterable[str], revision: str, cache: Path, transfer: Transfer) -> Path:
+def download(
+    repo: str, names: Iterable[str], revision: str, cache: Path, transfer: Transfer, check: bool = True
+) -> Path:
     """Put the files `names` of `repo` at the commit `revision` into the cache and return their folder.
 
-    Files that are there are kept, and nothing is asked of the server when all are. The contents are not checked.
+    Files that are there are kept, and nothing is asked of the server when all are. A downloaded file is checked against
+    the server's checksum before it moves into the folder, unless `check` is False (the caller checks every file
+    itself): `ChecksumMismatch` when they differ, and the file is deleted.
     Raises `ConnectionError` when the server cannot be reached (any more); what has arrived stays on disk.
     """
-    return _download(repo, list(names), revision, cache, transfer)[0]
+    return _download(repo, list(names), revision, cache, transfer, check)
 
 
 def download_latest(repo: str, names: Iterable[str], cache: Path, transfer: Transfer) -> Path:
     """Like `download`, for the newest commit of `repo`, which becomes the cache's copy once it is complete.
 
-    A complete copy in the cache is used as it is, without asking for a newer one. Nothing pins these files, so each
-    large one is checked against the SHA-256 the server itself names for it: `ChecksumMismatch` when they differ.
+    A complete copy in the cache is used as it is, without asking for a newer one. Nothing pins these files, so each is
+    checked against the checksum the server itself names for it (`download`).
     """
     names = list(names)
     ref = repo_folder(cache, repo) / "refs" / "main"
@@ -108,14 +117,7 @@ def download_latest(repo: str, names: Iterable[str], cache: Path, transfer: Tran
         folder = repo_folder(cache, repo) / "snapshots" / current
         if all((folder / name).is_file() for name in names):
             return folder
-    folder, fetched = _download(repo, names, "main", cache, transfer)
-    transfer.enter("checking")
-    for file in fetched:
-        path = folder / file.name
-        if len(file.etag) == 64 and (found := sha256_of(path)) != file.etag:
-            logger.error("%s of %s has the SHA-256 %s instead of %s", file.name, repo, found, file.etag)
-            path.unlink(missing_ok=True)
-            raise ChecksumMismatch(file.name)
+    folder = _download(repo, names, "main", cache, transfer, check=True)
     ref.parent.mkdir(parents=True, exist_ok=True)
     part = ref.with_name("main.part")
     part.write_text(folder.name, encoding="utf-8")
@@ -123,10 +125,7 @@ def download_latest(repo: str, names: Iterable[str], cache: Path, transfer: Tran
     return folder
 
 
-def _download(
-    repo: str, names: list[str], revision: str, cache: Path, transfer: Transfer
-) -> tuple[Path, list[_RemoteFile]]:
-    """The folder of the files, and those that were missing in it."""
+def _download(repo: str, names: list[str], revision: str, cache: Path, transfer: Transfer, check: bool) -> Path:
     home = repo_folder(cache, repo)
     with _locks_guard:
         lock = _locks.setdefault(home, threading.Lock())
@@ -150,18 +149,51 @@ def _download(
                 missing.append(file)
         folder = home / "snapshots" / commit
         blobs = home / "blobs"
-        parts = {file: blobs / f"{file.etag}.incomplete" for file in missing}
+        parts = {file: blobs / f"{file.etag}{PART_SUFFIX}" for file in missing}
         for file, part in parts.items():
             if _size(part) > file.size:  # not the beginning of this file
                 part.unlink()
+            _drop_foreign_parts(blobs, file.etag)
         transfer.expect(there + sum(file.size for file in missing), there + sum(map(_size, parts.values())))
         if missing:
             blobs.mkdir(parents=True, exist_ok=True)
             folder.mkdir(parents=True, exist_ok=True)
         for file, part in parts.items():
+            transfer.enter("downloading")
             _fetch(client, file, part, transfer)
+            if check:
+                transfer.enter("checking")
+                _check(file, part)
             os.replace(part, folder / file.name)
-        return folder, missing
+        return folder
+
+
+def _check(file: _RemoteFile, part: Path) -> None:
+    """Raise `ChecksumMismatch`, and delete `part`, unless it is the file the server named."""
+    if len(file.etag) == 64:
+        found = sha256_of(part)
+    else:  # a small file in git: its blob id
+        digest = hashlib.sha1(f"blob {file.size}\0".encode(), usedforsecurity=False)
+        with part.open("rb") as handle:
+            for block in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(block)
+        found = digest.hexdigest()
+    if found != file.etag:
+        logger.error("%s has the checksum %s instead of %s", file.name, found, file.etag)
+        part.unlink(missing_ok=True)
+        raise ChecksumMismatch(file.name)
+
+
+def _drop_foreign_parts(blobs: Path, etag: str) -> None:
+    """Delete what huggingface_hub left of the same file (`<etag>.incomplete`, `<etag>.<id>.incomplete`): its xet
+    download need not have written from the first byte on, so nothing of it can be resumed, and it only takes space."""
+    if not blobs.is_dir():
+        return
+    for path in blobs.glob(f"{etag}*.incomplete"):
+        try:
+            path.unlink()
+        except OSError as exc:  # another program may still write it
+            logger.warning("Could not delete %s: %s", path, exc)
 
 
 def _client() -> httpx.Client:
@@ -212,21 +244,22 @@ def _headers(client: httpx.Client, url: str) -> httpx.Response:
 def _fetch(client: httpx.Client, file: _RemoteFile, part: Path, transfer: Transfer) -> None:
     """Download the rest of `file` into `part`, over as many connections as it takes."""
     failures = reconnects = 0
-    most = have = _size(part)
+    have = _size(part)
     while have < file.size or not part.exists():
         error: Exception | None = None
+        line = _Line(have, reconnects)
         try:
-            reconnects = _stream(client, file, part, have, transfer, reconnects)
+            _stream(client, file, part, transfer, line)
         except _Trickle:
-            reconnects += 1
             logger.warning("The download of %s only trickles, trying a new connection", file.name)
         except (httpx.TransportError, httpx.HTTPStatusError) as exc:
             if not _passing(exc):
                 raise
             error = exc
+        reconnects = line.reconnects
         have = _size(part)
-        if have > most:
-            most, failures = have, 0
+        if have > line.start:  # this connection brought bytes, also when it had to start the file again
+            failures = 0
         elif have < file.size:  # nothing new: a connection that ends early but brought something is tried at once
             failures += 1
             logger.warning("The download of %s broke off (%r), attempt %d", file.name, error, failures)
@@ -238,8 +271,18 @@ def _fetch(client: httpx.Client, file: _RemoteFile, part: Path, transfer: Transf
         raise ChecksumMismatch(file.name)
 
 
-def _stream(client: httpx.Client, file: _RemoteFile, part: Path, have: int, transfer: Transfer, reconnects: int) -> int:
-    """Read one connection to its end, appending to `part`; returns how many reconnects still count."""
+@dataclass
+class _Line:
+    """One connection: the byte it starts at (0 when the server sends the file from its start again), and how many
+    new connections in a row have been opened against a trickle."""
+
+    start: int
+    reconnects: int
+
+
+def _stream(client: httpx.Client, file: _RemoteFile, part: Path, transfer: Transfer, line: _Line) -> None:
+    """Read one connection to its end, appending to `part`; `line` follows what happened."""
+    have = line.start
     headers = {"Accept-Encoding": "identity"}
     if have:
         headers["Range"] = f"bytes={have}-"
@@ -248,7 +291,7 @@ def _stream(client: httpx.Client, file: _RemoteFile, part: Path, have: int, tran
         resumed = response.status_code == 206 and response.headers.get("content-range", "").startswith(f"bytes {have}-")
         if have and not resumed:  # the server sends the file from its start
             transfer.take_back(have)
-            have = 0
+            have = line.start = 0
         opened = _clock()
         with part.open("ab" if have else "wb") as handle:
             for chunk in response.iter_bytes():
@@ -257,12 +300,12 @@ def _stream(client: httpx.Client, file: _RemoteFile, part: Path, have: int, tran
                 if _clock() - opened < STALL_S:
                     continue
                 if not transfer.lull(STALL_S):
-                    reconnects = 0
-                elif reconnects < MAX_RECONNECTS:
+                    line.reconnects = 0
+                elif line.reconnects < MAX_RECONNECTS:
+                    line.reconnects += 1
                     raise _Trickle
                 else:
                     transfer.accept_pace()
-    return reconnects
 
 
 def _size(path: Path) -> int:

@@ -32,6 +32,11 @@ V3 = "parakeet-tdt-0.6b"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is not installed")
 
 
+def _blob_id(data: bytes) -> str:
+    """What git (and Hugging Face, for a small file) names a file by."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 class Clock:
     def __init__(self) -> None:
         self.now = 1000.0
@@ -76,6 +81,7 @@ class Hub(httpx.BaseTransport):
         self.ranges = True
         self.status = 200
         self.headers: dict[str, str] | None = None
+        self.tampered: dict[str, bytes] = {}  # what arrives instead of the file the HEAD names
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if not self.online:
@@ -84,7 +90,7 @@ class Hub(httpx.BaseTransport):
             return httpx.Response(self.status)
         _, name = request.url.path.rsplit("/", 1)
         data = self.files.get(name, b"a login page")
-        etag = hashlib.sha256(data).hexdigest() if name.endswith(".onnx") else hashlib.sha1(data).hexdigest()
+        etag = hashlib.sha256(data).hexdigest() if name.endswith(".onnx") else _blob_id(data)
         if request.method == "HEAD":
             self.heads += 1
             headers = {"x-repo-commit": COMMIT, "x-linked-etag": f'"{etag}"', "x-linked-size": str(len(data))}
@@ -93,6 +99,7 @@ class Hub(httpx.BaseTransport):
         start = 0
         if "range" in request.headers and self.ranges:
             start = int(re.fullmatch(r"bytes=(\d+)-", request.headers["range"]).group(1))
+        data = self.tampered.get(name, data)
         plans = self.plans.get(name, [[(len(data), 0.1)]])
         plan = plans[min(sum(got == name for got, _ in self.gets), len(plans) - 1)]
         self.gets.append((name, start))
@@ -123,7 +130,7 @@ def _fetch(tmp_path: Path, transfer: Transfer | None = None) -> Path:
 
 
 def _part(tmp_path: Path) -> Path:
-    return hub_files.repo_folder(tmp_path, REPO) / "blobs" / f"{hashlib.sha256(BIG).hexdigest()}.incomplete"
+    return hub_files.repo_folder(tmp_path, REPO) / "blobs" / f"{hashlib.sha256(BIG).hexdigest()}{hub_files.PART_SUFFIX}"
 
 
 def _starts(hub: Hub, name: str = "model.onnx") -> list[int]:
@@ -172,6 +179,37 @@ def test_offline_mode_downloads_nothing(hub, tmp_path, monkeypatch):
     with pytest.raises(OfflineModeIsEnabled):
         _fetch(tmp_path)
     assert hub.heads == 0
+
+
+def test_every_file_is_checked_before_it_enters_the_snapshot_also_across_a_retry(hub, clock, tmp_path):
+    """A file that arrived broken never counts, also when the download stops before the end and Retry goes on."""
+    files = {"config.json": b"{}", "vocab.txt": b"words " * 100, "model.onnx": BIG}
+    hub.files = dict(files)
+    hub.tampered["vocab.txt"] = b"sword " * 100  # same size, other bytes
+    with pytest.raises(ChecksumMismatch, match=r"vocab\.txt is not the expected file"):
+        download_latest(REPO, files, tmp_path, Transfer())
+    snapshot = hub_files.repo_folder(tmp_path, REPO) / "snapshots" / COMMIT
+    assert sorted(p.name for p in snapshot.iterdir()) == ["config.json"]  # checked; the broken one is gone
+
+    hub.tampered.clear()
+    hub.plans["model.onnx"] = [[(600_000, 1.0), (None, 30.0)], [(None, 30.0)]]
+    with pytest.raises(ConnectionError):
+        download_latest(REPO, files, tmp_path, Transfer())
+    hub.plans.clear()
+    folder = download_latest(REPO, files, tmp_path, Transfer())  # Retry
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == files
+
+
+def test_a_part_left_by_huggingface_hub_is_never_resumed(hub, tmp_path):
+    """Its xet download may have written out of order: appending to it would make a broken file."""
+    blobs = hub_files.repo_folder(tmp_path, REPO) / "blobs"
+    blobs.mkdir(parents=True)
+    etag = hashlib.sha256(BIG).hexdigest()
+    left = [blobs / f"{etag}.incomplete", blobs / f"{etag}.0a1b2c3d.incomplete"]
+    for path in left:
+        path.write_bytes(b"\xff" * 300_000)
+    assert (download_latest(REPO, FILES, tmp_path, Transfer()) / "model.onnx").read_bytes() == BIG
+    assert _starts(hub) == [0] and not any(path.exists() for path in left)
 
 
 # ── A connection that stalls, trickles or is merely slow ────────────────────────────────────────
@@ -235,6 +273,14 @@ def test_a_server_that_ignores_the_range_starts_the_file_again(hub, clock, tmp_p
     assert transfer.snapshot()["done"] == transfer.snapshot()["total"] == sum(map(len, FILES.values()))
 
 
+def test_a_server_that_ignores_the_range_is_not_called_offline_while_bytes_arrive(hub, clock, tmp_path):
+    """Every new connection starts the file again and ends below the point reached before: still no failure."""
+    hub.ranges = False
+    hub.plans["model.onnx"] = [[(300_000, 1.0), (None, 30.0)]] * (hub_files.MAX_FAILURES + 3) + [[(len(BIG), 1.0)]]
+    assert (_fetch(tmp_path) / "model.onnx").read_bytes() == BIG
+    assert _starts(hub) == [0] * (hub_files.MAX_FAILURES + 4)
+
+
 def test_a_file_that_is_longer_than_announced_is_refused(hub, tmp_path):
     hub.ranges = False
     hub.headers = {
@@ -275,7 +321,7 @@ def test_an_answer_that_is_not_hugging_faces_is_refused(hub, tmp_path):
         with pytest.raises((FileMetadataError, httpx.HTTPStatusError)) as failure:
             _fetch(tmp_path)
         assert not md.is_offline(failure.value) and md._is_temporary(failure.value)
-    assert list(tmp_path.rglob("*.incomplete")) == []
+    assert list(tmp_path.rglob(f"*{hub_files.PART_SUFFIX}")) == []
 
 
 # ── What the page shows ─────────────────────────────────────────────────────────────────────────

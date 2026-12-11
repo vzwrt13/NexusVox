@@ -82,7 +82,8 @@ class PinnedFiles:
         from . import hub_files  # lazily: httpx
 
         transfer = transfer or Transfer()
-        hub_files.download(self.repo, self.sha256, self.revision, self.cache, transfer)
+        # Each file is checked below against the registry, so not against the server as well (670 MB to hash twice).
+        hub_files.download(self.repo, self.sha256, self.revision, self.cache, transfer, check=False)
         transfer.enter("checking")
         record = {}
         for name, expected in self.sha256.items():

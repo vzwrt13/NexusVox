@@ -568,6 +568,7 @@ class ExtensionRegistry:
     _actions: dict[str, UploadAction] = field(default_factory=dict)
     _target_owner: dict[str, str] = field(default_factory=dict)  # id -> the name of the extension that registered it
     _action_owner: dict[str, str] = field(default_factory=dict)
+    _panel_owner: dict[str, str] = field(default_factory=dict)
     # The last pending state each check answered, `{(kind, item id, upload id): state}`: a check that is skipped or too
     # slow on a later refresh keeps showing it, so a running job never looks finished (and the polling never stops).
     _last_pending: dict[tuple[str, str, int], dict] = field(default_factory=dict)
@@ -657,6 +658,7 @@ class ExtensionRegistry:
         self._actions.update({a.id: a for a in actions})
         self._target_owner.update({t.id: extension.name for t in targets})
         self._action_owner.update({a.id: extension.name for a in actions})
+        self._panel_owner.update({p.id: extension.name for p in panels})
         self.extensions.append(extension)
         logger.info("Loaded extension %s %s", extension.name, extension.version)
         return True
@@ -1045,6 +1047,10 @@ class ExtensionRegistry:
 
     def panel(self, panel_id: str) -> DashboardPanel | None:
         return self._panels.get(panel_id)
+
+    def pro_panel(self) -> str | None:
+        """The id of NexusVox Pro's own dashboard tab (its first panel), None without Pro or without a tab of it."""
+        return next((pid for pid, owner in self._panel_owner.items() if owner == PRO_EXTENSION_NAME), None)
 
     def settings_pages(self) -> list[SettingsPage]:
         return list(self._settings_pages.values())

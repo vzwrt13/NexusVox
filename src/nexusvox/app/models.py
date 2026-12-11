@@ -442,16 +442,18 @@ class ModelSwitching:
         except Exception:
             logger.exception("Preloading transcriber failed")
 
-    def _hint_model_download(self) -> None:
-        """A press without the speech model: say where to get it, instead of downloading it unasked.
+    def _hint_model_download(self, model_id: str | None = None) -> None:
+        """A press without the speech model `model_id`: say where to get it, instead of downloading it unasked.
 
-        The error cue is the caller's. The dashboard opens where the Download button is (the first-run setup while it
-        is not done, else Settings > Models), at most once a minute, so repeated presses do not pile up windows.
+        The error cue is the caller's. A notification says it in the words of the model's card, and the dashboard opens
+        where the Download button is (the first-run setup while it is not done, else Settings > Models), both at most
+        once a minute, so repeated presses do not pile up windows.
         """
         logger.warning("No dictation: %s", model_download.MISSING_MESSAGE)
         now = time.monotonic()
         if self._model_hint_at is not None and now - self._model_hint_at < MODEL_HINT_INTERVAL_S:
             return
         self._model_hint_at = now
+        self._notify(model_download.missing_notice(model_id))
         tab = "models" if self._config.setup_done else ""  # the page shows Settings > Models; the setup opens itself
         self._loop.run_in_executor(None, self._open_dashboard_logged, tab)

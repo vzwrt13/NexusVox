@@ -268,7 +268,7 @@ class TranscriptionCycle:
                 else:
                     if isinstance(exc, ModelNotDownloaded):
                         # Nothing is downloaded unasked: the press gets the error cue and the way to the download.
-                        self._hint_model_download()
+                        self._hint_model_download(exc.model_id)
                     else:
                         self._log_server_failure(
                             exc, transcriber, "Could not reach the transcription server", connecting=True

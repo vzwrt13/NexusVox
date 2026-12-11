@@ -1750,3 +1750,15 @@ def test_the_built_in_targets_sit_on_the_transcript_and_subtitle_rows():
         "srt": "subtitles",
         "vtt": "subtitles",
     }
+
+
+def test_pro_panel_names_the_tab_of_nexusvox_pro_and_nothing_without_it(tmp_path):
+    class Pro(V1Extension):
+        name = "nexusvox-pro"
+
+        def dashboard_panels(self):
+            return [DashboardPanel("pro", "Pro", tmp_path)]
+
+    assert _registry(DummyExtension(tmp_path)).pro_panel() is None  # another extension's tab is not Pro's
+    assert ExtensionRegistry().pro_panel() is None
+    assert _registry(DummyExtension(tmp_path), Pro()).pro_panel() == "pro"

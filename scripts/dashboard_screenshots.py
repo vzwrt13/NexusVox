@@ -102,6 +102,8 @@ GUIDE_SHOTS = (
     ),
     ("settings", "guide-settings-vocabulary.png", None, None, "vocabulary", None),
     ("settings", "guide-settings-text-polish.png", None, None, "text-polish", None),
+    # The speech model list and the cards under it; the language model rows after it are hidden.
+    ("settings", "guide-settings-models.png", "#speech-model-block ~ *", None, "models", None),
     ("recordings", "guide-recordings-upload.png", None, 860, "", "#upload-open"),
     ("recordings", "guide-recordings-meeting-start.png", None, 860, "", "#meeting-toggle"),
 )

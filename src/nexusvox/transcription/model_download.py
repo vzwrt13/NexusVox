@@ -7,17 +7,18 @@ setup, Settings > Models) shows the model and its size and starts the download w
 runs the engine's load in a thread; `job` and `progress` report on it. A failed download takes the permission back,
 so only the next click (Retry) downloads again.
 
-Parakeet's files are downloaded by `system/hub_files.py` (`fetch_pinned`, `fetch_files`), which survives a connection
-that hangs and counts what arrives: `figures` gives that to the dashboard. Whisper's come with its own loader, so only
-what is on disk can be counted there.
+The files of every model are downloaded by `system/hub_files.py` (`fetch_pinned`, `fetch_files`: Parakeet and
+Whisper), which survives a connection that hangs and counts what arrives: `figures` gives that to the dashboard. The
+engine's own loader then finds them in the cache. Only a model without its file names in the registry would be counted
+on disk instead.
 
 A copy that cannot be checked (the cache is unreadable) counts as present: the engine then loads as before. A model
 the registry pins to a revision and checksums (`fetch_pinned`) is the exception: it counts only when all its files
 are there and passed their check.
 
-`delete_files` is the reverse: it removes one Parakeet model's own repository folder from the cache, for the ids in
-the registry only. What decides whether a model may be deleted (in use, downloading) is the dashboard's and the
-engine's business; this module only does the removal safely.
+`delete_files` is the reverse: it removes one in-process model's own repository folder from the cache (Parakeet or
+Whisper), for the ids in the registry only. What decides whether a model may be deleted (in use, downloading) is the
+dashboard's and the engine's business; this module only does the removal safely.
 """
 
 from __future__ import annotations
@@ -41,6 +42,14 @@ MISSING_MESSAGE = (
     "The speech model is not downloaded yet. Download it in the dashboard: in the first-run setup or under "
     "Settings > Models."
 )
+
+
+def missing_notice(model_id: str | None) -> str:
+    """What a hotkey press without the model says: the card's own words, with the model's name."""
+    name = MODEL_REGISTRY.get(model_id or "", {}).get("display_name") or "The speech model"
+    return f"{name} is not downloaded yet. Download it under Settings > Models, then dictation works."
+
+
 OFFLINE_MESSAGE = (
     "Hugging Face, where the speech model is downloaded from, cannot be reached. Check that this PC is online, "
     "then click Retry."
@@ -158,9 +167,9 @@ def fetch_pinned(model_id: str) -> Path | None:
 
 
 def fetch_files(model_id: str) -> bool:
-    """Download the files of a model that is not pinned and that the engine loads by name (Parakeet v3), so its own
-    loader finds them on disk. Only while the download the user started runs: False otherwise, and for a model whose
-    files the registry does not name. Blocking."""
+    """Download the files of a model that is not pinned and that the engine loads by name (Parakeet v3, Whisper), so
+    its own loader finds them on disk. Only while the download the user started runs: False otherwise, and for a model
+    whose files the registry does not name. Blocking."""
     info = MODEL_REGISTRY.get(model_id, {})
     names = info.get("download_names")
     if not isinstance(names, tuple) or job(model_id)["state"] != "downloading":
@@ -168,7 +177,8 @@ def fetch_files(model_id: str) -> bool:
     from ..system import hub_files  # lazily: httpx
 
     transfer = _transfer(model_id)
-    hub_files.download_latest(str(info["download_repo"]), names, hf_hub_cache(), transfer)
+    repo = str(info.get("download_repo") or info["hf_name"])
+    hub_files.download_latest(repo, names, hf_hub_cache(), transfer)
     transfer.enter("loading")
     return True
 
@@ -351,7 +361,7 @@ def figures(model_id: str) -> dict:
     unknown) and `stalled`: nothing has arrived for a while.
     """
     seen = _transfer(model_id).snapshot()
-    if not seen["phase"]:  # the engine downloads by itself (Whisper), or nothing was asked for yet
+    if not seen["phase"]:  # nothing was asked of the server yet, or the engine downloads by itself
         done = downloaded_bytes(model_id)
         seen = {**seen, "phase": "downloading", "done": done}
         percent = progress(model_id, done)
@@ -373,12 +383,13 @@ def figures(model_id: str) -> dict:
 
 
 def repo_dir(model_id: str) -> Path | None:
-    """The model's own repository folder in the cache; None for an id that is not an in-process Parakeet model.
+    """The model's own repository folder in the cache; None for an id that has no in-process copy (the custom server).
 
-    Built from the registry only, never from a request: the one folder `delete_files` may remove.
+    Built from the registry only, never from a request: the one folder `delete_files` may remove. Whisper's is where
+    faster-whisper keeps it: its `download_root` is the models folder of the installed app, which `hf_hub_cache` is too.
     """
     info = MODEL_REGISTRY.get(model_id)
-    if not info or info.get("inprocess_engine") != "parakeet-onnx":
+    if not info or not info.get("inprocess_supported"):
         return None
     repo = info.get("download_repo") or info.get("hf_name")
     return hf_hub_cache() / ("models--" + str(repo).replace("/", "--")) if repo else None

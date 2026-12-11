@@ -106,6 +106,8 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "default_url": "http://127.0.0.1:8003/v1/audio/transcriptions",
         "protocol": "openai_http",
         "display_name": "Whisper Large V3 Turbo",
+        # Measured: 11.8 s of speech took about 12 s on a desktop CPU, where Parakeet took half a second.
+        "card_summary": "99 languages. Much slower than Parakeet on the processor.",
         "docker_profile": "whisper",
         "health_url": "http://127.0.0.1:8003/health",
         "description": "OpenAI Whisper Large V3 Turbo via faster-whisper — CTranslate2 optimized, 99 languages",
@@ -116,6 +118,9 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "vram_gb": "~4 GB",
         "inprocess_supported": True,
         "download_probe": "model.bin",
+        # What faster-whisper loads of the repository (its `download_model` patterns): fetched by `hub_files`, so the
+        # page shows the real progress, and faster-whisper then finds them in the cache.
+        "download_names": ("config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.json"),
         "download_size": "~1.6 GB",
         "download_bytes": 1_620_000_000,
     },

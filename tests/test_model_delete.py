@@ -19,6 +19,7 @@ from dashboard_js import STATIC
 
 from nexusvox.config import MODEL_REGISTRY, Config, InferenceConfig
 from nexusvox.transcribers.local_parakeet import LocalParakeetTranscriber
+from nexusvox.transcribers.local_whisper import LocalWhisperTranscriber
 from nexusvox.transcription import model_download as md
 from nexusvox.transcription.model_download import DeleteRefused, ModelFilesLocked, ModelNotDownloaded
 
@@ -31,8 +32,11 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is
 @pytest.fixture(autouse=True)
 def _clean_engine():
     LocalParakeetTranscriber._models.clear()
+    LocalWhisperTranscriber._model_cache.clear()
     yield
     LocalParakeetTranscriber._models.clear()
+    LocalWhisperTranscriber._model_cache.clear()
+    LocalWhisperTranscriber._loading.clear()
 
 
 @pytest.fixture
@@ -56,7 +60,22 @@ def _real_state(folder: Path):
 
 def _repo(cache: Path, model_id: str) -> Path:
     info = MODEL_REGISTRY[model_id]
-    return cache / ("models--" + str(info["download_repo"]).replace("/", "--"))
+    return cache / ("models--" + str(info.get("download_repo") or info["hf_name"]).replace("/", "--"))
+
+
+def make_whisper(cache: Path) -> Path:
+    """A finished copy of Whisper the way `hub_files` leaves it: refs and the files in their snapshot."""
+    repo = _repo(cache, WHISPER)
+    (repo / "refs").mkdir(parents=True)
+    (repo / "refs" / "main").write_text("wrev", encoding="utf-8")
+    (repo / "snapshots" / "wrev").mkdir(parents=True)
+    for name, size in (("model.bin", 9000), ("config.json", 20), ("tokenizer.json", 300), ("vocabulary.json", 200)):
+        (repo / "snapshots" / "wrev" / name).write_bytes(b"w" * size)
+    return repo
+
+
+def _whisper(**kw) -> LocalWhisperTranscriber:
+    return LocalWhisperTranscriber(InferenceConfig(model=WHISPER), device="cpu", compute_type="int8", **kw)
 
 
 def make_v3(cache: Path) -> Path:
@@ -148,8 +167,8 @@ def test_the_size_counts_a_file_that_is_in_blobs_and_snapshots_once(cache):
     assert md.size_on_disk(ULTRA) == 0  # not there
 
 
-@pytest.mark.parametrize("bad", ["../escape", "nonsense", "", WHISPER, "custom-server", "models--x", "C:/Windows"])
-def test_an_id_that_is_not_a_parakeet_model_of_the_registry_deletes_nothing(cache, bad):
+@pytest.mark.parametrize("bad", ["../escape", "nonsense", "", "custom-server", "models--x", "C:/Windows"])
+def test_an_id_that_is_not_an_in_process_model_of_the_registry_deletes_nothing(cache, bad):
     make_v3(cache)
     assert md.repo_dir(bad) is None
     with pytest.raises(DeleteRefused):
@@ -561,7 +580,7 @@ def test_a_copy_that_dictates_because_the_container_is_down_is_not_a_backup(
 def test_unknown_and_other_models_and_odd_ids_are_refused(db, session_factory, cpu_pc, cache):
     repo = make_v3(cache)
     api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
-    for bad in ("no-such-model", WHISPER, "custom-server", "../hub", "", None, 7, ["x"]):
+    for bad in ("no-such-model", "custom-server", "../hub", "", None, 7, ["x"]):
         assert api.delete_model(bad)["refused"]
     assert repo.exists()
 
@@ -670,6 +689,9 @@ def _describe(row: dict) -> dict:
             "describeModelMove",
             "describeModelWayOut",
             "describeModelDiskSize",
+            "describeCustomServerCard",
+            "fillInfoLine",
+            "shownModelCards",
             "describeModelCard",
         )
     )
@@ -727,7 +749,7 @@ def test_a_card_that_cannot_delete_says_why_and_one_without_a_copy_offers_nothin
 def test_the_cards_look_again_while_a_delete_is_off_for_a_passing_reason():
     assert "MODEL_DELETE_RECHECK_MS" in MODELS_JS
     block = MODELS_JS[MODELS_JS.index("async function refresh() {", MODELS_JS.index("function mountModelCards")) :]
-    block = block[: block.index("return { refresh };")]
+    block = block[: block.index("return { refresh, show, row };")]
     assert "d.delete_busy" in block and "MODEL_DELETE_RECHECK_MS" in block
 
 
@@ -735,3 +757,112 @@ def test_the_page_posts_the_id_and_asks_in_the_card_never_in_a_browser_dialog():
     assert '"/api/models/delete", { model: id }' in MODELS_JS
     block = MODELS_JS[MODELS_JS.index("function askRemove") : MODELS_JS.index("async function act(")]
     assert "confirm(" not in block and "alert(" not in block and "upload-delete-ask" in block
+
+
+# ── Whisper ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_whispers_folder_is_its_own_repository_in_the_cache_and_only_it_goes(cache):
+    v3 = make_v3(cache)
+    repo = make_whisper(cache)
+    assert md.repo_dir(WHISPER) == repo == cache / "models--deepdml--faster-whisper-large-v3-turbo-ct2"
+    assert md.size_on_disk(WHISPER) == 9000 + 20 + 300 + 200 + len("wrev")
+
+    assert md.delete_files(WHISPER) == 9520 + len("wrev")
+    assert not repo.exists() and v3.exists() and md.size_on_disk(V3) > 0
+
+
+def test_whisper_in_use_may_be_deleted_from_its_card_and_dictation_then_waits_for_a_download(
+    db, session_factory, cpu_pc, cache, ask_before_download
+):
+    repo = make_whisper(cache)
+    transcriber = _whisper()
+    LocalWhisperTranscriber._model_cache[transcriber._key()] = object()  # loaded, as after a dictation
+    api = _api(db, session_factory, _Engine(WHISPER), model=WHISPER, device="cpu")
+    row = _rows(api)[WHISPER]
+    assert (row["kind"], row["state"], row["disk_bytes"], row["delete_blocked"]) == ("whisper", "ready", 9524, "")
+    assert row["delete_stops_dictation"] is True and row["delete_needs_docker"] is False
+
+    assert api.delete_model(WHISPER) == {"ok": True, "freed": 9524}
+
+    assert not repo.exists() and LocalWhisperTranscriber._model_cache == {}  # its memory goes too
+    row = _rows(api)[WHISPER]
+    assert (row["state"], row["disk_bytes"], row["delete_stops_dictation"]) == ("missing", 0, False)
+    with pytest.raises(ModelNotDownloaded):  # the next press says to download it; nothing is fetched unasked
+        asyncio.run(transcriber.connect())
+    assert md.job(WHISPER)["state"] == "idle" and not md.in_use(WHISPER)
+    assert api.delete_model(WHISPER)["refused"]  # nothing left to delete
+
+
+def test_whisper_is_not_deleted_while_a_dictation_upload_or_meeting_uses_it(db, session_factory, cpu_pc, cache):
+    repo = make_whisper(cache)
+    api = _api(db, session_factory, _Engine(WHISPER), model=WHISPER, device="cpu")
+    end = md.hold(WHISPER)  # an upload or a meeting
+    try:
+        row = _rows(api)[WHISPER]
+        assert "using Whisper Large V3 Turbo right now" in row["delete_blocked"] and row["delete_busy"] is True
+        assert "using" in api.delete_model(WHISPER)["refused"]
+        with pytest.raises(DeleteRefused):  # the engine's own second look
+            LocalWhisperTranscriber.delete_downloaded(WHISPER)
+    finally:
+        end()
+    assert repo.exists() and _rows(api)[WHISPER]["delete_blocked"] == ""
+
+
+def test_whisper_is_not_deleted_while_it_loads_downloads_or_a_switch_runs(db, session_factory, cpu_pc, cache):
+    repo = make_whisper(cache)
+    api = _api(db, session_factory, _Engine(WHISPER), model=WHISPER, device="cpu")
+    LocalWhisperTranscriber._loading.add(str(MODEL_REGISTRY[WHISPER]["hf_name"]))
+    try:
+        assert LocalWhisperTranscriber.is_loading(WHISPER)
+        assert "downloading or loading" in api.delete_model(WHISPER)["refused"]
+    finally:
+        LocalWhisperTranscriber._loading.clear()
+    with LocalWhisperTranscriber._cache_lock:  # a load holds it from start to end
+        with pytest.raises(DeleteRefused):
+            LocalWhisperTranscriber.delete_downloaded(WHISPER)
+    release = threading.Event()
+    md.start(WHISPER, lambda: release.wait(3))
+    try:
+        assert "downloading" in api.delete_model(WHISPER)["refused"]
+    finally:
+        release.set()
+    api._get_switch_status = lambda: {"status": "starting"}
+    assert "switch" in api.delete_model(WHISPER)["refused"]
+    assert repo.exists()
+
+
+def test_a_whisper_take_uses_its_model_until_it_ends(cache):
+    make_whisper(cache)
+    transcriber = _whisper()
+    LocalWhisperTranscriber._model_cache[transcriber._key()] = object()
+
+    async def run() -> list[bool]:
+        seen = []
+        await transcriber.connect()
+        seen.append(md.in_use(WHISPER))
+        await transcriber.disconnect()
+        seen.append(md.in_use(WHISPER))
+        await transcriber.disconnect()  # twice is harmless
+        seen.append(md.in_use(WHISPER))
+        return seen
+
+    assert asyncio.run(run()) == [True, False, False]
+
+
+def test_a_whisper_press_while_it_is_being_deleted_is_refused_and_leaves_no_claim(cache):
+    make_whisper(cache)
+    transcriber = _whisper()
+    assert md.begin_delete(WHISPER)
+    try:
+        with pytest.raises(ModelNotDownloaded):
+            asyncio.run(transcriber.connect())
+    finally:
+        md.end_delete(WHISPER)
+    assert not md.in_use(WHISPER) and transcriber.connected is False
+
+
+def test_whisper_on_a_gpu_has_no_copy_here_and_offers_no_delete(db, session_factory, gpu_pc, cache):
+    make_whisper(cache)
+    row = _rows(_api(db, session_factory, _Engine(None), model=WHISPER, device="auto"))[WHISPER]
+    assert (row["runs"], row["state"], row["disk_bytes"]) == ("docker", "none", 0)

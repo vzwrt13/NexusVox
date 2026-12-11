@@ -304,7 +304,7 @@ def test_the_cards_have_their_place_and_poll_their_endpoint():
 def _card(d: dict) -> dict:
     helpers = "".join(
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
-        for name in ("describeModelDownload", "describeModelCard")
+        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard")
     )
     out = subprocess.run(
         ["node", "-e", f"{helpers}\nconsole.log(JSON.stringify(describeModelCard({json.dumps(d)})))"],

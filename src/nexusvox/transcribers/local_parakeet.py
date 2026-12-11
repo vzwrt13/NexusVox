@@ -14,9 +14,11 @@ through the same plain model call a short dictation uses; the segments' text and
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import re
 import threading
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -205,6 +207,11 @@ class _LoadedModel:
         self.preloading = False
         # False once the app switched to another model: a load that ends after that is not kept in memory.
         self.kept = True
+        # How many transcribers are connected to this model (a dictation, an upload, a meeting window): it is not
+        # deleted while there is one.
+        self.users = 0
+        # The transcribers that keep a reference to the loaded model; a delete lets go of it (Windows holds the files).
+        self.holders: weakref.WeakSet[LocalParakeetTranscriber] = weakref.WeakSet()
 
 
 class LocalParakeetTranscriber(BaseTranscriber):
@@ -228,6 +235,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
     def __init__(self, config: InferenceConfig, *, retry_failed_load: bool = True) -> None:
         self._audio_buffer = bytearray()
         self._connected = False
+        self._claimed = False  # counted in `_LoadedModel.users`
         self.model = str(MODEL_REGISTRY[config.model]["hf_name"])
         self.local_model = config.model
         # The model of this instance once it was needed: a job that still runs on a model the app switched away
@@ -311,7 +319,21 @@ class LocalParakeetTranscriber(BaseTranscriber):
         """The model this instance works with; blocking until it is loaded."""
         if self._model is None:
             self._model = self._get_model(self.local_model)
+            self._entry(self.local_model).holders.add(self)
         return self._model
+
+    def _claim(self) -> None:
+        """Count this transcriber as a user of its model until `_unclaim`."""
+        with self._state_lock:
+            if not self._claimed:
+                self._claimed = True
+                self._entry(self.local_model).users += 1
+
+    def _unclaim(self) -> None:
+        with self._state_lock:
+            if self._claimed:
+                self._claimed = False
+                self._entry(self.local_model).users -= 1
 
     @classmethod
     def set_kept(cls, model_id: str, kept: bool) -> None:
@@ -330,6 +352,44 @@ class LocalParakeetTranscriber(BaseTranscriber):
     def release_model(self) -> None:
         self._model = None
         self.set_kept(self.local_model, False)
+
+    @classmethod
+    def in_use(cls, model_id: str) -> bool:
+        """Whether a dictation, an upload or a meeting has a transcriber connected to the model."""
+        with cls._state_lock:
+            return cls._entry(model_id).users > 0
+
+    @classmethod
+    def is_loading(cls, model_id: str) -> bool:
+        """Whether the model is being downloaded or loaded right now (its lock is held for all of that)."""
+        entry = cls._entry(model_id)
+        return entry.lock.locked() or entry.status["state"] in ("downloading", "loading")
+
+    @classmethod
+    def delete_downloaded(cls, model_id: str) -> int:
+        """Release the model from memory and delete its files; returns the bytes freed. Blocking.
+
+        Raises `DeleteRefused` when the model is loading, downloading or in use (the dashboard checks that first;
+        this is the second look, under the model's own lock), `ModelFilesLocked` when a file could not be removed.
+        The model is released first: on Windows its files stay open as long as an ONNX session holds them.
+        """
+        entry = cls._entry(model_id)
+        if not entry.lock.acquire(blocking=False):
+            raise model_download.DeleteRefused("The model is being downloaded or loaded right now.")
+        try:
+            with cls._state_lock:
+                if entry.users > 0:
+                    raise model_download.DeleteRefused("A dictation, upload or meeting is using the model right now.")
+                entry.model = None
+                for holder in list(entry.holders):
+                    holder._model = None
+                entry.holders.clear()
+                if entry.status["state"] in ("ready", "error"):
+                    cls._set_status(model_id, "idle")
+            gc.collect()  # a session that is no longer referenced closes its files when it is collected
+            return model_download.delete_files(model_id)
+        finally:
+            entry.lock.release()
 
     # ---- Transcription ------------------------------------------------------
 
@@ -405,6 +465,7 @@ class LocalParakeetTranscriber(BaseTranscriber):
             model_download.require(self.local_model)
         self._audio_buffer = bytearray()
         self._connected = True
+        self._claim()
         # Trigger a background load so the first recording doesn't pay the full download and
         # load latency inside finish().
         if self._begin_preload():
@@ -487,12 +548,14 @@ class LocalParakeetTranscriber(BaseTranscriber):
             cancelled.set()
             # Also after a load or ONNX error, which propagates: no stale audio, no half-open recording.
             self._connected = False
+            self._unclaim()
             self._audio_buffer = bytearray()
         return result
 
     async def disconnect(self) -> None:
         self._audio_buffer = bytearray()
         self._connected = False
+        self._unclaim()
 
     @property
     def connected(self) -> bool:

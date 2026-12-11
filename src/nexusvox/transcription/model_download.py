@@ -10,6 +10,10 @@ so only the next click (Retry) downloads again.
 A copy that cannot be checked (the cache is unreadable) counts as present: the engine then loads as before. A model
 the registry pins to a revision and checksums (`fetch_pinned`) is the exception: it counts only when all its files
 are there and passed their check.
+
+`delete_files` is the reverse: it removes one Parakeet model's own repository folder from the cache, for the ids in
+the registry only. What decides whether a model may be deleted (in use, downloading) is the dashboard's and the
+engine's business; this module only does the removal safely.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import stat as stat_flags
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -53,6 +58,22 @@ _OFFLINE_NAMES = frozenset(
 )
 
 
+class DeleteRefused(RuntimeError):
+    """The model may not be deleted now (it is in use, loading or downloading); the message says why."""
+
+
+class ModelFilesLocked(RuntimeError):
+    """Some files of the model could not be removed, usually because a program keeps them open."""
+
+    def __init__(self, model_id: str) -> None:
+        name = MODEL_REGISTRY.get(model_id, {}).get("display_name", model_id)
+        super().__init__(
+            f"Not everything of {name} could be deleted: another program still has some of its files open. "
+            "Close it and try again. What is left counts as not downloaded."
+        )
+        self.model_id = model_id
+
+
 class ModelNotDownloaded(RuntimeError):
     """The model is not on this PC and the user has not started its download."""
 
@@ -67,6 +88,8 @@ _allowed: set[str] = set()
 _jobs: dict[str, dict] = {}
 # model id -> the partial files (path -> size) that were there when its last download was started
 _leftovers: dict[str, dict[str, int]] = {}
+# Models whose files are being deleted right now: no download starts for them meanwhile.
+_deleting: set[str] = set()
 
 
 def is_allowed(model_id: str) -> bool:
@@ -131,7 +154,7 @@ def start(model_id: str, load: Callable[[], object]) -> bool:
     """
     leftovers = {path: stat.st_size for path, stat in _files(model_id, "blobs") if path.endswith(".incomplete")}
     with _lock:
-        if (_jobs.get(model_id) or {}).get("state") == "downloading":
+        if (_jobs.get(model_id) or {}).get("state") == "downloading" or model_id in _deleting:
             return False
         _allowed.add(model_id)
         _leftovers[model_id] = leftovers
@@ -238,9 +261,179 @@ def progress(model_id: str, done: int | None = None) -> int | None:
     return min(99, int(done * 100 / expected)) or None
 
 
+# ---- Deleting a downloaded model --------------------------------------------------------------------------
+
+
+def repo_dir(model_id: str) -> Path | None:
+    """The model's own repository folder in the cache; None for an id that is not an in-process Parakeet model.
+
+    Built from the registry only, never from a request: the one folder `delete_files` may remove.
+    """
+    info = MODEL_REGISTRY.get(model_id)
+    if not info or info.get("inprocess_engine") != "parakeet-onnx":
+        return None
+    repo = info.get("download_repo") or info.get("hf_name")
+    return hf_hub_cache() / ("models--" + str(repo).replace("/", "--")) if repo else None
+
+
+def _is_link(path: str | os.PathLike[str]) -> bool:
+    """Whether `path` is a symbolic link or a Windows junction (a folder link): never followed, only removed."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if stat_flags.S_ISLNK(info.st_mode):
+        return True
+    return getattr(info, "st_reparse_tag", 0) == getattr(stat_flags, "IO_REPARSE_TAG_MOUNT_POINT", -1)
+
+
+def _files_of(folder: str | os.PathLike[str]):
+    """(path, stat) of every file under `folder`; links are neither listed nor followed."""
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:
+        return
+    for entry in entries:
+        if _is_link(entry.path):
+            continue
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                yield from _files_of(entry.path)
+            else:
+                yield entry.path, os.stat(entry.path)
+        except OSError:  # moved or removed meanwhile
+            continue
+
+
+def size_on_disk(model_id: str) -> int:
+    """How many bytes the model's repository folder takes: a file that is in `blobs` and `snapshots` (a hard link
+    or a link target) counts once. 0 when the folder is not there."""
+    folder = repo_dir(model_id)
+    if folder is None:
+        return 0
+    seen: set[tuple[int, int]] = set()
+    total = 0
+    for _path, info in _files_of(folder):
+        if info.st_ino:
+            if (info.st_dev, info.st_ino) in seen:
+                continue
+            seen.add((info.st_dev, info.st_ino))
+        total += info.st_size
+    return total
+
+
+def _remove_file(path: str, failures: list[str]) -> None:
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        return
+    except PermissionError:
+        try:  # the cache keeps some files read-only
+            os.chmod(path, stat_flags.S_IWRITE)
+            os.unlink(path)
+        except OSError as exc:
+            failures.append(f"{path}: {exc}")
+    except OSError as exc:
+        failures.append(f"{path}: {exc}")
+
+
+def _remove_link(path: str, failures: list[str]) -> None:
+    """Remove a link itself, never what it points at (a junction and a folder link need rmdir, a file link unlink)."""
+    try:
+        os.rmdir(path)
+        return
+    except OSError:
+        pass
+    _remove_file(path, failures)
+
+
+def _remove_tree(folder: str, failures: list[str]) -> None:
+    if _is_link(folder):
+        _remove_link(folder, failures)
+        return
+    try:
+        entries = list(os.scandir(folder))
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        failures.append(f"{folder}: {exc}")
+        return
+    for entry in entries:
+        if _is_link(entry.path):
+            _remove_link(entry.path, failures)
+        elif entry.is_dir(follow_symlinks=False):
+            _remove_tree(entry.path, failures)
+        else:
+            _remove_file(entry.path, failures)
+    try:
+        os.rmdir(folder)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        failures.append(f"{folder}: {exc}")
+
+
+def _remove_any(path: str, failures: list[str]) -> None:
+    if _is_link(path):
+        _remove_link(path, failures)
+    elif os.path.isdir(path):
+        _remove_tree(path, failures)
+    elif os.path.lexists(path):
+        _remove_file(path, failures)
+
+
+def begin_delete(model_id: str) -> bool:
+    """Claim the deletion of `model_id`; False when it is downloading or already being deleted."""
+    with _lock:
+        if model_id in _deleting or (_jobs.get(model_id) or {}).get("state") == "downloading":
+            return False
+        _deleting.add(model_id)
+        return True
+
+
+def end_delete(model_id: str) -> None:
+    with _lock:
+        _deleting.discard(model_id)
+
+
+def delete_files(model_id: str) -> int:
+    """Remove the model's repository folder from the cache; returns the bytes it freed.
+
+    Only the folder `repo_dir` names, and links inside it (or the folder itself) are removed without being followed.
+    The cache folder above it may be a junction to another drive: it is only a path to walk through, never touched.
+    What proves the copy (the refs, the checksum record) goes first and the model files next, so a copy that could
+    not be removed completely already counts as not downloaded and a click on Download fetches it again.
+    Raises `ModelFilesLocked` when a file could not be removed; everything else is gone by then.
+    """
+    folder = repo_dir(model_id)
+    if folder is None:
+        raise DeleteRefused(f"Unknown model: {model_id}")
+    freed = size_on_disk(model_id)
+    failures: list[str] = []
+    try:
+        if os.path.lexists(folder):
+            if not _is_link(folder):
+                for name in os.listdir(folder):
+                    if name == "refs" or name.startswith("nexusvox-checked-"):
+                        _remove_any(os.path.join(folder, name), failures)
+                for part in ("snapshots", "blobs"):
+                    _remove_any(os.path.join(folder, part), failures)
+            _remove_any(str(folder), failures)
+    finally:
+        with _lock:  # whatever is left counts as not downloaded, and nothing is allowed to download unasked
+            _allowed.discard(model_id)
+            _jobs.pop(model_id, None)
+            _leftovers.pop(model_id, None)
+    if failures:
+        logger.warning("Deleting the speech model %s left files behind: %s", model_id, "; ".join(failures[:5]))
+        raise ModelFilesLocked(model_id)
+    return freed
+
+
 def _reset() -> None:
     """Forget every permission and job (tests)."""
     with _lock:
         _allowed.clear()
         _jobs.clear()
         _leftovers.clear()
+        _deleting.clear()

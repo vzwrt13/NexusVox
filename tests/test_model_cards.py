@@ -81,6 +81,8 @@ def cpu_pc(monkeypatch, patch_api):
 @pytest.fixture
 def gpu_pc(monkeypatch, patch_api):
     patch_api("cuda_available", lambda: True)
+    # "auto" finds the GPU on this PC, whatever the machine the tests run on has.
+    monkeypatch.setattr("nexusvox.dashboard.api_models.resolve_device", lambda d: "cpu" if d == "cpu" else "cuda")
     monkeypatch.setattr("nexusvox.dashboard.api_models.fallback_available", lambda config, probe=None: True)
 
 

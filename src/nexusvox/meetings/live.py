@@ -23,6 +23,7 @@ from collections.abc import Callable
 import numpy as np
 
 from ..config import DEFAULT_OWN_VOICE_LABEL
+from ..transcription import model_download
 from ..transcription.speech_cut import cut_ranges
 from ..transcription.transcriber import BaseTranscriber
 from .recorder import AudioFormat
@@ -117,12 +118,15 @@ class WindowTranscriber:
         self._make_error: Exception | None = None
         self._transcriber: BaseTranscriber | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        # Ends the hold on the model's files: the meeting needs them between two windows too, until `close()`.
+        self._end_use: Callable[[], None] | None = None
 
     def __call__(self, pcm: bytes) -> str:
         # The transcriber first: when `make` raises (the server is not ready yet) nothing is half set up, and the
         # next window tries again.
         if self._transcriber is None:
             self._transcriber = self._make_with_backoff()
+            self._end_use = model_download.hold(getattr(self._transcriber, "local_model", None))
         if self._loop is None:
             self._loop = asyncio.new_event_loop()
         return self._loop.run_until_complete(self._one(pcm))
@@ -154,15 +158,19 @@ class WindowTranscriber:
         return result.text
 
     def close(self) -> None:
-        loop, transcriber = self._loop, self._transcriber
-        self._loop = self._transcriber = None
-        if loop is None:
-            return
+        loop, transcriber, end_use = self._loop, self._transcriber, self._end_use
+        self._loop = self._transcriber = self._end_use = None
         try:
-            if transcriber is not None:
-                loop.run_until_complete(transcriber.disconnect())
+            if loop is None:
+                return
+            try:
+                if transcriber is not None:
+                    loop.run_until_complete(transcriber.disconnect())
+            finally:
+                loop.close()
         finally:
-            loop.close()
+            if end_use is not None:
+                end_use()
 
 
 class LiveTranscriber:

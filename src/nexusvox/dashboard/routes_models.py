@@ -46,6 +46,11 @@ def register(app: Flask, api: DashboardAPI) -> None:
         result = api.start_model_download(model if isinstance(model, str) else None)
         return jsonify(result), (400 if "refused" in result else 200)
 
+    @app.route("/api/models/delete", methods=["POST"])
+    def model_delete():
+        result = api.delete_model(_json_object().get("model"))
+        return jsonify(result), (400 if "refused" in result else 409 if "error" in result else 200)
+
     # ---- Device endpoints --------------------------------------------------
 
     @app.route("/api/device")

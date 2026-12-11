@@ -945,14 +945,23 @@ function mountModelDownload(host, onChange = () => {}) {
   return { refresh };
 }
 
+// How often the cards look again while a Delete is off for a reason that passes (ms).
+const MODEL_DELETE_RECHECK_MS = 3000;
+
 // ── Model cards (Settings > Models) ─────────────────────────────────
 // One card per Parakeet model (GET /api/models/downloads): its state, size and progress, where it runs, and what
 // that means for speaker detection. A model that is not active can be downloaded while the active one keeps
 // dictating (POST /api/models/download with its id) and then be switched to with "Use this model".
 
+// "about 640 MB" for the bytes a downloaded model takes on disk.
+function describeModelDiskSize(bytes) {
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+}
+
 // What a card says about row `d` of /api/models/downloads: `lines` (where it runs, speakers), `status` (a
-// `describeModelDownload` line or null), `action` (a "download" button with its label, or null) and `use` (whether
-// "Use this model" shows: the model is not active, and a switch to it would work now).
+// `describeModelDownload` line or null), `action` (a "download" button with its label, or null), `use` (whether
+// "Use this model" shows: the model is not active, and a switch to it would work now) and `remove` (the Delete
+// button: whether it shows, why it is off (`blocked`, "" when it works), what it says and what the confirmation asks).
 function describeModelCard(d) {
   const lines = [];
   if (d.runs === "docker") {
@@ -988,7 +997,16 @@ function describeModelCard(d) {
   else if (d.state === "error") action = { kind: "download", label: "Retry" };
   const use = !d.active && d.state !== "downloading" &&
     (d.state === "ready" || d.state === "none" || Boolean(d.backup));
-  return { lines, status, action, use };
+  const freed = describeModelDiskSize(d.disk_bytes || 0);
+  const remove = {
+    // Whatever is on disk can go, also a copy that is not complete (half deleted, a download that broke off).
+    show: d.state !== "downloading" && d.state !== "none" && d.disk_bytes > 0,
+    blocked: d.delete_blocked || "",
+    label: `Delete (frees ${freed})`,
+    ask: `Delete ${d.name} from this PC? This frees ${freed}. You can download it again later.` +
+      (d.delete_needs_docker ? " Dictation then needs the Docker container." : ""),
+  };
+  return { lines, status, action, use, remove };
 }
 
 // Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onReady(d)` when a model finished downloading.
@@ -1022,6 +1040,10 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       actions: add(root, "div", "model-card-actions"),
       button: null,
       useButton: null,
+      removeButton: null,
+      removeNote: add(root, "p", "settings-hint"),
+      confirm: add(root, "div", "model-card-actions"),
+      result: add(root, "p", "status-line"),
     };
     root.dataset.model = id;
     parts.status.setAttribute("role", "status");
@@ -1034,6 +1056,13 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     parts.useButton.type = "button";
     parts.useButton.textContent = "Use this model";
     parts.useButton.addEventListener("click", () => onUse(id));
+    parts.removeButton = add(parts.actions, "button", "btn btn-ghost btn-sm");
+    parts.removeButton.type = "button";
+    parts.removeButton.addEventListener("click", () => askRemove(id, parts));
+    parts.removeNote.hidden = true;
+    parts.confirm.hidden = true;
+    parts.result.hidden = true;
+    parts.result.setAttribute("role", "status");
     cards.set(id, parts);
     return parts;
   }
@@ -1062,6 +1091,16 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
       parts.button.disabled = false;
       if (card.action) parts.button.textContent = card.action.label;
       parts.useButton.hidden = !card.use;
+      parts.card = card;
+      const asking = !parts.confirm.hidden;
+      if (asking && (!card.remove.show || card.remove.blocked)) closeRemoveAsk(parts);
+      parts.removeButton.hidden = !card.remove.show || !parts.confirm.hidden;
+      parts.removeButton.disabled = Boolean(card.remove.blocked);
+      parts.removeButton.textContent = card.remove.label;
+      parts.removeButton.title = card.remove.blocked;
+      // Why it cannot be deleted: said on the card, not only as a tooltip.
+      parts.removeNote.textContent = card.remove.blocked;
+      parts.removeNote.hidden = !card.remove.show || !card.remove.blocked;
     }
     // The single-model box would repeat the active Parakeet card; it stays for a model the cards do not cover.
     if (covered) covered.dataset.covered = rows.some((d) => d.active) ? "1" : "";
@@ -1071,6 +1110,61 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     parts.status.hidden = false;
     setStatus(parts.status, "down", "✕ " + text);
     parts.button.disabled = false;
+  }
+
+  function closeRemoveAsk(parts) {
+    parts.confirm.replaceChildren();
+    parts.confirm.hidden = true;
+    parts.removeButton.hidden = !parts.card || !parts.card.remove.show;
+  }
+
+  function showRemoveResult(parts, state, text) {
+    parts.result.hidden = false;
+    setStatus(parts.result, state, text);
+  }
+
+  // The confirmation sits in the card, never in a browser dialog; it names the model and what it frees.
+  function askRemove(id, parts) {
+    parts.result.hidden = true;
+    const ask = Object.assign(document.createElement("span"), {
+      className: "upload-delete-ask",
+      textContent: parts.card.remove.ask,
+    });
+    const yes = document.createElement("button");
+    yes.className = "btn btn-ghost btn-sm upload-delete-btn";
+    yes.type = "button";
+    yes.textContent = "Delete";
+    const no = document.createElement("button");
+    no.className = "btn btn-ghost btn-sm";
+    no.type = "button";
+    no.textContent = "Cancel";
+    no.addEventListener("click", () => closeRemoveAsk(parts));
+    yes.addEventListener("click", () => remove(id, parts, yes, no));
+    parts.confirm.replaceChildren(ask, yes, no);
+    parts.confirm.hidden = false;
+    parts.removeButton.hidden = true;
+    yes.focus();
+  }
+
+  async function remove(id, parts, yes, no) {
+    yes.disabled = no.disabled = true;
+    let outcome;
+    try {
+      const r = await postSetting("/api/models/delete", { model: id });
+      outcome = await r.json();
+    } catch (err) {
+      closeRemoveAsk(parts);
+      showRemoveResult(parts, "down", "✕ The dashboard could not reach the app.");
+      return;
+    }
+    closeRemoveAsk(parts);
+    if (outcome.ok) {
+      showRemoveResult(parts, "ok", `✓ Deleted. ${describeModelDiskSize(outcome.freed || 0)} freed.`);
+    } else {
+      showRemoveResult(parts, "down", "✕ " + (outcome.refused || outcome.error || "The model could not be deleted."));
+    }
+    refresh(); // the card shows what is really on disk now: Download again, or what is left
+    loadModelSwitcher(); // the list's "downloaded" mark follows
   }
 
   async function act(id, parts) {
@@ -1107,6 +1201,8 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {} } = {}) {
     failures = 0;
     render(rows);
     if (rows.some((d) => d.state === "downloading")) timer = setTimeout(refresh, MODEL_DOWNLOAD_POLL_MS);
+    // A Delete that is off for a passing reason (a job uses the model, a switch runs) is read again, so it comes back.
+    else if (rows.some((d) => d.delete_busy)) timer = setTimeout(refresh, MODEL_DELETE_RECHECK_MS);
     const before = lastStates;
     lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
     for (const d of rows) {

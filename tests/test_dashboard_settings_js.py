@@ -229,7 +229,7 @@ def test_picking_another_model_drops_the_open_download_question():
 def test_an_idle_switch_poll_updates_the_model_to_revert_to():
     poll = _fn(MODELS, "pollModelStatus")
     idle = poll[poll.index('"idle"') :]
-    assert "modelSelect.dataset.prev = modelSelect.value" in idle
+    assert "modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev" in idle
 
 
 def test_a_newer_model_status_message_cancels_the_older_hide_timer():

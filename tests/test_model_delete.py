@@ -244,7 +244,7 @@ def test_a_locked_file_gives_a_clear_message_and_the_rest_is_gone(cache, monkeyp
     with pytest.raises(ModelFilesLocked) as raised:
         md.delete_files(V3)
 
-    assert "Parakeet TDT 0.6B" in str(raised.value) and "another program" in str(raised.value)
+    assert "Parakeet v3" in str(raised.value) and "another program" in str(raised.value)
     left = [p.name for p in repo.rglob("*") if p.is_file()]
     assert left == ["encoder-model.int8.onnx"]  # only the locked one; the other files went
 
@@ -691,13 +691,15 @@ ROW = {
 @needs_node
 def test_a_card_offers_delete_with_what_it_frees_and_a_confirmation_that_names_the_model():
     remove = _describe(ROW)["remove"]
-    assert remove["show"] is True and remove["blocked"] == "" and remove["label"] == "Delete (frees 670 MB)"
+    assert remove["show"] is True and remove["blocked"] == "" and remove["label"] == "Delete"
     assert "Parakeet Ultra" in remove["ask"] and "frees 670 MB" in remove["ask"] and "Docker" not in remove["ask"]
 
 
 @needs_node
 def test_the_confirmation_of_a_backup_copy_says_dictation_then_needs_the_container():
-    remove = _describe({**ROW, "active": True, "backup": True, "runs": "docker", "delete_needs_docker": True})["remove"]
+    remove = _describe(
+        {**ROW, "active": True, "backup": True, "runs": "docker", "delete_needs_docker": True, "docker_possible": True}
+    )["remove"]
     assert "Dictation then needs the Docker container." in remove["ask"]
 
 

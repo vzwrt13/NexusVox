@@ -108,7 +108,7 @@ def test_without_an_nvidia_gpu_a_source_run_promises_no_speaker_fallback(db, ses
     rows = _rows(_api(db, session_factory, _Engine(), model=V3, device="cpu"))
     assert (rows[ULTRA]["speakers"], rows[V3]["speakers"]) == ("none", "none")
     assert rows[ULTRA]["optional_container"] is False
-    assert "needs the Parakeet TDT 0.6B GPU container" in rows[ULTRA]["speakers_note"]
+    assert rows[ULTRA]["speakers_note"] == "No speaker detection on this PC: it needs an NVIDIA GPU."
 
 
 def test_a_downloading_model_reports_progress_and_a_failed_one_its_error(db, session_factory, cpu_pc, monkeypatch):
@@ -320,113 +320,414 @@ def _card(d: dict) -> dict:
 ULTRA_ROW = {
     "id": ULTRA,
     "name": "Parakeet Ultra",
+    "badge": "Recommended",
+    "summary": "Fewer mistakes, especially in longer speech.",
+    "recommended": True,
     "size": "~670 MB",
+    "docker_possible": False,
     "runs": "local",
     "backup": False,
     "active": False,
     "optional_container": False,
     "container_error": None,
     "speakers": "fallback",
-    "fallback_name": "Parakeet TDT 0.6B",
+    "fallback_name": "Parakeet v3",
     "progress": None,
     "error": None,
     "offline": False,
 }
+V3_ROW = {
+    **ULTRA_ROW,
+    "id": V3,
+    "name": "Parakeet v3",
+    "badge": "Previous version",
+    "summary": "The earlier model, about 670 MB.",
+    "recommended": False,
+    "speakers": "own",
+    "speakers_note": "",
+}
+SOURCE_GPU = {"docker_possible": True}  # a source install with an NVIDIA GPU: the only PC that names Docker
 
 
 @needs_node
-def test_a_card_before_the_download_says_where_ultra_runs_and_what_it_costs():
+def test_a_card_shows_its_name_badge_sentence_and_state_and_nothing_technical_in_the_open():
     got = _card({**ULTRA_ROW, "state": "missing"})
-    assert got["lines"] == [
-        "Runs on this PC's processor (CPU).",
-        "Uploads and meetings with speaker detection run in Parakeet TDT 0.6B's container instead.",
-    ]
-    assert got["action"] == {"kind": "download", "label": "Download (~670 MB)"} and got["use"] is False
+    assert (got["badge"], got["summary"]) == ("Recommended", "Fewer mistakes, especially in longer speech.")
+    assert got["state"] == {"state": "", "text": "Not downloaded"} and got["problem"] is None
+    assert got["action"] == {"kind": "download", "label": "Download"} and got["use"] is False
+    visible = " ".join([got["badge"], got["summary"], got["state"]["text"], got["action"]["label"]])
+    assert not any(word in visible for word in ("Docker", "container", "CPU", "speaker"))
+    # Where it runs, speakers and the size are behind the (i).
+    assert got["details"][0] == "Runs on this PC's processor (CPU)."
+    assert got["details"][-1] == "Download size: ~670 MB."
 
 
 @needs_node
-def test_a_card_whose_container_is_optional_says_that_it_can_have_one():
-    got = _card({**ULTRA_ROW, "state": "ready", "optional_container": True})
-    assert "or on the GPU while its own Docker container runs (optional" in got["lines"][0]
-    assert got["lines"][1].endswith("run in that container, or else in Parakeet TDT 0.6B's.")
-    failed = _card({**ULTRA_ROW, "state": "ready", "optional_container": True, "container_error": "no memory"})
-    assert failed["lines"][1] == "Its Docker container could not get ready and was stopped: no memory."
-
-
-@needs_node
-def test_a_card_on_its_container_promises_nothing_about_v3s():
-    row = {**ULTRA_ROW, "state": "ready", "active": True, "runs": "docker", "backup": True, "speakers": "own"}
-    lines = _card(row)["lines"]
-    assert len(lines) == 1 and lines[0].startswith("Runs in its Docker container on the GPU.")
-
-
-@needs_node
-def test_a_model_that_is_not_in_use_does_not_say_dictation_waits_for_it():
-    got = _card({**ULTRA_ROW, "state": "missing"})
-    assert got["status"] == {"state": "", "text": "○ Not downloaded yet."}
-    active = _card({**ULTRA_ROW, "active": True, "state": "missing"})
-    assert active["status"]["state"] == "warn" and "Dictation works once it is downloaded" in active["status"]["text"]
+def test_the_card_states_in_use_on_this_pc_not_downloaded_progress_and_failure():
+    state = lambda **kw: _card({**V3_ROW, **kw})["state"]  # noqa: E731
+    assert state(state="ready", active=True) == {"state": "ok", "text": "In use"}
+    assert state(state="ready") == {"state": "ok", "text": "On this PC"}
+    assert state(state="missing") == {"state": "", "text": "Not downloaded"}
+    assert state(state="downloading", progress=42, downloaded_mb=281)["text"] == "Downloading 42% (281 MB)"
+    assert state(state="downloading")["text"] == "Downloading"
+    assert state(state="error", error="x") == {"state": "down", "text": "Download failed"}
+    # A model on its server, or whose copy is only a backup, can be used at once.
+    assert state(state="none", runs="docker") == {"state": "", "text": "Ready to use"}
+    assert state(state="none", runs="docker", active=True)["text"] == "In use"
+    assert state(state="missing", runs="docker", backup=True)["text"] == "Ready to use"
 
 
 @needs_node
 def test_a_downloading_card_shows_progress_and_offers_no_button():
     got = _card({**ULTRA_ROW, "state": "downloading", "progress": 42, "downloaded_mb": 281})
-    assert got["status"]["text"] == "Downloading Parakeet Ultra... 42% (281 MB)"
+    assert got["state"]["text"] == "Downloading 42% (281 MB)" and got["problem"] is None
     assert got["action"] is None and got["use"] is False
 
 
 @needs_node
-def test_a_failed_card_offers_retry_and_says_why():
+def test_a_failed_card_offers_retry_and_keeps_the_reason_in_one_plain_sentence():
     got = _card({**ULTRA_ROW, "state": "error", "error": "The download failed: no route"})
-    assert got["status"] == {"state": "down", "text": "✕ The download failed: no route"}
+    assert got["problem"] == {"state": "down", "text": "✕ The download failed: no route"}
     assert got["action"] == {"kind": "download", "label": "Retry"} and got["use"] is False
+
+
+@needs_node
+def test_a_model_that_is_not_in_use_does_not_say_dictation_waits_for_it():
+    assert _card({**ULTRA_ROW, "state": "missing"})["problem"] is None
+    active = _card({**ULTRA_ROW, "active": True, "state": "missing"})
+    assert active["problem"] == {"state": "warn", "text": "Download it, then dictation works."}
 
 
 @needs_node
 def test_a_downloaded_card_can_be_switched_to_and_the_active_one_cannot():
     ready = _card({**ULTRA_ROW, "state": "ready"})
-    assert ready["status"]["state"] == "ok" and ready["action"] is None and ready["use"] is True
+    assert ready["state"]["state"] == "ok" and ready["action"] is None and ready["use"] is True
     active = _card({**ULTRA_ROW, "state": "ready", "active": True})
-    assert active["status"]["text"].startswith("● In use") and active["action"] is None and active["use"] is False
-
-
-V3_ROW = {
-    **ULTRA_ROW,
-    "id": V3,
-    "name": "Parakeet TDT 0.6B",
-    "speakers": "own",
-    "speakers_note": "",
-}
+    assert active["state"]["text"] == "In use" and active["action"] is None and active["use"] is False
 
 
 @needs_node
-def test_a_card_in_a_container_names_the_optional_copy_and_can_still_be_used_without_it():
-    got = _card({**V3_ROW, "runs": "docker", "state": "none"})
-    assert got["lines"] == ["Runs in its Docker container on the GPU."] and got["status"] is None and got["use"]
-    backup = _card({**V3_ROW, "runs": "docker", "backup": True, "state": "missing"})
-    assert "While the container is not running" in backup["lines"][0] and "optional, ~670 MB" in backup["lines"][0]
+def test_docker_is_named_only_on_a_source_install_with_a_gpu():
+    optional = {**ULTRA_ROW, "state": "ready", "optional_container": True, "container_error": "no memory"}
+    on_gpu = _card({**optional, **SOURCE_GPU})
+    assert "or on the GPU while its own Docker container runs (optional" in on_gpu["details"][0]
+    assert "run in that container, or else in Parakeet v3's container" in on_gpu["details"][1]
+    assert on_gpu["problem"] == {
+        "state": "down",
+        "text": "✕ Its Docker container could not get ready and was stopped: no memory.",
+    }
+    backup = _card({**V3_ROW, **SOURCE_GPU, "runs": "docker", "backup": True, "state": "missing"})
+    assert backup["details"][0] == "Runs in its Docker container on the GPU."
+    assert "While the container is not running" in backup["details"][1] and "(optional, ~670 MB" in backup["details"][1]
     assert backup["action"]["kind"] == "download" and backup["use"] is True  # the copy is not a condition
-    active = _card({**V3_ROW, "active": True, "runs": "docker", "backup": True, "state": "ready"})
-    assert "for when the container is down" in active["status"]["text"]
 
 
 @needs_node
-def test_no_server_says_how_to_get_dictation_back():
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"runs": "local", "state": "missing"},  # installed or CPU-only PC: in-process
+        {"runs": "local", "state": "ready", "speakers": "none", "speakers_note": "Needs an NVIDIA GPU."},
+        {"runs": "docker", "state": "none", "backup": False, "speakers": "own"},  # installed, a GPU server answers
+        {"runs": "docker", "state": "missing", "backup": True, "speakers": "own"},
+        {"runs": "no_server", "state": "none"},
+        {"runs": "local", "state": "ready", "speakers": "fallback", "optional_container": True},
+        # The installed app on an NVIDIA PC: a server answers and the CPU copy is on disk (Delete says what it costs).
+        {"runs": "docker", "state": "ready", "backup": True, "delete_needs_docker": True, "disk_bytes": 670_000_000},
+    ],
+)
+def test_no_docker_words_anywhere_on_a_pc_that_cannot_use_docker(row):
+    for base in (V3_ROW, ULTRA_ROW):
+        got = _card({**base, "docker_possible": False, "active": True, **row})
+        words = [got["badge"], got["summary"], got["state"]["text"], *got["details"]]
+        words += [got["problem"]["text"]] if got["problem"] else []
+        words += [got["remove"]["ask"], got["remove"]["label"]]
+        assert not any(w in text for text in words for w in ("Docker", "container", "built it")), words
+
+
+@needs_node
+def test_no_server_keeps_one_plain_sentence_on_the_card_that_says_how_to_get_dictation_back():
     got = _card({**V3_ROW, "active": True, "runs": "no_server", "state": "none"})
-    assert "Compute Device to CPU under Settings > Advanced, then restart NexusVox" in got["lines"][0]
+    assert got["state"] == {"state": "down", "text": "In use · Not working"}
+    assert got["problem"]["text"] == (
+        "✕ No GPU server is answering. Set Compute Device to CPU under Settings > Advanced, then restart NexusVox."
+    )
 
 
 @needs_node
 def test_the_speaker_line_is_the_servers_note_and_goes_when_there_is_none():
     note = "Speaker separation comes with NexusVox Pro; no labels."
-    got = _card({**ULTRA_ROW, "state": "ready", "speakers": "none", "speakers_note": note})
-    assert got["lines"][-1] == note
-    licensed = _card({**ULTRA_ROW, "state": "ready", "speakers": "none", "speakers_note": ""})
-    assert len(licensed["lines"]) == 1  # nothing to say: Pro asks for the speaker count itself
-    assert len(_card({**V3_ROW, "runs": "docker", "state": "none"})["lines"]) == 1
+    base = {**ULTRA_ROW, "state": "ready", "speakers": "none"}
+    assert _card({**base, "speakers_note": note})["details"][1] == note
+    licensed = _card({**base, "speakers_note": ""})
+    assert len(licensed["details"]) == 2  # nothing to say: Pro asks for the speaker count itself
+    assert len(_card({**V3_ROW, "runs": "docker", "state": "none"})["details"]) == 2  # where, size: no speaker line
+
+
+@needs_node
+def test_the_size_on_disk_is_behind_the_info_once_the_model_is_on_this_pc():
+    got = _card({**V3_ROW, "state": "ready", "disk_bytes": 670_000_000})
+    assert got["details"][-1] == "The copy on this PC takes 670 MB."
 
 
 def test_a_switch_that_ends_in_an_error_redraws_the_cards():
     branch = MODELS_JS[MODELS_JS.index('} else if (data.status === "error") {') :]
     branch = branch[: branch.index('} else if (data.status === "idle"')]
     assert "loadModelSwitcher();" in branch
+
+
+# ── Names, the recommended model first, where Docker may be named ───────────────────────────────
+
+
+def test_the_interface_names_are_parakeet_ultra_and_parakeet_v3_and_ids_stay():
+    from nexusvox.config import MODEL_REGISTRY
+
+    assert (
+        MODEL_REGISTRY[V3]["display_name"] == "Parakeet v3"
+        and MODEL_REGISTRY[ULTRA]["display_name"] == "Parakeet Ultra"
+    )
+    assert MODEL_REGISTRY[V3]["hf_name"] == "nvidia/parakeet-tdt-0.6b-v3"  # stored with every dictation: unchanged
+    shown = HTML + MODELS_JS + (STATIC / "dashboard-setup.js").read_text(encoding="utf-8")
+    assert "Parakeet TDT 0.6B" not in shown
+
+
+def test_the_recommended_model_is_the_one_the_config_template_gives_a_new_install(
+    db, session_factory, cpu_pc, monkeypatch
+):
+    import nexusvox.config as config
+
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
+    rows = api.get_model_downloads()
+    assert config.recommended_model() == V3 and [r["id"] for r in rows] == [V3, ULTRA]
+    assert [(r["recommended"], r["badge"]) for r in rows] == [(True, "Recommended"), (False, "Newer version")]
+    assert rows[0]["summary"] == "Fast and reliable, 25 European languages. About 670 MB."
+
+    # #467 changes `model` in the template and nothing else: the cards follow.
+    template = config.EXAMPLE_CONFIG_PATH.read_text(encoding="utf-8").replace(
+        'model = "parakeet-tdt-0.6b"\n', f'model = "{ULTRA}"\n'
+    )
+    monkeypatch.setattr(config, "_read_text", lambda path: template)
+    rows = api.get_model_downloads()
+    assert [r["id"] for r in rows] == [ULTRA, V3]
+    assert [(r["recommended"], r["badge"]) for r in rows] == [(True, "Recommended"), (False, "Previous version")]
+    assert rows[0]["summary"] == "Fewer mistakes, especially in longer speech."
+    assert rows[1]["summary"] == "The earlier model, about 670 MB."
+
+
+def test_a_template_that_cannot_be_read_or_names_no_model_recommends_the_default(monkeypatch):
+    import nexusvox.config as config
+
+    monkeypatch.setattr(config, "_read_text", lambda path: '[inference]\nmodel = "gone"\n')
+    assert config.recommended_model() == config.DEFAULT_MODEL
+    monkeypatch.setattr(config, "_read_text", lambda path: "not [ toml")
+    assert config.recommended_model() == config.DEFAULT_MODEL
+
+
+@pytest.mark.parametrize(
+    ("kind", "frozen", "cuda", "docker"),
+    [
+        ("installed on a CPU PC", True, False, False),
+        ("installed with an NVIDIA GPU", True, True, False),
+        ("a source run on a CPU PC", False, False, False),
+        ("a source run with Docker", False, True, True),
+    ],
+)
+def test_the_rows_say_whether_docker_may_be_named_on_the_three_kinds_of_pc(
+    db, session_factory, monkeypatch, patch_api, kind, frozen, cuda, docker
+):
+    patch_api("cuda_available", lambda: cuda)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: frozen)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.fallback_available", lambda config, probe=None: True)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.resolve_device", lambda d: "cuda" if cuda else "cpu")
+    _on_disk(monkeypatch, {V3: True, ULTRA: False})
+    api = _api(db, session_factory, _Engine(), model=V3, device="auto")
+    monkeypatch.setattr(api, "_server_answers", lambda url, model_id: cuda)  # a GPU server answers where there is a GPU
+    monkeypatch.setattr(api.extensions, "pro_licensed", lambda: None)
+    for row in api.get_model_downloads():
+        assert row["docker_possible"] is docker, kind
+        if not docker:
+            text = " ".join(str(row[key]) for key in ("badge", "summary", "speakers_note"))
+            assert "Docker" not in text and "container" not in text, (kind, text)
+
+
+def test_models_marks_the_cards_so_the_list_holds_only_the_others(db, session_factory, cpu_pc):
+    models = {m["id"]: m for m in _api(db, session_factory, _Engine(), model=V3, device="cpu").get_available_models()}
+    assert (models[V3]["card"], models[ULTRA]["card"]) == (True, True)
+    assert (models[WHISPER]["card"], models["custom-server"]["card"]) == (False, False)
+
+
+# ── The page ────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_other_models_list_sits_below_the_cards_and_the_info_is_a_button_with_a_tooltip():
+    card = HTML[HTML.index('id="settings-card-models"') : HTML.index('id="llm-model-title"')]
+    assert card.index('id="model-cards"') < card.index('id="other-models-row"') < card.index('id="model-select"')
+    assert "Other models" in card and 'aria-label="Other models"' in card
+    assert (
+        'id="model-caution"' in HTML and 'id="model-caution" hidden' in HTML
+    )  # the Docker note waits for a PC with Docker
+    # The (i) takes keyboard focus (a button), names the model, points at its text, and opens on hover and on focus.
+    assert 'parts.tip = add(tip, "button", "info-tip-btn")' in MODELS_JS and 'role", "tooltip"' in MODELS_JS
+    assert "aria-describedby" in MODELS_JS and "More about ${d.name}" in MODELS_JS
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert (
+        ".info-tip:not(.closed):hover .info-tip-text" in css
+        and ".info-tip:not(.closed):focus-within .info-tip-text" in css
+    )
+
+
+def test_a_switch_from_a_card_and_from_the_list_end_in_the_same_function():
+    assert "switchModel(id);" in MODELS_JS[MODELS_JS.index("const modelCards = mountModelCards") :][:400]
+    handler = MODELS_JS[MODELS_JS.index('modelSelect.addEventListener("change"') :][:200]
+    assert "switchModel(modelSelect.value)" in handler
+    load = MODELS_JS[MODELS_JS.index("async function loadModelSwitcher") :][:900]
+    assert "filter((m) => !m.card)" in load and "Choose another model..." in load
+
+
+@needs_node
+def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_and_info():
+    from test_dashboard_fixes_js import FAKE_DOM, run
+
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
+    pieces += [
+        re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
+        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard", "mountModelCards")
+    ]
+    rows = [
+        {
+            **ULTRA_ROW,
+            "state": "ready",
+            "active": True,
+            "disk_bytes": 670_000_000,
+            "delete_blocked": "",
+            "delete_needs_docker": False,
+        },
+        {**V3_ROW, "state": "missing", "disk_bytes": 0},
+    ]
+    script = (
+        FAKE_DOM.replace("const fetch =", "var fetch =")
+        + "const MODEL_DOWNLOAD_POLL_MS = 1000, MODEL_DOWNLOAD_RETRY_MAX_MS = 10000, MODEL_DELETE_RECHECK_MS = 3000;\n"
+        + 'function postSetting() {}\nlet modelSpecs = {};\nconst STATUS_STATES = ["ok", "warn", "down"];\n'
+        + "".join(pieces)
+        + f"""
+    page([["cards"], ["model-download"], ["model-caution", "p"]]);
+    fetch = async () => ({{ json: async () => {json.dumps(rows)} }});
+    const cards = mountModelCards(document.getElementById("cards"));
+    (async () => {{
+      await cards.refresh();
+      const all = (el) => el.children.flatMap((c) => [c, ...all(c)]);
+      out(document.getElementById("cards").children.map((card) => ({{
+        id: card.dataset.model,
+        active: card.classList.contains("active"),
+        parts: all(card)
+          .filter((el) => /model-card-(name|badge|state|summary)|info-tip-text/.test(el.className))
+          .map((el) => [el.className.match(/model-card-\\w+|info-tip-text/)[0], el.textContent]),
+        buttons: all(card)
+          .filter((el) => el.tagName === "BUTTON" && !el.hidden && !el.className.includes("info-tip"))
+          .map((b) => b.textContent),
+      }})));
+    }})();
+    """
+    )
+    cards = run(script)
+    assert [c["id"] for c in cards] == [ULTRA, V3] and [c["active"] for c in cards] == [True, False]
+    ultra = {p[0]: p[1] for p in cards[0]["parts"]}
+    assert ultra["model-card-name"] == "Parakeet Ultra" and ultra["model-card-badge"] == "Recommended"
+    assert ultra["model-card-state"] == "In use" and ultra["model-card-summary"].startswith("Fewer mistakes")
+    assert "Runs on this PC's processor (CPU)." in ultra["info-tip-text"]
+    assert cards[0]["buttons"] == ["Delete"]  # in use: nothing else to click
+    v3 = {p[0]: p[1] for p in cards[1]["parts"]}
+    assert (v3["model-card-badge"], v3["model-card-state"]) == ("Previous version", "Not downloaded")
+    assert cards[1]["buttons"] == ["Download"]  # a switch to a model that is not on this PC would only wait
+
+
+# ── Review fixes ────────────────────────────────────────────────────────────────────────────────
+
+
+@needs_node
+def test_the_model_in_use_says_so_while_it_downloads_fails_or_has_no_server():
+    state = lambda **kw: _card({**V3_ROW, "active": True, **kw})["state"]  # noqa: E731
+    assert state(state="downloading", progress=42)["text"] == "In use · Downloading 42%"
+    assert state(state="error", error="x") == {"state": "down", "text": "In use · Download failed"}
+    assert state(state="missing")["text"] == "In use · Not downloaded"
+    assert state(state="missing", runs="docker", backup=True)["text"] == "In use"
+    assert "In use" not in _card({**V3_ROW, "state": "error", "error": "x"})["state"]["text"]  # not the active one
+
+
+@needs_node
+def test_the_delete_question_names_the_gpu_server_where_docker_cannot_be_used():
+    row = {**V3_ROW, "active": True, "state": "ready", "disk_bytes": 670_000_000, "delete_needs_docker": True}
+    assert _card(row)["remove"]["ask"].endswith("Dictation then needs the GPU server.")
+    assert _card({**row, **SOURCE_GPU})["remove"]["ask"].endswith("Dictation then needs the Docker container.")
+
+
+def test_the_speech_model_choice_is_one_block_the_settings_search_finds_as_a_whole():
+    card = HTML[HTML.index('id="settings-card-models"') : HTML.index('id="llm-model-title"')]
+    block = card[card.index('id="speech-model-block"') :]
+    for part in ('id="model-switch-status"', 'id="model-cards"', 'id="other-models-row"', 'id="model-select"'):
+        assert part in block
+    assert "<h3>Speech model</h3>" in block and "Transcription" in block  # both words find it
+    # A direct child of the card (the search filters those): it shows or hides as one.
+    assert card.index('id="speech-model-block"') < card.index('id="model-cards"')
+    assert (
+        card[: card.index('id="speech-model-block"')].count("<div")
+        == card[: card.index('id="speech-model-block"')].count("</div>") + 1
+    )
+
+
+def test_a_running_switch_leaves_the_note_on_the_model_really_in_use():
+    switch = MODELS_JS[MODELS_JS.index("async function switchModel") :][:500]
+    assert "showModelInSelect(id, prev);" in switch
+    assert "const spec = modelSpecs[usedId];" in MODELS_JS
+    idle = MODELS_JS[MODELS_JS.index('data.status === "idle"') :][:700]
+    assert "showModelInSelect(modelSelect.dataset.prev);" in idle  # done: the note names the new model
+
+
+def test_the_way_back_from_another_model_says_to_download_a_missing_parakeet_first():
+    assert "(download it first if the card says Not downloaded)" in MODELS_JS
+
+
+@needs_node
+def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_both_are_gone():
+    from test_dashboard_fixes_js import FAKE_DOM, run
+
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
+    pieces += [
+        re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
+        for name in ("describeModelDownload", "describeModelDiskSize", "describeModelCard", "mountModelCards")
+    ]
+    script = (
+        FAKE_DOM.replace("const fetch =", "var fetch =")
+        + "const MODEL_DOWNLOAD_POLL_MS = 1000, MODEL_DOWNLOAD_RETRY_MAX_MS = 10000, MODEL_DELETE_RECHECK_MS = 3000;\n"
+        + 'function postSetting() {}\nlet modelSpecs = {};\nconst STATUS_STATES = ["ok", "warn", "down"];\n'
+        + "".join(pieces)
+        + f"""
+    page([["cards"], ["model-download"], ["model-caution", "p"]]);
+    fetch = async () => ({{ json: async () => [{json.dumps({**V3_ROW, "state": "ready"})}] }});
+    const cards = mountModelCards(document.getElementById("cards"));
+    const all = (el) => el.children.flatMap((c) => [c, ...all(c)]);
+    (async () => {{
+      await cards.refresh();
+      const tip = all(document.getElementById("cards")).find((el) => el.className === "info-tip");
+      const button = all(tip).find((el) => el.tagName === "BUTTON");
+      const closed = () => tip.classList.contains("closed");
+      const fire = (el, type, e = {{}}) => (el.listeners[type] || []).forEach((f) => f(e));
+      const steps = [];
+      fire(tip, "mouseenter");                                   // hover only
+      fire(button, "keydown", {{ key: "Escape" }});
+      steps.push(closed());                                      // Escape on the button closes it
+      fire(button, "focus"); fire(tip, "mouseleave");            // the pointer leaves, focus stays
+      steps.push(closed());                                      // still closed: focus remains
+      fire(button, "blur");
+      steps.push(closed());                                      // both gone: it may open again
+      out(steps);
+    }})();
+    """
+    )
+    assert run(script) == [True, True, False]
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    assert ".info-tip-text::before" in css  # the strip that bridges the gap to the button
+    assert 'document.addEventListener("keydown", closeOnEscape)' in MODELS_JS  # Escape while only hovering

@@ -328,7 +328,7 @@ def test_get_current_model(flask_client):
     assert "model" in data
     assert data["model"] == "parakeet-tdt-0.6b"
     assert data["diarization"] is True
-    assert data["diarization_models"] == ["Parakeet TDT 0.6B"]
+    assert data["diarization_models"] == ["Parakeet v3"]
     assert data["diarization_hint"] == ""
 
 
@@ -350,7 +350,7 @@ def test_switch_model(flask_client):
         "model": "whisper-large-v3-turbo",
         "diarization": False,
         "diarization_fallback": True,  # uploads run on Parakeet for speakers
-        "diarization_models": ["Parakeet TDT 0.6B"],
+        "diarization_models": ["Parakeet v3"],
         "diarization_hint": "",
     }
 
@@ -1230,7 +1230,7 @@ def test_upload_whose_fallback_failed_shows_only_the_container_notice(flask_clie
         result = TranscriptionResult()
         result.finalize(text="hello")
         # What the real function adds unless told the caller explains it.
-        result.notes = [] if not kwargs["explain_no_speakers"] else ["Speaker detection needs Parakeet TDT 0.6B"]
+        result.notes = [] if not kwargs["explain_no_speakers"] else ["Speaker detection needs Parakeet v3"]
         return result
 
     monkeypatch.setattr("nexusvox.dashboard.api_files.speaker_detection_job", failed_fallback)

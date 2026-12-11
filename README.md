@@ -152,7 +152,7 @@ See [GettingStarted.md](GettingStarted.md) for the full setup guide including co
 | Model | Hugging Face ID | Model license | Runtime | Resources | Docker? |
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
-| Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet v3 | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
 | Parakeet Ultra | `moondream/parakeet-ultra` ³ | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) / Docker (GPU, optional) | CPU (~670 MB download), or ~2 GB VRAM | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
@@ -172,8 +172,8 @@ Measured on the FLEURS test set with `scripts/benchmark.py`. **RTF** (real-time 
 
 | Model | Device | Language | RTF | WER | 10 s of speech takes |
 |---|---|---|---:|---:|---:|
-| Parakeet TDT 0.6B | GPU | English | 0.017 | 5.8 % | 0.17 s |
-| Parakeet TDT 0.6B | GPU | German | 0.012 | 5.2 % | 0.12 s |
+| Parakeet v3 | GPU | English | 0.017 | 5.8 % | 0.17 s |
+| Parakeet v3 | GPU | German | 0.012 | 5.2 % | 0.12 s |
 | Whisper Large V3 Turbo | GPU | English | 0.055 | 5.6 % | 0.55 s |
 | Whisper Large V3 Turbo | GPU | German | 0.048 | 5.8 % | 0.48 s |
 | Whisper Medium | CPU | English | 0.681 | 5.6 % | **6.8 s** |

@@ -159,11 +159,11 @@ def ensure_dashboard_api(db: Database, config: Config, app: NexusVoxApp | None =
             on_quit = None
             if app is not None:
 
-                def on_model_switch(model_id: str, wait: bool = False) -> Future:
+                def on_model_switch(model_id: str, **how: bool) -> Future:
                     loop = app._loop
                     if loop is None or loop.is_closed():
                         raise RuntimeError("The app is not running, so the model cannot be switched")
-                    coro = app.switch_model(model_id, wait=wait)
+                    coro = app.switch_model(model_id, **how)
                     try:
                         future = asyncio.run_coroutine_threadsafe(coro, loop)
                     except RuntimeError:

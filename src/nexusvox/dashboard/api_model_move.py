@@ -108,8 +108,9 @@ class ModelMoveMixin(DashboardState):
         """Parakeet v3, for someone whose model cannot be fetched; None when there is nothing to offer.
 
         Ultra's CPU copy belongs to a third party: it may be gone, or not be the file the app knows, and a new user
-        would then have no speech model at all. Not for a PC that is only offline, where v3 could not be fetched
-        either (unless it is on this PC already). `box` is the model's download box; the answer is v3's `_move_box`.
+        would then have no speech model at all. Not for a PC that is only offline, or while Hugging Face has trouble:
+        v3 could not be fetched either (unless it is on this PC already). `box` is the model's download box; the answer
+        is v3's `_move_box`.
         """
         if model_id != self._config.inference.model or not MODEL_REGISTRY.get(model_id, {}).get("download_files"):
             return None
@@ -121,7 +122,7 @@ class ModelMoveMixin(DashboardState):
         if model_needs_docker(DEFAULT_MODEL, resolve_device(inference.device)) and inference.device != "auto":
             return None  # v3 would want a server, not the copy this offer downloads
         way_out = self._move_box(DEFAULT_MODEL)
-        return way_out if way_out["downloaded"] or not box["offline"] else None
+        return way_out if way_out["downloaded"] or not model_download.job(model_id)["temporary"] else None
 
     def move_to_model(self, model_id: object) -> dict:
         """The user's click on the note's Switch, or on "Use Parakeet v3 instead": download the model if it is not on
@@ -162,7 +163,8 @@ class ModelMoveMixin(DashboardState):
         if self._on_model_switch is None:
             self.set_model(model_id)
             return
-        switch = self._on_model_switch(model_id, wait=True)
+        # The move downloaded the CPU copy: it must not end in building or starting a container.
+        switch = self._on_model_switch(model_id, wait=True, cpu_only=True)
         if switch is not None:
             switch.result()
         if inference.model == origin:

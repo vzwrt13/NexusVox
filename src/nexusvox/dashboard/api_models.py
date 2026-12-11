@@ -322,6 +322,8 @@ class ModelsMixin(DashboardState):
         name = str(MODEL_REGISTRY[model_id]["display_name"])
         if self._switch_running():
             return "A model switch is running. Delete it when the switch is done.", True
+        if self._model_move.state(model_id)["state"] in ("downloading", "switching"):
+            return f"NexusVox is about to switch to {name}.", True
         if row["state"] == "downloading" or LocalParakeetTranscriber.is_loading(model_id):
             return f"{name} is downloading or loading right now.", True
         # A copy that is not complete (missing, error) dictates nothing, so what is left of it may go.

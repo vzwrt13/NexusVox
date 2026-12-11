@@ -248,8 +248,8 @@ def test_v3_keeps_working_while_ultra_downloads_and_then_the_app_switches(db, se
     fake_download(monkeypatch, release)
     switched = []
 
-    def switch(model_id, wait=False):
-        switched.append((model_id, wait))
+    def switch(model_id, **how):
+        switched.append((model_id, how))
         api._config.inference.model = model_id
         api._config.ultra_note_closed = True
         return MagicMock(result=lambda: None)
@@ -263,7 +263,8 @@ def test_v3_keeps_working_while_ultra_downloads_and_then_the_app_switches(db, se
 
     release.set()
     assert ended(api, ULTRA)["state"] == "idle"
-    assert switched == [(ULTRA, True)]  # once, and it waits for a running dictation instead of being refused
+    # once; it waits for a running dictation instead of being refused, and starts no container
+    assert switched == [(ULTRA, {"wait": True, "cpu_only": True})]
     assert not api.get_model_note()["show"] and api.get_model_note()["active"]
 
 
@@ -316,7 +317,7 @@ def test_a_switch_that_fails_keeps_v3_and_says_why(db, session_factory, pc):
         db,
         session_factory,
         model=V3,
-        on_model_switch=lambda model_id, wait: MagicMock(result=lambda: None),  # it ran, and the model stayed
+        on_model_switch=lambda model_id, **how: MagicMock(result=lambda: None),  # it ran, and the model stayed
         status={"status": "error", "error": "out of memory"},
     )
     api.move_to_model(ULTRA)
@@ -351,6 +352,7 @@ def app(monkeypatch):
     patch_app(monkeypatch, "save_config", lambda cfg: app.saved.append((cfg.inference.model, cfg.ultra_note_closed)))
     patch_app(monkeypatch, "create_transcriber", lambda *a, **k: MagicMock(needs_docker=False, disconnect=AsyncMock()))
     monkeypatch.setattr("nexusvox.app.models.SWITCH_WAIT_POLL_S", 0.01)
+    monkeypatch.setattr(md, "is_downloaded", lambda model_id: True)
     app._config = Config()
     app._device = "cpu"
     app._switch_status, app._switch_error, app._switch_reset, app._switch_note = "idle", None, None, None
@@ -390,6 +392,101 @@ def test_a_switch_after_a_download_waits_for_the_dictation_and_gives_way_to_a_mo
     assert asyncio.run(scenario()) == V3
     assert app._config.inference.model == (chosen or ULTRA)
     assert app.saved == ([] if chosen else [(ULTRA, True)])
+
+
+def test_a_switch_whose_config_cannot_be_saved_leaves_the_note_and_the_stand_in_as_they_were(app, monkeypatch):
+    from app_parts import patch_app
+
+    def locked(cfg):
+        raise PermissionError("config.toml is open in another program")
+
+    patch_app(monkeypatch, "save_config", locked)
+    app._config.inference.stands_in = True
+
+    async def scenario():
+        app._transcriber_lock = asyncio.Lock()
+        await app.switch_model(ULTRA)
+
+    asyncio.run(scenario())
+    assert app._switch_status == "error" and app._config.inference.model == V3
+    assert app._config.ultra_note_closed is False and app._config.inference.stands_in is True
+
+
+@pytest.mark.parametrize("gone", ["deleted", "being deleted"])
+def test_a_waiting_switch_does_not_go_to_a_model_that_was_deleted_meanwhile(app, monkeypatch, gone):
+    async def scenario():
+        app._transcriber_lock = asyncio.Lock()
+        await app._transcriber_lock.acquire()
+        switch = asyncio.create_task(app.switch_model(ULTRA, wait=True))
+        await asyncio.sleep(0.05)
+        if gone == "deleted":
+            monkeypatch.setattr(md, "is_downloaded", lambda model_id: False)
+        else:
+            md.begin_delete(ULTRA)
+        app._transcriber_lock.release()
+        with pytest.raises(RuntimeError, match="deleted"):
+            await switch
+
+    asyncio.run(scenario())
+    assert app._config.inference.model == V3 and app.saved == []
+
+
+def test_a_waiting_switch_abandons_a_stuck_dictation_like_any_other(app):
+    async def scenario():
+        app._transcriber_lock = asyncio.Lock()
+        await app._transcriber_lock.acquire()  # a take that hangs
+        app._waiting_since = time.monotonic() - 3600
+        app._abandon = asyncio.Event()
+
+        async def take():
+            await app._abandon.wait()
+            app._waiting_since = None
+            app._transcriber_lock.release()
+
+        running = asyncio.create_task(take())
+        await asyncio.wait_for(app.switch_model(ULTRA, wait=True), 3)
+        await running
+
+    asyncio.run(scenario())
+    assert app._config.inference.model == ULTRA
+
+
+def _gpu_app(app, monkeypatch):
+    """A source run with an NVIDIA GPU and Docker, dictating with Ultra on the CPU; the profiles Docker starts."""
+    from app_parts import patch_app
+
+    started, built = [], []
+
+    def create(config, **how):
+        built.append(how)
+        return MagicMock(needs_docker=False, disconnect=AsyncMock())
+
+    patch_app(monkeypatch, "create_transcriber", create)
+    patch_app(monkeypatch, "is_frozen", lambda: False)
+    patch_app(monkeypatch, "container_in_use", lambda profile: False)
+    docker = MagicMock()
+    docker.unavailable_reason.return_value = None
+    docker.is_running.return_value = False
+    docker.start_profile.side_effect = lambda profile, **how: started.append(profile)
+    patch_app(monkeypatch, "docker_ctl", docker)
+    app._device = "cuda"
+    app._config.inference.model = ULTRA
+    return started, built
+
+
+@pytest.mark.parametrize("cpu_only", [True, False])
+def test_the_way_out_to_v3_starts_no_container_and_a_normal_switch_still_does(app, monkeypatch, cpu_only):
+    started, built = _gpu_app(app, monkeypatch)
+
+    async def scenario():
+        app._transcriber_lock = asyncio.Lock()
+        await app.switch_model(V3, wait=cpu_only, cpu_only=cpu_only)
+
+    asyncio.run(scenario())
+    assert app._config.inference.model == V3 and app._switch_status == "ready"
+    assert started == ([] if cpu_only else ["parakeet"])
+    assert built == [{"device": "cuda", "auto_fallback": True}]  # a server that answers later is still used
+    assert app._switch_note is None
 
 
 # ── New installs ────────────────────────────────────────────────────────────────────────────────
@@ -601,6 +698,31 @@ def test_a_pc_that_is_only_offline_gets_retry_unless_v3_is_there_already(db, ses
     assert api.get_model_download()["way_out"] is None
     pc(v3=True)
     assert api.get_model_download()["way_out"]["downloaded"] is True
+
+
+@pytest.mark.parametrize("status", [407, 429, 500, 503])
+def test_a_passing_trouble_of_the_server_gets_retry_not_v3_from_the_same_server(db, session_factory, pc, status):
+    pc(v3=False)
+    error = OSError("busy")
+    error.response = MagicMock(status_code=status)
+    _failed_ultra(error)
+    box = make_api(db, session_factory, model=ULTRA, device="auto").get_model_download()
+    assert box["way_out"] is None and "Try again later" in box["error"]
+
+
+def test_the_model_a_move_goes_to_cannot_be_deleted(db, session_factory, pc, monkeypatch):
+    """The download is done and the switch waits for a dictation to end."""
+    pc(ultra=True)
+    monkeypatch.setattr(md, "size_on_disk", lambda model_id: 670_000_000)
+    release = threading.Event()
+    api = make_api(db, session_factory, model=V3, on_model_switch=lambda m, **how: MagicMock(result=release.wait))
+    api.move_to_model(ULTRA)
+    until(lambda: api._model_move.state(ULTRA)["state"] == "switching")
+    row = next(r for r in api.get_model_downloads() if r["id"] == ULTRA)
+    assert row["delete_blocked"] and row["delete_busy"]
+    assert "about to switch" in api.delete_model(ULTRA)["refused"]
+    release.set()
+    ended(api, ULTRA)
 
 
 def test_it_is_not_offered_when_dictation_works_without_the_copy(db, session_factory, pc):

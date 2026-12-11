@@ -106,7 +106,7 @@ def test_a_download_that_fails_offline_says_so_and_takes_the_permission_back(ask
     md.start(PARAKEET, offline)
     job = _wait_for(md, PARAKEET)
 
-    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True}
+    assert job == {"state": "error", "error": OFFLINE_MESSAGE, "offline": True, "temporary": True}
     assert md.missing(PARAKEET)  # only the next click (Retry) downloads again
 
 
@@ -121,7 +121,8 @@ def test_retry_after_a_failure_downloads_again(ask_before_download, monkeypatch)
             raise OSError("disk full")
 
     md.start(PARAKEET, flaky)
-    assert _wait_for(md, PARAKEET) == {"state": "error", "error": "The download failed: disk full", "offline": False}
+    job = _wait_for(md, PARAKEET)
+    assert (job["state"], job["error"], job["offline"]) == ("error", "The download failed: disk full", False)
     md.start(PARAKEET, flaky)  # Retry
     assert _wait_for(md, PARAKEET)["state"] == "ready"
     assert len(attempts) == 2
@@ -165,7 +166,7 @@ def _http_error(status: int) -> Exception:
     return HTTPError(f"{status} Client Error, please log in with a token")
 
 
-@pytest.mark.parametrize("status", [403, 404, 503])
+@pytest.mark.parametrize("status", [401, 403, 404, 410, 407, 429, 500, 503])
 @pytest.mark.parametrize("wrapped", [True, False])
 def test_a_server_that_answers_without_the_file_is_not_offline(ask_before_download, status, wrapped):
     """huggingface_hub wraps a refused repository in the error it also raises without a connection."""
@@ -182,9 +183,24 @@ def test_a_server_that_answers_without_the_file_is_not_offline(ask_before_downlo
     md.start(PARAKEET, load)
     job = _wait_for(md, PARAKEET)
     assert (job["state"], job["offline"]) == ("error", False)
-    assert job["error"] == (
-        f"The download failed: Hugging Face does not have the model's files available (error {status})."
+    gone = status in (401, 403, 404, 410)
+    assert job["temporary"] is not gone
+    assert job["error"] == "The download failed: Hugging Face " + (
+        f"does not have the model's files available (error {status})."
+        if gone
+        else f"cannot deliver the model's files right now (error {status}). Try again later."
     )
+
+
+def test_a_proxys_own_page_is_no_reason_to_call_the_files_gone(ask_before_download):
+    md = ask_before_download
+
+    class FileMetadataError(OSError):  # huggingface_hub's, matched by name
+        pass
+
+    md.start(PARAKEET, lambda: (_ for _ in ()).throw(FileMetadataError("no ETag")))
+    job = _wait_for(md, PARAKEET)
+    assert (job["offline"], job["temporary"]) == (False, True)
 
 
 def test_the_real_huggingface_errors_are_told_apart():

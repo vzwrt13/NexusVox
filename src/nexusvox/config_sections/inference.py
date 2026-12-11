@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 # The host ports of docker/docker-compose.yml, published on 127.0.0.1 only.
@@ -59,6 +58,41 @@ MODEL_REGISTRY: dict[str, dict[str, object]] = {
         "download_size": "~670 MB",
         "download_bytes": 670_000_000,  # what the progress bar counts to
     },
+    "parakeet-tdt-0.6b-ultra": {
+        # v3 post-trained by Moondream: same architecture and languages, other weights (docs/parakeet-ultra.md).
+        "hf_name": "moondream/parakeet-ultra",
+        # No server has it, so there is no URL its audio could be sent to: every device setting runs it in-process
+        # on the CPU (`inprocess_only`).
+        "default_url": "",
+        "protocol": "openai_http",
+        "display_name": "Parakeet Ultra",
+        "docker_profile": "",
+        "health_url": "",
+        "word_timestamps": True,
+        "description": "Parakeet v3 post-trained by Moondream — fewer mistakes, the same 25 European languages, "
+        "runs on the CPU",
+        "parameters": "600M",
+        "architecture": "FastConformer-TDT",
+        "languages": "25 European languages with auto-detection",
+        "streaming": "false",
+        "vram_gb": "CPU ~670 MB download",
+        "inprocess_supported": True,
+        "inprocess_only": True,
+        "inprocess_engine": "parakeet-onnx",
+        "onnx_model": "nemo-conformer-tdt",
+        "onnx_quantization": "int8",
+        # A third party's copy, so it is pinned: this commit, and only files with these SHA-256 values.
+        "download_repo": "Masterx/parakeet-tdt-0.6b-ultra-onnx",
+        "download_revision": "99b09f030a5a6efeaa13cf2cf54592100ce2c3f1",
+        "download_files": {
+            "config.json": "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
+            "vocab.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            "decoder_joint-model.int8.onnx": "2276a335d4c8dc48686e931475a634595954956427d485830e1214c0d1a18d07",
+            "encoder-model.int8.onnx": "46e78f85f1ae43b43bd359889c966da5c7ca401df60a42eeffc2e7699b357ba6",
+        },
+        "download_size": "~670 MB",
+        "download_bytes": 670_000_000,
+    },
     "whisper-large-v3-turbo": {
         "hf_name": "deepdml/faster-whisper-large-v3-turbo-ct2",
         "default_url": "http://127.0.0.1:8003/v1/audio/transcriptions",
@@ -107,32 +141,10 @@ DEFAULT_MODEL = "parakeet-tdt-0.6b"
 CUSTOM_PROTOCOLS = {"http": "openai_http", "realtime": "realtime_ws"}
 
 
-def model_download_state(model_id: str, cache_dir: str | Path | None = None) -> dict[str, object]:
-    """Whether the in-process copy of `model_id` is already on disk, and how big the download is.
-
-    `downloaded` is None for a model without an in-process copy (the custom server) and when the cache
-    cannot be read; `size` is empty then. `cache_dir` is the installed app's models folder (None from
-    source: the Hugging Face cache).
-    """
-    info = MODEL_REGISTRY.get(model_id, {})
-    # The repo defaults to the model's own Hugging Face name; only the ONNX Parakeet build lives elsewhere.
-    repo, probe = info.get("download_repo") or info.get("hf_name"), info.get("download_probe")
-    if not repo or not probe:
-        return {"downloaded": None, "size": ""}
-    try:
-        from huggingface_hub import try_to_load_from_cache
-
-        found = try_to_load_from_cache(str(repo), str(probe), cache_dir=cache_dir)
-        downloaded: bool | None = isinstance(found, str)
-    except Exception:
-        downloaded = None
-    return {"downloaded": downloaded, "size": str(info.get("download_size", ""))}
-
-
 def model_needs_docker(model_id: str, device: str) -> bool:
     """Whether `model_id` runs in a Docker container on the resolved `device`."""
     info = MODEL_REGISTRY.get(model_id, {})
-    if info.get("custom"):
+    if info.get("custom") or info.get("inprocess_only"):
         return False
     return not (info.get("inprocess_supported") and device == "cpu")
 

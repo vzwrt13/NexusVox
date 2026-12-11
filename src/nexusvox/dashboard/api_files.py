@@ -176,9 +176,11 @@ class FilesMixin(DashboardState):
             detect = diarize and duration_ms / 1000 <= MAX_DETECTION_S
             # A model without speaker detection runs this upload on Parakeet (see `speaker_fallback`). The container,
             # if the job started it, is stopped as soon as the transcription is done: the cleanup may need the VRAM.
+            # A copy: a model switch during the upload changes neither what transcribes it nor the model stored with it.
+            inference = replace(self._config.inference)
             try:
                 with speaker_detection_job(
-                    self._config.inference,
+                    inference,
                     wanted=detect,
                     what="upload",
                     active_model=lambda: self._config.inference.model,

@@ -135,6 +135,7 @@ def _switch(model_id: str, inference: InferenceConfig, monkeypatch):
         pytest.skip("nexusvox.app.core needs the Windows runtime")
 
     docker = MagicMock()
+    docker.unavailable_reason.return_value = None
     patch_app(monkeypatch, "docker_ctl", docker)
     patch_app(monkeypatch, "save_config", lambda cfg: None)
 

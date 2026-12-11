@@ -706,6 +706,26 @@ def test_transcribed_again_it_is_saved_like_a_dictation_and_no_longer_kept(monke
 
 
 @needs_app
+def test_a_model_switch_meanwhile_does_not_change_what_transcribes_it_or_the_model_stored(monkeypatch, tmp_path):
+    app, _ = _app(monkeypatch, tmp_path, store_audio=False)
+    app._last_typed = ""
+    patch_app(monkeypatch, "stored_language", lambda _text: "en")
+    app._config.inference.model = "parakeet-tdt-0.6b-ultra"
+    used = []
+
+    async def transcribe(chunks, inference, **kwargs):
+        app._config.inference.model = "parakeet-tdt-0.6b"
+        app._transcriber = MagicMock(model="other")
+        used.append(inference.model)
+        return _result("hello world")
+
+    patch_app(monkeypatch, "transcribe_file", transcribe)
+    assert app.retry_failed_take(app._failed_takes.keep(PCM, 16_000).id)["ok"] is True
+    assert used == ["parakeet-tdt-0.6b-ultra"]
+    assert app._db.save_transcription.call_args.kwargs["model"] == "m"
+
+
+@needs_app
 def test_without_store_audio_the_recording_is_gone_once_it_was_transcribed(monkeypatch, tmp_path):
     app, answer = _retry(monkeypatch, tmp_path, _result("hello world"), store_audio=False)
     assert answer["ok"] is True

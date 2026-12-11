@@ -7,7 +7,9 @@ setup, Settings > Models) shows the model and its size and starts the download w
 runs the engine's load in a thread; `job` and `progress` report on it. A failed download takes the permission back,
 so only the next click (Retry) downloads again.
 
-A copy that cannot be checked (the cache is unreadable) counts as present: the engine then loads as before.
+A copy that cannot be checked (the cache is unreadable) counts as present: the engine then loads as before. A model
+the registry pins to a revision and checksums (`fetch_pinned`) is the exception: it counts only when all its files
+are there and passed their check.
 """
 
 from __future__ import annotations
@@ -17,9 +19,11 @@ import os
 import socket
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 from ..config import MODEL_REGISTRY, model_download_state
 from ..system.paths import hf_hub_cache, models_dir
+from ..system.pinned_files import PinnedFiles
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +101,20 @@ def require(model_id: str | None) -> None:
     """Raise `ModelNotDownloaded` instead of letting an engine download a model the user has not asked for."""
     if missing(model_id):
         raise ModelNotDownloaded(str(model_id))
+
+
+def fetch_pinned(model_id: str) -> Path | None:
+    """The folder with the checked files of a model the registry pins; None for a model it does not pin. Blocking.
+
+    Files that are missing or not checked yet are downloaded and checked, but only once the user has started the
+    download; a complete copy needs no network.
+    """
+    pinned = PinnedFiles.of(MODEL_REGISTRY.get(model_id, {}), models_dir())
+    if pinned is None:
+        return None
+    if not pinned.checked() and not is_allowed(model_id):
+        raise ModelNotDownloaded(model_id)
+    return pinned.fetch()
 
 
 def job(model_id: str) -> dict:

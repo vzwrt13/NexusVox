@@ -52,9 +52,9 @@ in the Recordings tab's recording options (▾ next to *Start recording*, `[meet
 
 Your microphone is **Speaker 1**. Set **Meetings: name for your own voice** in the Settings tab
 (`[meeting].own_voice_label`) to use a name instead; empty means `Speaker 1`. The system audio runs through
-the same speaker detection as uploads (Parakeet in its Docker container, up to four voices) and becomes
+the same speaker detection as uploads (Parakeet v3 in its Docker container, up to four voices) and becomes
 **Speaker 2**, **Speaker 3**, ... Dictation keeps your chosen model, but the system audio of a meeting (and an upload with speaker
-detection) is transcribed by Parakeet when your model has no speaker detection: NexusVox starts the Parakeet
+detection) is transcribed by Parakeet v3 when your model (Parakeet Ultra, Whisper, a custom server) has no speaker detection: NexusVox starts the Parakeet
 container for the job if it is not running, stops it again once the transcription is done, and says so in the notes
 (your microphone track keeps your model; Parakeet covers 25 European languages). The installed app never starts the
 container (one that is already running is used): without it a note says that speaker separation comes with NexusVox Pro

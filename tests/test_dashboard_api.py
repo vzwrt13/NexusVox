@@ -314,7 +314,7 @@ def test_get_models(flask_client):
     data = resp.get_json()
     assert isinstance(data, list)
     ids = [m["id"] for m in data]
-    assert ids == ["parakeet-tdt-0.6b", "whisper-large-v3-turbo", "custom-server"]
+    assert ids == ["parakeet-tdt-0.6b", "parakeet-tdt-0.6b-ultra", "whisper-large-v3-turbo", "custom-server"]
     for m in data:
         assert "name" in m
         assert "protocol" in m
@@ -400,7 +400,12 @@ def test_get_models_gives_no_mark_for_models_that_run_in_a_container(flask_clien
     """On a GPU the model lives in the container's own volume, which the local cache says nothing about."""
     monkeypatch.setattr("nexusvox.dashboard.api_models.resolve_device", lambda d: "cuda")
     monkeypatch.setattr(
-        "nexusvox.dashboard.api_models.model_download_state", lambda *a, **k: pytest.fail("the local cache was probed")
+        "nexusvox.dashboard.api_models.model_download_state",
+        lambda model_id, *a: (
+            {"downloaded": False, "size": ""}
+            if model_id == "parakeet-tdt-0.6b-ultra"  # it has no container: it runs in-process on a GPU PC too
+            else pytest.fail("the local cache was probed")
+        ),
     )
 
     models = {m["id"]: m for m in flask_client.get("/api/models").get_json()}
@@ -426,16 +431,16 @@ def test_the_download_probe_is_reused_until_a_model_finishes_loading(db, session
 
     api.get_available_models()
     api.get_available_models()
-    assert len(calls) == 2  # one per in-process model, not per request
+    assert len(calls) == 3  # one per in-process model, not per request
 
     api.get_model_status()
     api.get_available_models()
-    assert len(calls) == 2  # still loading: the answer stands
+    assert len(calls) == 3  # still loading: the answer stands
 
     status["status"] = "ready"
     api.get_model_status()
     api.get_available_models()
-    assert len(calls) == 4  # ready: probed again
+    assert len(calls) == 6  # ready: probed again
 
 
 def test_get_models_lists_the_same_models_on_cpu(db, session_factory, monkeypatch):
@@ -453,7 +458,7 @@ def test_get_models_lists_the_same_models_on_cpu(db, session_factory, monkeypatc
     with app.test_client() as client:
         ids = [m["id"] for m in client.get("/api/models").get_json()]
 
-    assert ids == ["parakeet-tdt-0.6b", "whisper-large-v3-turbo", "custom-server"]
+    assert ids == ["parakeet-tdt-0.6b", "parakeet-tdt-0.6b-ultra", "whisper-large-v3-turbo", "custom-server"]
 
 
 def test_switch_to_a_removed_model_is_rejected(flask_client):

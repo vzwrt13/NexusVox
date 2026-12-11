@@ -44,14 +44,15 @@ To stay on CPU even if you later add a GPU, open the dashboard from the tray ico
 |---|---|---|---|---|---|
 | Whisper Large V3 Turbo | `deepdml/faster-whisper-large-v3-turbo-ct2` | MIT | in-process (CPU) / Docker (GPU) | CPU or ~4 GB VRAM | **No** on CPU |
 | Parakeet TDT 0.6B | `nvidia/parakeet-tdt-0.6b-v3` | CC-BY-4.0 ¹ | Docker (GPU) / in-process ONNX int8 (CPU) | ~2 GB VRAM, or CPU (~670 MB download) | Yes on GPU |
+| Parakeet Ultra | `moondream/parakeet-ultra` | CC-BY-4.0 ¹ | in-process ONNX int8 (CPU) | CPU (~670 MB download) | **No** |
 | Custom server ² | — | your server's | your own server | none on this PC | **No** |
 
-¹ **Attribution required** — CC-BY-4.0 obliges you to credit NVIDIA if you redistribute the model.
+¹ **Attribution required** — CC-BY-4.0 obliges you to credit NVIDIA (for Parakeet Ultra also Moondream) if you redistribute the model.
 ² **Your own backend** — a server you run that speaks the OpenAI-compatible HTTP or realtime WebSocket protocol, set under `[inference.custom]`. Unlike every other entry, audio leaves this PC if that server is remote. Setup and protocol contract: [docs/CUSTOM_SERVER.md](docs/CUSTOM_SERVER.md).
 
 Model licenses are separate from NexusVox's own PolyForm Noncommercial 1.0.0 license; no model weights ship with NexusVox. Check the terms of the model you pick, especially for commercial use.
 
-**Parakeet** is the default: the fastest and most accurate of the measured models, 25 European languages with automatic detection. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
+**Parakeet** is the default: the fastest and most accurate of the measured models, 25 European languages with automatic detection. **Parakeet Ultra** makes fewer mistakes in the same languages and always runs on the CPU, also on a PC with a GPU. **Whisper Large V3 Turbo** covers 99 languages — pick it for a language Parakeet does not know; on CPU it is several times slower than Parakeet, on a GPU it is fast. The dashboard marks each model as downloaded or not, with its size. A config that still names a removed model (Voxtral, Cohere, the smaller Whisper sizes, Distil-Whisper) starts on Parakeet.
 
 ---
 
@@ -149,7 +150,8 @@ chunk_size = 4096
 server_url = "http://127.0.0.1:8002/v1/audio/transcriptions"
 # Transcription delay in ms (multiples of 80, range 80-2400)
 transcription_delay_ms = 480
-# Transcription model: "parakeet-tdt-0.6b" (default; in-process on CPU or a Docker container on a GPU)
+# Transcription model: "parakeet-tdt-0.6b" (default; in-process on CPU or a Docker container on a GPU),
+# "parakeet-tdt-0.6b-ultra" (more accurate; always in-process on CPU)
 # or "whisper-large-v3-turbo" (99 languages; same two ways to run).
 # Your own server (see [inference.custom] below): "custom-server".
 model = "parakeet-tdt-0.6b"

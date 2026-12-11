@@ -29,14 +29,10 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js is
 
 @pytest.fixture(autouse=True)
 def _clean_parakeet():
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
     LocalWhisperTranscriber._model_cache.clear()
     yield
-    LocalParakeetTranscriber._model_cache.clear()
-    LocalParakeetTranscriber._set_status("idle")
-    LocalParakeetTranscriber._preloading = False
+    LocalParakeetTranscriber._models.clear()
     LocalWhisperTranscriber._model_cache.clear()
 
 
@@ -331,9 +327,9 @@ def test_parakeet_does_not_download_without_consent(ask_before_download, monkeyp
     monkeypatch.setitem(__import__("sys").modules, "onnx_asr", onnx)
 
     with pytest.raises(ModelNotDownloaded):
-        LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
+        LocalParakeetTranscriber._get_model(PARAKEET)
     assert onnx.loads == []
-    assert LocalParakeetTranscriber.load_status()["state"] == "idle"  # no download shown that never runs
+    assert _parakeet().load_status()["state"] == "idle"  # no download shown that never runs
 
 
 @pytest.mark.asyncio
@@ -361,7 +357,7 @@ def test_parakeet_downloads_after_the_click(ask_before_download, monkeypatch):
 
     assert _wait_for(md, PARAKEET)["state"] == "ready"
     assert onnx.loads == ["nemo-parakeet-tdt-0.6b-v3"]
-    assert LocalParakeetTranscriber.load_status()["state"] == "ready"
+    assert _parakeet().load_status()["state"] == "ready"
 
 
 @pytest.mark.asyncio
@@ -765,7 +761,7 @@ def test_a_download_that_broke_off_after_the_probe_file_is_still_missing(
     with pytest.raises(ModelNotDownloaded):
         asyncio.run(_parakeet().connect())  # a press does not fetch the rest unasked
     with pytest.raises(ModelNotDownloaded):
-        LocalParakeetTranscriber._get_model("nemo-parakeet-tdt-0.6b-v3", "int8")
+        LocalParakeetTranscriber._get_model(PARAKEET)
     assert onnx.loads == []
 
 

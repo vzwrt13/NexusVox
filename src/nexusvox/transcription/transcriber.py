@@ -232,6 +232,13 @@ class BaseTranscriber(ABC):
         """Download (if needed) and load the `local_model`; blocking. Only after the user started the download."""
         raise NotImplementedError(f"{type(self).__name__} has no model to download")
 
+    def keep_model(self) -> None:  # noqa: B027
+        """The app made this its engine: what it loads in-process may stay in memory."""
+
+    def release_model(self) -> None:  # noqa: B027
+        """The app switched to another model: free what this engine loaded in-process, and keep nothing from now on.
+        A job that still runs on it keeps its own reference until it ends. Never raises."""
+
     def model_missing(self) -> bool:
         """True when this engine cannot transcribe until the user downloads its `local_model`."""
         from . import model_download  # lazily: it imports the config and the paths, this module is imported early
@@ -556,6 +563,7 @@ def create_transcriber(
     LocalParakeetTranscriber (ONNX int8); neither needs Docker.
     With `auto_fallback` (callers pass it when `[inference].device` is "auto") Parakeet on a GPU machine
     becomes `AutoParakeetTranscriber`: the Docker server while it answers, CPU Parakeet when it does not.
+    A model with `inprocess_only` (Parakeet Ultra) runs in-process on the CPU with every device setting.
     """
     registry = MODEL_REGISTRY.get(config.model)
     if registry is None:
@@ -564,7 +572,9 @@ def create_transcriber(
     if registry.get("custom"):
         return _create_custom_transcriber(config)
 
-    resolved_device = resolve_device(device if device is not None else config.device)
+    # A model no server has runs in this process whatever the device setting says.
+    wanted_device = "cpu" if registry.get("inprocess_only") else device if device is not None else config.device
+    resolved_device = resolve_device(wanted_device)
     compute_type = resolve_compute_type(resolved_device, config.compute_type)
 
     if (

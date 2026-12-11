@@ -150,6 +150,23 @@ The weights are not distributed with NexusVox; onnx-asr downloads them (about 67
 Face on first use. CC-BY-4.0 allows use, modification and redistribution, commercial use included,
 provided NVIDIA is credited; NexusVox credits the model here and in [README.md](README.md).
 
+### Parakeet Ultra on CPU
+
+- Model: `moondream/parakeet-ultra` (https://huggingface.co/moondream/parakeet-ultra) by Moondream, a modified
+  (post-trained) version of NVIDIA's `nvidia/parakeet-tdt-0.6b-v3`
+- License: Creative Commons Attribution 4.0 International (CC-BY-4.0),
+  https://creativecommons.org/licenses/by/4.0/legalcode
+- ONNX conversion: `Masterx/parakeet-tdt-0.6b-ultra-onnx`
+  (https://huggingface.co/Masterx/parakeet-tdt-0.6b-ultra-onnx), int8 build, revision
+  `99b09f030a5a6efeaa13cf2cf54592100ce2c3f1`, same license as the original model
+- Runtime: onnx-asr, as for Parakeet TDT 0.6B v3 above
+- Used by: `src/nexusvox/transcribers/local_parakeet.py`, when Parakeet Ultra is the selected model.
+
+The weights are not distributed with NexusVox; it downloads them (about 670 MB) from Hugging Face when the user
+asks for it, and checks them against known SHA-256 values. CC-BY-4.0 allows use, modification and
+redistribution, commercial use included, provided Moondream and NVIDIA are credited; NexusVox credits the
+model here and in [README.md](README.md).
+
 ### Speech detection: Silero VAD
 
 - Model: `silero_vad_v6.onnx` (https://github.com/snakers4/silero-vad), distributed inside the faster-whisper package

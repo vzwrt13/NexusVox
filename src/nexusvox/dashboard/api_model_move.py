@@ -35,8 +35,8 @@ class ModelMoveMixin(DashboardState):
         """Home's note that a newer, more accurate speech model (Parakeet Ultra) is available.
 
         `show` is True for someone who dictates with v3 on the CPU and has not closed the note, and while the move
-        the note started runs. `state` is the move's: idle, downloading (with `progress` in percent, None when
-        unknown, and `downloaded_mb`), switching or error (with `error`). `downloaded` says that nothing is left to
+        the note started runs. `state` is the move's: idle, downloading (with the
+        `model_download.figures`), switching or error (with `error`). `downloaded` says that nothing is left to
         download, `active` that the app runs on Ultra now.
         """
         move = self._model_move.state(ULTRA_MODEL)
@@ -101,7 +101,7 @@ class ModelMoveMixin(DashboardState):
         self._copy_state(model_id, copy)
         move = self._model_move.state(model_id)
         if move["state"] == "downloading":
-            box.update(progress=copy.get("progress"), downloaded_mb=copy.get("downloaded_mb", 0))
+            box.update({key: value for key, value in copy.items() if key not in ("state", "error", "offline")})
         return {**box, **move, "downloaded": copy["state"] == "ready"}
 
     def _way_out(self, model_id: str, box: dict) -> dict | None:

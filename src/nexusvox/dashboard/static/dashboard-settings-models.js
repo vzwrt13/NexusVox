@@ -847,22 +847,49 @@ function describeModelDownload(d) {
       : "○ Not downloaded yet. Dictation works once it is downloaded." };
   }
   if (d.state === "downloading") {
-    const pct = d.progress ? ` ${d.progress}%` : "";
-    let done = "";
-    if (d.downloaded_mb) done = pct ? ` (${d.downloaded_mb} MB)` : ` ${d.downloaded_mb} MB so far`;
-    return { state: "", text: `Downloading ${d.name}...${pct}${done}` };
+    return { state: "", text: describeModelProgress(`Downloading ${d.name}...`, d) };
   }
   if (d.state === "ready") return { state: "ok", text: `● ${d.name} is on this PC.` };
   if (d.state === "error") return { state: "down", text: "✕ " + (d.error || "The download failed.") };
   return null; // "none": nothing to download here
 }
 
-// "Downloading Parakeet v3... 40% (268 MB)" for a move to another model (`state` downloading or switching), "" for none.
+// How fast bytes (per second) arrive: "14.9 MB/s", "312 kB/s", "0.5 kB/s".
+function describeSpeed(bytes) {
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB/s`;
+  return `${(bytes / 1e3).toFixed(bytes >= 1e4 ? 0 : 1)} kB/s`;
+}
+
+// What a running download says, after `title`: "Downloading Parakeet Ultra... 64% · 418 of 652 MB · 14.9 MB/s". The
+// figures are those of the app (`figures` in transcription/model_download.py); what is not known is left out.
+function describeModelFigures(title, d) {
+  if (d.phase === "checking") return "Checking the files...";
+  if (d.phase === "loading") return "Loading the model...";
+  const figures = [];
+  if (d.progress) figures.push(`${d.progress}%`);
+  if (d.downloaded_mb && d.total_mb) figures.push(`${d.downloaded_mb} of ${d.total_mb} MB`);
+  else if (d.downloaded_mb) figures.push(d.progress ? `${d.downloaded_mb} MB` : `${d.downloaded_mb} MB so far`);
+  if (d.speed && !d.stalled) figures.push(describeSpeed(d.speed));
+  return title + (figures.length ? " " + figures.join(" · ") : "");
+}
+
+// What a download says while nothing arrives, "" otherwise.
+function describeModelStall(d) {
+  return d.stalled ? "Still trying, the connection is slow right now." : "";
+}
+
+// Both in one line.
+function describeModelProgress(title, d) {
+  const line = describeModelFigures(title, d);
+  const stall = describeModelStall(d);
+  return stall ? `${line}${line.endsWith(".") ? "" : "."} ${stall}` : line;
+}
+
+// "Downloading Parakeet v3... 40% · 268 of 670 MB" for a move to another model (`state` downloading or switching), "" for none.
 function describeModelMove(m) {
   if (m.state === "switching") return `Switching to ${m.name}...`;
   if (m.state !== "downloading") return "";
-  const pct = m.progress ? ` ${m.progress}%` : "";
-  return `Downloading ${m.name}...${pct}` + (m.downloaded_mb ? (pct ? ` (${m.downloaded_mb} MB)` : ` ${m.downloaded_mb} MB so far`) : "");
+  return describeModelProgress(`Downloading ${m.name}...`, m);
 }
 
 // The way out when the active model cannot be fetched (`way_out` of a download box or a card, null for none): the
@@ -1054,9 +1081,7 @@ function describeModelCard(d) {
     : d.size ? `Download size: ${d.size}.` : "");
   let state;
   if (d.state === "downloading") {
-    const pct = d.progress ? ` ${d.progress}%` : "";
-    const done = d.downloaded_mb ? (pct ? ` (${d.downloaded_mb} MB)` : ` ${d.downloaded_mb} MB so far`) : "";
-    state = { state: "", text: `Downloading${pct}${done}` };
+    state = { state: "", text: describeModelFigures("Downloading...", d) };
   } else if (d.state === "error") {
     state = { state: "down", text: "Download failed" };
   } else if (d.runs === "no_server") {
@@ -1073,7 +1098,9 @@ function describeModelCard(d) {
   // The model in use says so whatever its download or server is doing: dictation may work all the while.
   if (d.active && state.text !== "In use") state = { state: state.state, text: `In use · ${state.text}` };
   let problem = null;
-  if (d.state === "error") {
+  if (d.state === "downloading" && d.stalled) {
+    problem = { state: "", text: describeModelStall(d) };
+  } else if (d.state === "error") {
     problem = { state: "down", text: "✕ " + (d.error || "The download failed.") };
   } else if (d.runs === "no_server") {
     problem = { state: "down", text: "✕ No GPU server is answering. Set Compute Device to CPU under Settings > " +

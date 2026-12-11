@@ -306,10 +306,11 @@ class LocalParakeetTranscriber(BaseTranscriber):
             model_id,
             quantization,
         )
-        # A pinned model loads from its checked folder; the other one is a name onnx-asr downloads by itself.
+        # A pinned model loads from its checked folder; the other one by its name, which onnx-asr finds in the cache
+        # (and would download by itself when it is not there).
         folder = model_download.fetch_pinned(model_id)
         where = () if folder is None else (folder,)
-        if folder is not None:
+        if folder is not None or model_download.fetch_files(model_id):
             cls._set_status(model_id, "loading")
         return onnx_asr.load_model(name, *where, quantization=quantization, providers=["CPUExecutionProvider"])
 

@@ -24,7 +24,8 @@ function describeModelNote(d, wasMoving = false) {
     `It makes fewer mistakes in longer speech. ${need}`;
   const moving = describeModelMove(d);
   if (moving) {
-    const keep = d.state === "downloading" ? " Your current model keeps working meanwhile." : "";
+    const keep = d.state !== "downloading" ? ""
+      : (moving.endsWith(".") ? "" : ".") + " Your current model keeps working meanwhile.";
     return { text, status: { state: "", text: moving + keep }, busy: true, action: null, close: false };
   }
   if (d.state === "error") {

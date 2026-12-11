@@ -663,6 +663,10 @@ def _describe(row: dict) -> dict:
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
         for name in (
             "describeModelDownload",
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
             "describeModelMove",
             "describeModelWayOut",
             "describeModelDiskSize",

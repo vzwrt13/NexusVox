@@ -7,6 +7,10 @@ setup, Settings > Models) shows the model and its size and starts the download w
 runs the engine's load in a thread; `job` and `progress` report on it. A failed download takes the permission back,
 so only the next click (Retry) downloads again.
 
+Parakeet's files are downloaded by `system/hub_files.py` (`fetch_pinned`, `fetch_files`), which survives a connection
+that hangs and counts what arrives: `figures` gives that to the dashboard. Whisper's come with its own loader, so only
+what is on disk can be counted there.
+
 A copy that cannot be checked (the cache is unreadable) counts as present: the engine then loads as before. A model
 the registry pins to a revision and checksums (`fetch_pinned`) is the exception: it counts only when all its files
 are there and passed their check.
@@ -29,6 +33,7 @@ from pathlib import Path
 from ..config import MODEL_REGISTRY, model_download_state
 from ..system.paths import hf_hub_cache, models_dir
 from ..system.pinned_files import PinnedFiles
+from ..system.transfer import Transfer
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +97,8 @@ _allowed: set[str] = set()
 _jobs: dict[str, dict] = {}
 # model id -> the partial files (path -> size) that were there when its last download was started
 _leftovers: dict[str, dict[str, int]] = {}
+# model id -> how far its last download is
+_transfers: dict[str, Transfer] = {}
 # Models whose files are being deleted right now: no download starts for them meanwhile.
 _deleting: set[str] = set()
 # model id -> how many users it has: a transcriber connected for one take, or a whole upload or meeting
@@ -144,7 +151,31 @@ def fetch_pinned(model_id: str) -> Path | None:
         return None
     if not pinned.checked() and not is_allowed(model_id):
         raise ModelNotDownloaded(model_id)
-    return pinned.fetch()
+    transfer = _transfer(model_id)
+    folder = pinned.fetch(transfer)
+    transfer.enter("loading")
+    return folder
+
+
+def fetch_files(model_id: str) -> bool:
+    """Download the files of a model that is not pinned and that the engine loads by name (Parakeet v3), so its own
+    loader finds them on disk. Only while the download the user started runs: False otherwise, and for a model whose
+    files the registry does not name. Blocking."""
+    info = MODEL_REGISTRY.get(model_id, {})
+    names = info.get("download_names")
+    if not isinstance(names, tuple) or job(model_id)["state"] != "downloading":
+        return False
+    from ..system import hub_files  # lazily: httpx
+
+    transfer = _transfer(model_id)
+    hub_files.download_latest(str(info["download_repo"]), names, hf_hub_cache(), transfer)
+    transfer.enter("loading")
+    return True
+
+
+def _transfer(model_id: str) -> Transfer:
+    with _lock:
+        return _transfers.setdefault(model_id, Transfer())
 
 
 def job(model_id: str) -> dict:
@@ -169,6 +200,7 @@ def start(model_id: str, load: Callable[[], object]) -> bool:
             return False
         _allowed.add(model_id)
         _leftovers[model_id] = leftovers
+        _transfers[model_id] = Transfer()
         _jobs[model_id] = _job("downloading")
     logger.info("Download of the speech model %s started by the user", model_id)
     threading.Thread(target=_run, args=(model_id, load), name="model-download", daemon=True).start()
@@ -309,6 +341,32 @@ def progress(model_id: str, done: int | None = None) -> int | None:
     if done is None:
         done = downloaded_bytes(model_id)
     return min(99, int(done * 100 / expected)) or None
+
+
+def figures(model_id: str) -> dict:
+    """How far the running download is, for the dashboard.
+
+    `phase` is "downloading", "checking" (the files' checksums) or "loading"; `progress` in percent (None: cannot be
+    told), `downloaded_mb`, `total_mb` (None: unknown), `speed` in bytes per second (None: nothing arrives, or it is
+    unknown) and `stalled`: nothing has arrived for a while.
+    """
+    seen = _transfer(model_id).snapshot()
+    if not seen["phase"]:  # the engine downloads by itself (Whisper), or nothing was asked for yet
+        done = downloaded_bytes(model_id)
+        seen = {**seen, "phase": "downloading", "done": done}
+        percent = progress(model_id, done)
+    elif seen["phase"] == "downloading" and seen["total"]:
+        percent = min(99, seen["done"] * 100 // seen["total"]) or None
+    else:
+        percent = None
+    return {
+        "phase": seen["phase"],
+        "progress": percent,
+        "downloaded_mb": seen["done"] // 1_000_000,
+        "total_mb": round(seen["total"] / 1_000_000) if seen["total"] else None,
+        "speed": seen["speed"],
+        "stalled": seen["stalled"],
+    }
 
 
 # ---- Deleting a downloaded model --------------------------------------------------------------------------
@@ -514,6 +572,7 @@ def delete_files(model_id: str) -> int:
             _allowed.discard(model_id)
             _jobs.pop(model_id, None)
             _leftovers.pop(model_id, None)
+            _transfers.pop(model_id, None)
     if failures:
         logger.warning("Deleting the speech model %s left files behind: %s", model_id, "; ".join(failures[:5]))
         raise ModelFilesLocked(model_id)
@@ -526,5 +585,6 @@ def _reset() -> None:
         _allowed.clear()
         _jobs.clear()
         _leftovers.clear()
+        _transfers.clear()
         _deleting.clear()
         _users.clear()

@@ -27,7 +27,7 @@ from nexusvox.config import (
     model_download_state,
     model_needs_docker,
 )
-from nexusvox.system import pinned_files
+from nexusvox.system import hub_files, pinned_files
 from nexusvox.system.pinned_files import ChecksumMismatch, PinnedFiles
 from nexusvox.transcribers.auto_parakeet import AutoParakeetTranscriber
 from nexusvox.transcribers.local_parakeet import LocalParakeetTranscriber
@@ -53,7 +53,7 @@ def _clean_engine():
 
 
 class Hub:
-    """Stands in for huggingface.co: hands out `files` into the cache the way `hf_hub_download` does."""
+    """Stands in for huggingface.co: hands out `files` into the cache the way `hub_files.download` does."""
 
     def __init__(self, files: dict[str, bytes]) -> None:
         self.files = dict(files)
@@ -61,28 +61,28 @@ class Hub:
         self.served: list[str] = []
         self.asked: list[tuple] = []
 
-    def download(self, repo, name, *, revision, cache_dir):
-        self.asked.append((repo, revision, name))
-        path = Path(cache_dir) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision / name
-        if path.exists():  # a commit's file that is there is returned without the network
-            return str(path)
-        if not self.online:
-            raise ConnectionError("no route to huggingface.co")
-        self.served.append(name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(self.files[name])
-        return str(path)
+    def download(self, repo, names, revision, cache, transfer):
+        folder = Path(cache) / ("models--" + repo.replace("/", "--")) / "snapshots" / revision
+        for name in names:
+            self.asked.append((repo, revision, name))
+            path = folder / name
+            if path.exists():  # a commit's file that is there is kept without asking the network
+                continue
+            if not self.online:
+                raise ConnectionError("no route to huggingface.co")
+            self.served.append(name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.files[name])
+        return folder
 
 
 @pytest.fixture
 def hub(monkeypatch, tmp_path) -> Hub:
     """Small files in place of Ultra's 670 MB, in a Hugging Face cache of their own."""
-    import huggingface_hub
-
     hub = Hub(FILES)
     sums = {name: hashlib.sha256(data).hexdigest() for name, data in FILES.items()}
     monkeypatch.setitem(MODEL_REGISTRY[ULTRA], "download_files", sums)
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", hub.download)
+    monkeypatch.setattr(hub_files, "download", hub.download)
     monkeypatch.setattr(pinned_files, "hf_hub_cache", lambda: tmp_path / "hub")
     return hub
 
@@ -208,7 +208,7 @@ def test_a_file_with_another_checksum_is_refused_removed_and_fetched_again(hub):
     hub.files["vocab.txt"] = FILES["vocab.txt"]
     hub.served.clear()
     _pinned().fetch()
-    assert hub.served == ["vocab.txt", "encoder-model.int8.onnx"]  # the good file before it is kept
+    assert hub.served == ["vocab.txt"]  # the good files are kept
     assert model_download_state(ULTRA)["downloaded"] is True
 
 

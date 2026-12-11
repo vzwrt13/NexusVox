@@ -172,9 +172,9 @@ class ModelsMixin(DashboardState):
         here and no GPU server answering); `backup` is set for engine "auto" on a GPU, whose CPU copy transcribes
         while the container is down. The installed app never starts a container, so it says "docker" or `backup` only
         while a GPU server answers (blocking probe, cached). `state` is "none" (nothing to download here), "missing",
-        "downloading" (with `progress` in percent, None when unknown, and `downloaded_mb`), "ready" or "error" (with
-        `error`, and `offline` when there was no connection). `way_out` is the model to use instead when the copy
-        cannot be fetched (`_way_out`), else None.
+        "downloading" (with the `model_download.figures`), "ready" or "error" (with `error`, and `offline` when there
+        was no connection). `way_out` is the model to use instead when the copy cannot be fetched (`_way_out`), else
+        None.
         """
         inference = self._config.inference
         if model_id is None or model_id == inference.model:
@@ -202,15 +202,10 @@ class ModelsMixin(DashboardState):
         return result
 
     def _copy_state(self, model_id: str, result: dict) -> None:
-        """Put the state of `model_id`'s in-process copy into `result` (`state`, `progress`, `error`, `offline`)."""
+        """Put the state of `model_id`'s in-process copy into `result` (`state`, a download's figures, an error)."""
         job = model_download.job(model_id)
         if job["state"] == "downloading":
-            done = model_download.downloaded_bytes(model_id)
-            result.update(
-                state="downloading",
-                progress=model_download.progress(model_id, done),
-                downloaded_mb=done // 1_000_000,
-            )
+            result.update(state="downloading", **model_download.figures(model_id))
         elif job["state"] == "error":
             # Before the probe: a download that broke off may have left the probe file, but not the rest.
             result.update(state="error", error=job["error"], offline=job["offline"])

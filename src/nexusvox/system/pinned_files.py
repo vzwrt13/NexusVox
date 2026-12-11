@@ -8,7 +8,6 @@ the time it had when it was hashed.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -17,12 +16,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .paths import hf_hub_cache
+from .transfer import Transfer
 
 logger = logging.getLogger(__name__)
 
 
 class ChecksumMismatch(RuntimeError):
-    """A downloaded file is not the one the registry names."""
+    """A downloaded file is not the one it should be."""
 
     def __init__(self, name: str) -> None:
         super().__init__(
@@ -71,23 +71,24 @@ class PinnedFiles:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
-    def fetch(self) -> Path:
+    def fetch(self, transfer: Transfer | None = None) -> Path:
         """Download what is missing, check every file and return their folder; no network when all are checked.
 
         A file with another checksum is deleted, so the next call downloads it again, and `ChecksumMismatch` is raised.
+        `transfer` is told how far the download is.
         """
         if self.checked():
             return self.folder
-        from huggingface_hub import hf_hub_download
+        from . import hub_files  # lazily: httpx
 
+        transfer = transfer or Transfer()
+        hub_files.download(self.repo, self.sha256, self.revision, self.cache, transfer)
+        transfer.enter("checking")
         record = {}
         for name, expected in self.sha256.items():
-            # For a commit, a file that is already there is returned without asking the server.
-            hf_hub_download(self.repo, name, revision=self.revision, cache_dir=self.cache)
             record[name] = self._entry(name)  # before hashing: a file that changes meanwhile is not believed later
             path = self.folder / name
-            with path.open("rb") as handle:
-                found = hashlib.file_digest(handle, "sha256").hexdigest()
+            found = hub_files.sha256_of(path)
             if found != expected:
                 logger.error("%s of %s has the SHA-256 %s instead of %s", name, self.repo, found, expected)
                 self._remove(path)

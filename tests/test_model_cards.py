@@ -306,6 +306,10 @@ def _card(d: dict) -> dict:
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
         for name in (
             "describeModelDownload",
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
             "describeModelMove",
             "describeModelWayOut",
             "describeModelDiskSize",
@@ -374,8 +378,8 @@ def test_the_card_states_in_use_on_this_pc_not_downloaded_progress_and_failure()
     assert state(state="ready", active=True) == {"state": "ok", "text": "In use"}
     assert state(state="ready") == {"state": "ok", "text": "On this PC"}
     assert state(state="missing") == {"state": "", "text": "Not downloaded"}
-    assert state(state="downloading", progress=42, downloaded_mb=281)["text"] == "Downloading 42% (281 MB)"
-    assert state(state="downloading")["text"] == "Downloading"
+    assert state(state="downloading", progress=42, downloaded_mb=281)["text"] == "Downloading... 42% · 281 MB"
+    assert state(state="downloading")["text"] == "Downloading..."
     assert state(state="error", error="x") == {"state": "down", "text": "Download failed"}
     # A model on its server, or whose copy is only a backup, can be used at once.
     assert state(state="none", runs="docker") == {"state": "", "text": "Ready to use"}
@@ -386,8 +390,14 @@ def test_the_card_states_in_use_on_this_pc_not_downloaded_progress_and_failure()
 @needs_node
 def test_a_downloading_card_shows_progress_and_offers_no_button():
     got = _card({**ULTRA_ROW, "state": "downloading", "progress": 42, "downloaded_mb": 281})
-    assert got["state"]["text"] == "Downloading 42% (281 MB)" and got["problem"] is None
+    assert got["state"]["text"] == "Downloading... 42% · 281 MB" and got["problem"] is None
     assert got["action"] is None and got["use"] is False
+    figures = {"phase": "downloading", "progress": 64, "downloaded_mb": 418, "total_mb": 652, "speed": 14_900_000}
+    got = _card({**ULTRA_ROW, "state": "downloading", **figures})
+    assert got["state"]["text"] == "Downloading... 64% · 418 of 652 MB · 14.9 MB/s"
+    got = _card({**ULTRA_ROW, "state": "downloading", **figures, "stalled": True})
+    assert got["state"]["text"] == "Downloading... 64% · 418 of 652 MB"
+    assert got["problem"] == {"state": "", "text": "Still trying, the connection is slow right now."}
 
 
 @needs_node
@@ -601,6 +611,10 @@ def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
         for name in (
             "describeModelDownload",
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
             "describeModelMove",
             "describeModelWayOut",
             "describeModelDiskSize",
@@ -662,7 +676,7 @@ def test_the_cards_are_drawn_in_the_order_of_the_rows_with_badge_state_sentence_
 @needs_node
 def test_the_model_in_use_says_so_while_it_downloads_fails_or_has_no_server():
     state = lambda **kw: _card({**V3_ROW, "active": True, **kw})["state"]  # noqa: E731
-    assert state(state="downloading", progress=42)["text"] == "In use · Downloading 42%"
+    assert state(state="downloading", progress=42)["text"] == "In use · Downloading... 42%"
     assert state(state="error", error="x") == {"state": "down", "text": "In use · Download failed"}
     assert state(state="missing")["text"] == "In use · Not downloaded"
     assert state(state="missing", runs="docker", backup=True)["text"] == "In use"
@@ -712,6 +726,10 @@ def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_b
         re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
         for name in (
             "describeModelDownload",
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
             "describeModelMove",
             "describeModelWayOut",
             "describeModelDiskSize",

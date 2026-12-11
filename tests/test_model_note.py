@@ -546,9 +546,12 @@ def page_script(*model_functions: str) -> str:
         + "globalThis.setTimeout = () => 0; globalThis.clearTimeout = () => {};\n"
         + js_function(core, "setStatus")
         + js_function(core, "postSetting")
-        + "".join(js_function(MODELS_JS, name) for name in ("describeModelMove", "moveToModel", *model_functions))
+        + "".join(js_function(MODELS_JS, name) for name in (*PROGRESS_JS, "describeModelMove", "moveToModel"))
+        + "".join(js_function(MODELS_JS, name) for name in model_functions)
     )
 
+
+PROGRESS_JS = ("describeSpeed", "describeModelFigures", "describeModelStall", "describeModelProgress")
 
 NOTE = {
     "show": True,
@@ -587,8 +590,10 @@ def test_the_note_says_the_size_and_what_goes_on():
     assert "about 670 MB" in got[0]["text"] and "longer speech" in got[0]["text"]
     assert (got[0]["action"], got[0]["close"], got[0]["status"]) == ("Switch", True, None)
     assert "on this PC already" in got[1]["text"]
-    assert got[2]["status"]["text"].startswith("Downloading Parakeet Ultra... 40% (268 MB)") and got[2]["busy"]
-    assert "keeps working" in got[2]["status"]["text"] and got[2]["action"] is None
+    assert got[2]["status"]["text"] == (
+        "Downloading Parakeet Ultra... 40% · 268 MB. Your current model keeps working meanwhile."
+    )
+    assert got[2]["busy"] and got[2]["action"] is None
     assert got[3]["status"]["text"] == "Switching to Parakeet Ultra..."
     assert got[4]["status"] == {"state": "down", "text": "✕ No connection."} and got[4]["action"] == "Retry"
     assert got[5] is None

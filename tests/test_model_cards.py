@@ -638,8 +638,8 @@ def test_the_speech_model_list_sits_above_the_cards_and_the_info_is_a_button_wit
 
 def test_a_switch_from_a_card_and_from_the_list_end_in_the_same_function():
     assert "switchModel(id);" in MODELS_JS[MODELS_JS.index("const modelCards = mountModelCards") :][:400]
-    handler = MODELS_JS[MODELS_JS.index('modelSelect.addEventListener("change"') :][:200]
-    assert "switchModel(modelSelect.value)" in handler
+    handler = MODELS_JS[MODELS_JS.index('modelSelect.addEventListener("change"') :][:400]
+    assert "switchesOnChoice(" in handler and "switchModel(id);" in handler  # only a model that can run now
     load = MODELS_JS[MODELS_JS.index("async function loadModelSwitcher") :][:900]
     assert "models.map(" in load and "Choose another model" not in MODELS_JS  # every model, no "Choose" line
 
@@ -1250,3 +1250,134 @@ def test_a_new_download_clears_what_the_last_delete_said():
     after_delete, after_download = run(script)
     assert any("Deleted. 670 MB freed." in text for text in after_delete)
     assert not any("Deleted" in text for text in after_download)
+
+
+# ── Choosing a model that is not downloaded ─────────────────────────────────────────────────────
+
+
+def _switcher_script(body: str) -> str:
+    from test_dashboard_fixes_js import FAKE_DOM
+
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
+    pieces += [
+        re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
+        for name in ("switchesOnChoice", "modelOptionLabel", "describeModelChoice", "showModelInSelect")
+    ]
+    handler = re.search(r'^modelSelect\.addEventListener\("change".*?^}\);\n', MODELS_JS, re.S | re.M).group(0)
+    return (
+        FAKE_DOM
+        + 'const STATUS_STATES = ["ok", "warn", "down"];\n'
+        + "".join(pieces)
+        + """
+    page([["model-select", "select"], ["model-choice-note", "p"]]);
+    const modelSelect = document.getElementById("model-select");
+    const modelChoiceNote = document.getElementById("model-choice-note");
+    let modelChosen = "";
+    const switched = [];
+    const switchModel = (id) => switched.push(id);
+    const renderModelOverview = () => {};
+    let rows = {};
+    const shown = [];
+    const modelCards = { row: (id) => rows[id] || null, show: (id) => shown.push(id) };
+"""
+        + handler
+        + body
+    )
+
+
+@needs_node
+def test_switches_on_choice_only_for_a_model_that_can_run_now():
+    from test_dashboard_fixes_js import run
+
+    script = _switcher_script(
+        """
+    out([
+      switchesOnChoice({ state: "ready" }), switchesOnChoice({ state: "none" }),  // on disk; a server or container
+      switchesOnChoice({ state: "missing", backup: true }),  // runs in its container, the copy is a backup
+      switchesOnChoice({ state: "missing" }), switchesOnChoice({ state: "error" }),
+      switchesOnChoice({ state: "downloading" }),
+      switchesOnChoice(null, { downloaded: false }), switchesOnChoice(null, { downloaded: null }),
+      switchesOnChoice(null, undefined),
+    ]);
+    """
+    )
+    assert run(script) == [True, True, True, False, False, False, False, True, True]
+
+
+@needs_node
+def test_the_list_marks_a_model_that_is_not_downloaded_with_its_size():
+    from test_dashboard_fixes_js import run
+
+    script = _switcher_script(
+        """
+    out([
+      modelOptionLabel({ name: "Parakeet v3", downloaded: false, size: "~670 MB" }),
+      modelOptionLabel({ name: "Whisper Large V3 Turbo", downloaded: false, size: "" }),
+      modelOptionLabel({ name: "Parakeet Ultra", downloaded: true, size: "~670 MB" }),
+      modelOptionLabel({ name: "Custom server", downloaded: null, size: "" }),
+    ]);
+    """
+    )
+    assert run(script) == [
+        "Parakeet v3 · not downloaded (~670 MB)",
+        "Whisper Large V3 Turbo · not downloaded",
+        "Parakeet Ultra",
+        "Custom server",
+    ]
+
+
+@needs_node
+def test_choosing_a_model_that_is_not_downloaded_keeps_the_model_in_use_and_shows_its_card():
+    """A CPU user on Ultra picks v3 or Whisper, never downloaded: before, the list switched at once and dictation was
+    dead until the download was done. Now the card offers the download and Ultra keeps dictating."""
+    from test_dashboard_fixes_js import run
+
+    script = _switcher_script(
+        f"""
+    modelSpecs = {{
+      {json.dumps(ULTRA)}: {{ id: {json.dumps(ULTRA)}, name: "Parakeet Ultra" }},
+      {json.dumps(V3)}: {{ id: {json.dumps(V3)}, name: "Parakeet v3" }},
+      {json.dumps(WHISPER)}: {{ id: {json.dumps(WHISPER)}, name: "Whisper Large V3 Turbo" }},
+    }};
+    rows = {{
+      {json.dumps(ULTRA)}: {{ state: "ready", active: true }},
+      {json.dumps(V3)}: {{ state: "missing" }},
+      {json.dumps(WHISPER)}: {{ state: "missing" }},
+    }};
+    modelSelect.dataset.prev = {json.dumps(ULTRA)};
+    const pick = (id) => {{
+      modelSelect.value = id;
+      modelSelect.dispatch("change");
+      return [switched.slice(), shown.at(-1), modelChosen, modelChoiceNote.hidden ? "" : modelChoiceNote.textContent];
+    }};
+    const steps = [pick({json.dumps(WHISPER)}), pick({json.dumps(ULTRA)})];
+    rows[{json.dumps(V3)}] = {{ state: "ready" }};  // downloaded meanwhile
+    steps.push(pick({json.dumps(V3)}));
+    out(steps);
+    """
+    )
+    whisper, back, v3 = run(script)
+    assert whisper == [
+        [],  # nothing switched: Ultra keeps dictating
+        WHISPER,  # the cards show Whisper's, with its Download button
+        WHISPER,
+        "Whisper Large V3 Turbo is not in use yet; Parakeet Ultra keeps dictating. Download Whisper Large V3 Turbo "
+        'below, then click "Use this model".',
+    ]
+    assert back == [[], ULTRA, "", ""]  # the model in use again: nothing to switch, no note
+    assert v3 == [[V3], ULTRA, "", ""]  # on this PC: the choice switches (the fake switch shows nothing itself)
+
+
+@needs_node
+def test_a_downloaded_whisper_that_is_not_in_use_offers_use_this_model():
+    got = _card({**WHISPER_ROW, "active": False, "state": "ready", "disk_bytes": 1_620_000_000})
+    assert got["use"] is True and got["action"] is None
+    assert _card({**WHISPER_ROW, "active": False, "state": "missing"})["use"] is False
+    assert _card({**CUSTOM_ROW, "active": False})["use"] is False
+
+
+def test_the_list_keeps_a_model_chosen_to_be_downloaded_first_across_a_refresh():
+    load = MODELS_JS[MODELS_JS.index("async function loadModelSwitcher") :][:1200]
+    assert "showModelInSelect(modelChosen || current.model);" in load
+    assert 'modelChosen = "";' in MODELS_JS[MODELS_JS.index("async function switchModel") :][:200]

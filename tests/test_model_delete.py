@@ -749,7 +749,7 @@ def test_a_card_that_cannot_delete_says_why_and_one_without_a_copy_offers_nothin
 def test_the_cards_look_again_while_a_delete_is_off_for_a_passing_reason():
     assert "MODEL_DELETE_RECHECK_MS" in MODELS_JS
     block = MODELS_JS[MODELS_JS.index("async function refresh() {", MODELS_JS.index("function mountModelCards")) :]
-    block = block[: block.index("return { refresh, show };")]
+    block = block[: block.index("return { refresh, show, row };")]
     assert "d.delete_busy" in block and "MODEL_DELETE_RECHECK_MS" in block
 
 

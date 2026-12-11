@@ -1172,8 +1172,8 @@ function describeModelCard(d) {
   if (wayOut && !wayOut.button) action = null; // the app is on its way to the other model
   else if (d.state === "missing") action = { kind: "download", label: "Download" };
   else if (d.state === "error") action = { kind: "download", label: "Retry" };
-  // Whisper is switched to in the list above it; only the two Parakeet cards switch between each other.
-  const use = parakeet && !d.active && d.state !== "downloading" &&
+  // A model chosen in the list that had to be downloaded first is switched to here, once it is on this PC.
+  const use = !d.active && d.state !== "downloading" &&
     (d.state === "ready" || d.state === "none" || Boolean(d.backup));
   const freed = describeModelDiskSize(d.disk_bytes || 0);
   const remove = {
@@ -1489,13 +1489,42 @@ function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
     if (lastRows) render(lastRows);
   }
 
-  return { refresh, show };
+  // The last row of model `id`, null before the first answer.
+  function row(id) {
+    return (lastRows || []).find((d) => d.id === id) || null;
+  }
+
+  return { refresh, show, row };
 }
 
 // ── Model Switcher ──────────────────────────────────────────────────
-// One list, "Speech model", with every model (the recommended one first); choosing one switches to it, and the cards
-// below show it. A model that is not downloaded is not fetched by the choice: its card says to download it.
+// One list, "Speech model", with every model (the recommended one first). Choosing one that can run now switches to
+// it. One that must be downloaded first (`switchesOnChoice`) is not switched to: the cards below show it with its
+// Download button, the model in use keeps dictating, and "Use this model" on its card switches once it is on this PC.
 const modelSelect = document.getElementById("model-select");
+const modelChoiceNote = document.getElementById("model-choice-note");
+let modelChosen = ""; // a model chosen in the list that is not in use: it waits for its download
+
+// Whether choosing a model in the list switches to it now: `row` is its card's row (null before the cards have
+// loaded: then `spec`, its entry of /api/models, decides). Not while its copy on this PC is missing, broken or still
+// downloading and it has nothing else to run on: dictation would stop until a download of up to 1.6 GB is done.
+function switchesOnChoice(row, spec) {
+  if (row) return row.state === "ready" || row.state === "none" || Boolean(row.backup);
+  return !(spec && spec.downloaded === false);
+}
+
+// An option of the list: the model's name, and that it is not downloaded with the size of its download.
+function modelOptionLabel(m) {
+  if (m.downloaded !== false) return m.name;
+  return `${m.name} · not downloaded${m.size ? ` (${m.size})` : ""}`;
+}
+
+// The line under the list while it shows a model that is not in use (`chosen`) and `inUse` still dictates.
+function describeModelChoice(chosen, inUse) {
+  if (!chosen || !inUse || chosen.id === inUse.id) return "";
+  return `${chosen.name} is not in use yet; ${inUse.name} keeps dictating. Download ${chosen.name} below, then ` +
+    'click "Use this model".';
+}
 
 // Settings > Models: the cards under the list. "Use this model" is the list's own switch.
 const modelCards = mountModelCards(document.getElementById("model-cards"), {
@@ -1541,14 +1570,15 @@ async function loadModelSwitcher() {
     fetch("/api/models/current").then((r) => r.json()),
   ]);
   modelSpecs = Object.fromEntries(models.map((m) => [m.id, m]));
-  // Every model, by its name only: whether it is downloaded is its card's to say.
   modelSelect.replaceChildren(...models.map((m) => Object.assign(document.createElement("option"), {
     value: m.id,
-    textContent: m.name,
+    textContent: modelOptionLabel(m),
   })));
   modelSelect.dataset.prev = current.model; // what a refused or failed switch goes back to
   modelSelect.dataset.target = "";
-  showModelInSelect(current.model);
+  if (modelChosen === current.model || !modelSpecs[modelChosen]) modelChosen = "";
+  // A model chosen to be downloaded first stays shown, so its card says when it can be used.
+  showModelInSelect(modelChosen || current.model);
   modelCards.refresh();
   // An in-process model (Parakeet on CPU) may still be downloading or loading from the start.
   const status = await fetch("/api/models/status").then((r) => r.json()).catch(() => null);
@@ -1558,12 +1588,17 @@ async function loadModelSwitcher() {
   }
 }
 
-// The list shows `modelId` (the model in use, or the one a switch goes to), the cards below it show that model's kind,
-// and the overview describes it.
+// The list shows `modelId` (the model in use, the one a switch goes to, or one chosen to be downloaded first), the cards
+// below it show that model's kind, and the overview describes it. The note says when it is not the model in use.
 function showModelInSelect(modelId) {
   modelSelect.value = modelId;
   modelCards.show(modelId);
   renderModelOverview(modelId);
+  const note = modelId === modelChosen
+    ? describeModelChoice(modelSpecs[modelId], modelSpecs[modelSelect.dataset.prev])
+    : "";
+  modelChoiceNote.hidden = !note;
+  if (note) setStatus(modelChoiceNote, "warn", note);
 }
 
 function renderModelOverview(modelId) {
@@ -1597,11 +1632,20 @@ function renderModelOverview(modelId) {
 }
 
 modelSelect.addEventListener("change", () => {
-  if (modelSelect.value && modelSelect.value !== modelSelect.dataset.prev) switchModel(modelSelect.value);
+  const id = modelSelect.value;
+  if (!id) return;
+  if (id !== modelSelect.dataset.prev && switchesOnChoice(modelCards.row(id), modelSpecs[id])) {
+    switchModel(id);
+    return;
+  }
+  // The model in use again, or one that must be downloaded first: show it, switch nothing.
+  modelChosen = id === modelSelect.dataset.prev ? "" : id;
+  showModelInSelect(id);
 });
 
 // The one way to switch: the list and "Use this model" on a Parakeet card both end here.
 async function switchModel(id) {
+  modelChosen = "";
   const prev = modelSelect.dataset.prev || id;
   modelSelect.dataset.target = id; // what the switch is going to; the poll below makes it the model to go back to
   showModelInSelect(id);

@@ -11,6 +11,7 @@ let modelNoteRun = 0; // bumped by every load: only the newest one draws and sch
 let modelNoteFailures = 0; // polls in a row that could not reach the app
 let modelNoteMoving = false; // whether the last answer said the app is on its way to the model
 let modelNoteParts = null;
+let modelNoteDone = false; // the note says that the move is done; that stays until Home is opened again
 
 // What the note says about answer `d`: `text`, `status` ({state, text} or null), `busy` (the app is at it), the Switch
 // button's `action` (null: none) and `close` (whether the ✕ shows). null: there is no note.
@@ -112,12 +113,18 @@ async function loadModelNote() {
   modelNoteFailures = 0;
   const wasMoving = modelNoteMoving;
   modelNoteMoving = Boolean(describeModelMove(d));
+  modelNoteDone = wasMoving && !d.show && Boolean(d.active);
   renderModelNote(d, wasMoving);
   if (modelNoteMoving) modelNoteTimer = setTimeout(loadModelNote, MODEL_NOTE_POLL_MS);
   else if (wasMoving) {
     // The model in use may have changed: the status line above and Settings > Models follow.
     loadHomeStatus(loadModelSwitcher().catch(() => {}));
   }
+}
+
+// For a change that did not start here (`refreshSpeechModels`).
+function refreshModelNote() {
+  if (!modelNoteDone) loadModelNote();
 }
 
 async function switchFromModelNote() {

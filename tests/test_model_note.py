@@ -848,4 +848,4 @@ def test_the_card_offers_it_too_and_has_nothing_to_click_while_it_runs():
     assert got[0]["action"]["label"] == "Retry" and got[0]["wayOut"]["button"] == "Use Parakeet v3 instead"
     assert got[1]["action"] is None and got[1]["wayOut"]["button"] is None
     assert got[1]["wayOut"]["status"]["text"] == "Switching to Parakeet v3..."
-    assert "onMoved: () => loadModelSwitcher()" in MODELS_JS
+    assert "onChange: () => refreshSpeechModels()" in MODELS_JS

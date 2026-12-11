@@ -7,7 +7,6 @@ from dataclasses import replace
 
 from ..config import (
     CUSTOM_PROTOCOLS,
-    DEFAULT_MODEL,
     MODEL_REGISTRY,
     ULTRA_MODEL,
     cuda_available,
@@ -224,13 +223,27 @@ class ModelsMixin(DashboardState):
         """
         return cuda_available() and fallback_available(self._config.inference, probe=self._server_answers)
 
-    def _speakers_note(self, fallback_name: str) -> str:
-        """What a card says about speakers when the model cannot get them here ("" for nothing to say)."""
+    def _speaker_lines(self, on_server: bool, fallback: bool) -> list[str]:
+        """What a card says about speaker detection: on the CPU, and on an NVIDIA GPU where this PC can have that.
+
+        `on_server`: the model itself runs on a GPU server that detects speakers; `fallback`: the installed app has
+        Parakeet v3's GPU server for a job that wants speakers (`_speaker_fallback`). From source, with an NVIDIA GPU,
+        such a job always gets a container (the model's own, or v3's, which is started for it); the installed app starts
+        none, so there only a server that answers counts. Without a GPU nothing is said of one.
+        """
+        pro = {
+            None: "with NexusVox Pro.",
+            False: "needs a valid NexusVox Pro licence.",
+            True: "included in your NexusVox Pro.",
+        }[self.extensions.pro_licensed()]
+        lines = [f"Speaker detection on the CPU: {pro}"]
         if is_frozen():
-            return installed_app_notice(self.extensions.pro_licensed())
-        if not cuda_available():  # no Docker is offered here, so the note names no container
-            return "No speaker detection on this PC: it needs an NVIDIA GPU."
-        return f"No speaker detection: it needs the {fallback_name} GPU container."
+            where = "on the GPU server" if on_server or fallback else ""
+        else:
+            where = "with the Docker container" if cuda_available() else ""
+        if where:
+            lines.append(f"Speaker detection on an NVIDIA GPU: up to 4 people, {where}.")
+        return lines
 
     @staticmethod
     def _card_text(model_id: str, recommended: bool) -> dict:
@@ -250,27 +263,17 @@ class ModelsMixin(DashboardState):
 
         Each row adds `id`, `active`, `optional_container` (a source run on a GPU, where the model also has a container
         that is not in use now: Ultra), `container_error` (why the active model's optional container gave up) and
-        `speakers`: "own" (the model runs in its container, which detects speakers), "fallback" (a job that wants them
-        runs on `fallback_name` instead) or "none" (`speakers_note` says why, or is empty when nothing is to be said:
-        a licensed NexusVox Pro asks for the speaker count itself). `recommended` marks the model new installs get
-        (`config.example.toml`), which comes first; `badge` and `summary` are the card's own words.
+        `speaker_lines` (what the card says about speaker detection, `_speaker_lines`). `recommended` marks the model
+        new installs get (`config.example.toml`), which comes first; `badge` and `summary` are the card's own words.
         """
         inference = self._config.inference
-        fallback_name = str(MODEL_REGISTRY[DEFAULT_MODEL]["display_name"])
-        fallback = self._speaker_fallback()
         best = recommended_model()
+        fallback = is_frozen() and self._speaker_fallback()  # once per list: it may probe the server
         rows = []
         for model_id, info in MODEL_REGISTRY.items():
             if info.get("inprocess_engine") != "parakeet-onnx":
                 continue
             row = self.get_model_download(model_id)
-            optional = bool(info.get("docker_optional"))
-            if info.get("diarization") and row["runs"] == "docker":
-                speakers = "own"
-            elif info.get("diarization") and not optional:
-                speakers = "none"  # in-process, it cannot
-            else:
-                speakers = "fallback" if fallback else "none"
             may_use_docker = model_may_use_docker(model_id, resolve_device(inference.device)) and not is_frozen()
             # What is on disk also when the copy is not (or no longer) complete: a half-deleted one can be removed.
             disk_bytes = model_download.size_on_disk(model_id) if row["state"] in ("ready", "missing", "error") else 0
@@ -284,9 +287,9 @@ class ModelsMixin(DashboardState):
                     **self._card_text(model_id, model_id == best),
                     "optional_container": may_use_docker and row["runs"] != "docker",
                     "container_error": getattr(self._optional_engine(model_id), "container_error", None),
-                    "speakers": speakers,
-                    "speakers_note": self._speakers_note(fallback_name) if speakers == "none" else "",
-                    "fallback_name": fallback_name,
+                    "speaker_lines": self._speaker_lines(
+                        bool(info.get("diarization")) and row["runs"] == "docker", fallback
+                    ),
                     # Delete: the bytes it frees, why it cannot be deleted now ("" when it can), and whether the model
                     # is the active one running in its container (dictation then needs the container).
                     "disk_bytes": disk_bytes,

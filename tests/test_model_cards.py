@@ -18,6 +18,9 @@ from nexusvox.config import Config
 from nexusvox.transcribers.local_parakeet import LocalParakeetTranscriber
 from nexusvox.transcription import model_download as md
 
+CPU_LINE = "Speaker detection on the CPU: with NexusVox Pro."
+DOCKER_LINE = "Speaker detection on an NVIDIA GPU: up to 4 people, with the Docker container."
+GPU_SERVER_LINE = "Speaker detection on an NVIDIA GPU: up to 4 people, on the GPU server."
 V3 = "parakeet-tdt-0.6b"
 ULTRA = "parakeet-tdt-0.6b-ultra"
 WHISPER = "whisper-large-v3-turbo"
@@ -98,7 +101,8 @@ def test_both_models_are_listed_with_size_and_ultra_is_not_downloaded(db, sessio
     assert (rows[V3]["active"], rows[V3]["state"], rows[V3]["size"]) == (True, "ready", "~670 MB")
     assert (rows[ULTRA]["active"], rows[ULTRA]["state"], rows[ULTRA]["size"]) == (False, "missing", "~670 MB")
     ultra = rows[ULTRA]  # device "cpu": no container either
-    assert (ultra["runs"], ultra["optional_container"], ultra["speakers"]) == ("local", False, "fallback")
+    assert (ultra["runs"], ultra["optional_container"]) == ("local", False)
+    assert ultra["speaker_lines"] == rows[V3]["speaker_lines"] == [CPU_LINE, DOCKER_LINE]  # v3's container is started
     assert rows[V3]["optional_container"] is False
 
 
@@ -106,9 +110,8 @@ def test_without_an_nvidia_gpu_a_source_run_promises_no_speaker_fallback(db, ses
     """`fallback_available` says yes from source; the container cannot start without a GPU."""
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     rows = _rows(_api(db, session_factory, _Engine(), model=V3, device="cpu"))
-    assert (rows[ULTRA]["speakers"], rows[V3]["speakers"]) == ("none", "none")
+    assert rows[ULTRA]["speaker_lines"] == rows[V3]["speaker_lines"] == [CPU_LINE]
     assert rows[ULTRA]["optional_container"] is False
-    assert rows[ULTRA]["speakers_note"] == "No speaker detection on this PC: it needs an NVIDIA GPU."
 
 
 def test_a_downloading_model_reports_progress_and_a_failed_one_its_error(db, session_factory, cpu_pc, monkeypatch):
@@ -143,7 +146,8 @@ def test_on_a_gpu_pc_without_its_container_ultra_runs_on_the_cpu_and_may_get_one
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     model = ULTRA if active else V3
     ultra = _rows(_api(db, session_factory, _Engine(model), model=model, device="auto"))[ULTRA]
-    assert (ultra["runs"], ultra["optional_container"], ultra["speakers"]) == ("local", True, "fallback")
+    assert (ultra["runs"], ultra["optional_container"]) == ("local", True)
+    assert ultra["speaker_lines"] == [CPU_LINE, DOCKER_LINE]
 
 
 @pytest.mark.parametrize("copy", [True, False])
@@ -153,7 +157,7 @@ def test_ultra_on_its_container_says_so_and_detects_speakers_itself(db, session_
     rows = _rows(_api(db, session_factory, engine, model=ULTRA, device="cuda"))
     ultra = rows[ULTRA]
     assert (ultra["runs"], ultra["backup"], ultra["optional_container"]) == ("docker", True, False)
-    assert (ultra["speakers"], ultra["state"]) == ("own", "ready" if copy else "missing")
+    assert (ultra["speaker_lines"], ultra["state"]) == ([CPU_LINE, DOCKER_LINE], "ready" if copy else "missing")
 
 
 def test_v3_on_its_container_says_nothing_about_ultras(db, session_factory, gpu_pc, monkeypatch):
@@ -176,12 +180,7 @@ def test_ultra_runs_on_the_cpu_on_a_gpu_pc_and_v3_there_has_a_backup_copy_to_dow
     rows = _rows(_api(db, session_factory, _Engine(ULTRA), model=ULTRA, device="auto"))
     assert (rows[ULTRA]["runs"], rows[ULTRA]["state"], rows[ULTRA]["hardware"]) == ("local", "missing", "gpu")
     # Its container fetches v3, but a switch to it with engine "auto" also wants the CPU copy for when it is down.
-    assert (rows[V3]["runs"], rows[V3]["backup"], rows[V3]["state"], rows[V3]["speakers"]) == (
-        "docker",
-        True,
-        "missing",
-        "own",
-    )
+    assert (rows[V3]["runs"], rows[V3]["backup"], rows[V3]["state"]) == ("docker", True, "missing")
 
 
 def _installed(monkeypatch, api, *, server: bool, pro: bool | None):
@@ -208,24 +207,27 @@ def test_the_installed_app_without_a_server_shows_v3_on_the_cpu_with_a_copy_to_d
 
 def test_a_v3_that_runs_on_the_cpu_for_lack_of_a_server_promises_no_speakers(db, session_factory, gpu_pc, monkeypatch):
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    monkeypatch.setattr("nexusvox.dashboard.api_models.fallback_available", lambda config, probe=None: False)
     api = _api(db, session_factory, _Engine(), model=V3, device="auto")
     _installed(monkeypatch, api, server=False, pro=None)
     rows = _rows(api)
-    assert (rows[V3]["runs"], rows[V3]["speakers"]) == ("local", "none")
+    assert (rows[V3]["runs"], rows[V3]["speaker_lines"]) == ("local", [CPU_LINE])
     assert rows[ULTRA]["optional_container"] is False  # the installed app ships no containers
 
 
 def test_the_installed_app_names_pro_not_docker(db, session_factory, patch_api, monkeypatch):
     patch_api("cuda_available", lambda: True)  # the real `fallback_available`: no server answers, so no fallback
-    from nexusvox.transcription.speaker_fallback import INSTALLED_APP_NOTICE, UNLICENSED_PRO_NOTICE
-
     _on_disk(monkeypatch, {V3: True, ULTRA: True})
     notes = {}
     for pro in (None, False, True):
         api = _api(db, session_factory, _Engine(), model=V3, device="auto")
         _installed(monkeypatch, api, server=False, pro=pro)
-        notes[pro] = _rows(api)[ULTRA]["speakers_note"]
-    assert notes == {None: INSTALLED_APP_NOTICE, False: UNLICENSED_PRO_NOTICE, True: ""}
+        notes[pro] = _rows(api)[ULTRA]["speaker_lines"]
+    assert notes == {
+        None: [CPU_LINE],
+        False: ["Speaker detection on the CPU: needs a valid NexusVox Pro licence."],
+        True: ["Speaker detection on the CPU: included in your NexusVox Pro."],  # no offer to someone who has it
+    }
 
 
 def test_the_cards_use_the_cached_server_probe(db, session_factory, monkeypatch, patch_api):
@@ -235,9 +237,36 @@ def test_the_cards_use_the_cached_server_probe(db, session_factory, monkeypatch,
     monkeypatch.setattr(
         "nexusvox.dashboard.api_models.fallback_available", lambda config, probe=None: seen.append(probe) or True
     )
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: True)  # only there a server is asked
     api = _api(db, session_factory, _Engine(), model=V3, device="cpu")
-    _rows(api)
+    rows = _rows(api)
     assert seen == [api._server_answers]  # once per list, and never the blocking `probe_server`
+    assert rows[V3]["speaker_lines"][-1] == GPU_SERVER_LINE
+
+
+@pytest.mark.parametrize(
+    ("kind", "frozen", "cuda", "server", "expected"),
+    [
+        ("installed, no GPU server", True, True, False, [CPU_LINE]),
+        ("installed, a GPU server answers", True, True, True, [CPU_LINE, GPU_SERVER_LINE]),
+        ("source, no NVIDIA GPU", False, False, False, [CPU_LINE]),
+        ("source with an NVIDIA GPU", False, True, False, [CPU_LINE, DOCKER_LINE]),
+    ],
+)
+def test_the_info_tells_speaker_detection_on_the_cpu_and_on_the_gpu_apart_on_every_kind_of_pc(
+    db, session_factory, monkeypatch, patch_api, kind, frozen, cuda, server, expected
+):
+    patch_api("cuda_available", lambda: cuda)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.is_frozen", lambda: frozen)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.is_frozen", lambda: frozen)
+    monkeypatch.setattr("nexusvox.transcription.speaker_fallback.cuda_available", lambda: cuda)
+    monkeypatch.setattr("nexusvox.dashboard.api_models.resolve_device", lambda d: "cpu")
+    _on_disk(monkeypatch, {V3: True, ULTRA: True})
+    for active in (V3, ULTRA):
+        api = _api(db, session_factory, _Engine(active), model=active, device="cpu")
+        monkeypatch.setattr(api, "_server_answers", lambda url, model_id: server)
+        for row in api.get_model_downloads():
+            assert row["speaker_lines"] == expected, (kind, active, row["id"])
 
 
 # ── Downloading Ultra while v3 stays active ─────────────────────────────────────────────────────
@@ -340,8 +369,7 @@ ULTRA_ROW = {
     "active": False,
     "optional_container": False,
     "container_error": None,
-    "speakers": "fallback",
-    "fallback_name": "Parakeet v3",
+    "speaker_lines": ["Speaker detection on the CPU: with NexusVox Pro."],
     "progress": None,
     "error": None,
     "offline": False,
@@ -353,8 +381,6 @@ V3_ROW = {
     "badge": "Previous version",
     "summary": "The earlier model, about 670 MB.",
     "recommended": False,
-    "speakers": "own",
-    "speakers_note": "",
 }
 SOURCE_GPU = {"docker_possible": True}  # a source install with an NVIDIA GPU: the only PC that names Docker
 
@@ -427,7 +453,6 @@ def test_docker_is_named_only_on_a_source_install_with_a_gpu():
     optional = {**ULTRA_ROW, "state": "ready", "optional_container": True, "container_error": "no memory"}
     on_gpu = _card({**optional, **SOURCE_GPU})
     assert "or on the GPU while its own Docker container runs (optional" in on_gpu["details"][0]
-    assert "run in that container, or else in Parakeet v3's container" in on_gpu["details"][1]
     assert on_gpu["problem"] == {
         "state": "down",
         "text": "✕ Its Docker container could not get ready and was stopped: no memory.",
@@ -443,11 +468,11 @@ def test_docker_is_named_only_on_a_source_install_with_a_gpu():
     "row",
     [
         {"runs": "local", "state": "missing"},  # installed or CPU-only PC: in-process
-        {"runs": "local", "state": "ready", "speakers": "none", "speakers_note": "Needs an NVIDIA GPU."},
-        {"runs": "docker", "state": "none", "backup": False, "speakers": "own"},  # installed, a GPU server answers
-        {"runs": "docker", "state": "missing", "backup": True, "speakers": "own"},
+        {"runs": "local", "state": "ready", "speaker_lines": [CPU_LINE]},
+        {"runs": "docker", "state": "none", "backup": False, "speaker_lines": [CPU_LINE, GPU_SERVER_LINE]},
+        {"runs": "docker", "state": "missing", "backup": True, "speaker_lines": [CPU_LINE, GPU_SERVER_LINE]},
         {"runs": "no_server", "state": "none"},
-        {"runs": "local", "state": "ready", "speakers": "fallback", "optional_container": True},
+        {"runs": "local", "state": "ready", "speaker_lines": [CPU_LINE, GPU_SERVER_LINE], "optional_container": True},
         # The installed app on an NVIDIA PC: a server answers and the CPU copy is on disk (Delete says what it costs).
         {"runs": "docker", "state": "ready", "backup": True, "delete_needs_docker": True, "disk_bytes": 670_000_000},
     ],
@@ -471,13 +496,11 @@ def test_no_server_keeps_one_plain_sentence_on_the_card_that_says_how_to_get_dic
 
 
 @needs_node
-def test_the_speaker_line_is_the_servers_note_and_goes_when_there_is_none():
-    note = "Speaker separation comes with NexusVox Pro; no labels."
-    base = {**ULTRA_ROW, "state": "ready", "speakers": "none"}
-    assert _card({**base, "speakers_note": note})["details"][1] == note
-    licensed = _card({**base, "speakers_note": ""})
-    assert len(licensed["details"]) == 2  # nothing to say: Pro asks for the speaker count itself
-    assert len(_card({**V3_ROW, "runs": "docker", "state": "none"})["details"]) == 2  # where, size: no speaker line
+def test_the_speaker_lines_are_the_servers_and_stand_between_where_it_runs_and_the_size():
+    got = _card({**ULTRA_ROW, **SOURCE_GPU, "state": "ready", "speaker_lines": [CPU_LINE, DOCKER_LINE]})
+    assert got["details"][1:3] == [CPU_LINE, DOCKER_LINE]
+    assert not any("run in" in line or "or else" in line for line in got["details"])
+    assert len(_card({**V3_ROW, "runs": "docker", "state": "none", "speaker_lines": []})["details"]) == 2
 
 
 @needs_node
@@ -489,7 +512,7 @@ def test_the_size_on_disk_is_behind_the_info_once_the_model_is_on_this_pc():
 def test_a_switch_that_ends_in_an_error_redraws_the_cards():
     branch = MODELS_JS[MODELS_JS.index('} else if (data.status === "error") {') :]
     branch = branch[: branch.index('} else if (data.status === "idle"')]
-    assert "loadModelSwitcher();" in branch
+    assert "refreshSpeechModels();" in branch
 
 
 # ── Names, the recommended model first, where Docker may be named ───────────────────────────────
@@ -563,7 +586,7 @@ def test_the_rows_say_whether_docker_may_be_named_on_the_three_kinds_of_pc(
     for row in api.get_model_downloads():
         assert row["docker_possible"] is docker, kind
         if not docker:
-            text = " ".join(str(row[key]) for key in ("badge", "summary", "speakers_note"))
+            text = " ".join([row["badge"], row["summary"], *row["speaker_lines"]])
             assert "Docker" not in text and "container" not in text, (kind, text)
 
 
@@ -769,3 +792,149 @@ def test_the_info_closes_on_escape_by_hover_or_focus_and_opens_again_only_when_b
     css = (STATIC / "style.css").read_text(encoding="utf-8")
     assert ".info-tip-text::before" in css  # the strip that bridges the gap to the button
     assert 'document.addEventListener("keydown", closeOnEscape)' in MODELS_JS  # Escape while only hovering
+
+
+# ── The cards follow what happens elsewhere on the page ─────────────────────────────────────────
+
+
+def _cards_script(body: str) -> str:
+    from test_dashboard_fixes_js import FAKE_DOM
+
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    pieces = [re.search(r"^function setStatus\(.*?^}\n", core, re.S | re.M).group(0)]
+    pieces += [
+        re.search(rf"^function {name}\(.*?^}}\n", MODELS_JS, re.S | re.M).group(0)
+        for name in (
+            "describeModelDownload",
+            "describeSpeed",
+            "describeModelFigures",
+            "describeModelStall",
+            "describeModelProgress",
+            "describeModelMove",
+            "describeModelWayOut",
+            "describeModelDiskSize",
+            "describeModelCard",
+            "mountModelCards",
+        )
+    ]
+    return (
+        FAKE_DOM.replace("const fetch =", "var fetch =")
+        + "const MODEL_DOWNLOAD_POLL_MS = 1000, MODEL_DOWNLOAD_RETRY_MAX_MS = 10000, MODEL_DELETE_RECHECK_MS = 3000;\n"
+        + 'function postSetting() {}\nlet modelSpecs = {};\nconst STATUS_STATES = ["ok", "warn", "down"];\n'
+        + "".join(pieces)
+        + body
+    )
+
+
+@needs_node
+def test_the_cards_report_a_finished_download_a_deletion_and_another_model_in_use():
+    from test_dashboard_fixes_js import run
+
+    ultra = {**ULTRA_ROW, "active": True, "disk_bytes": 0, "delete_blocked": "", "delete_needs_docker": False}
+    v3 = {**V3_ROW, "state": "ready", "disk_bytes": 670_000_000, "delete_blocked": "", "delete_needs_docker": False}
+    answers = [
+        [{**ultra, "state": "missing"}, v3],  # the page loaded before the setup's download
+        [{**ultra, "state": "downloading", "progress": 40}, v3],
+        [{**ultra, "state": "ready"}, v3],  # done: everything that shows the model follows
+        [{**ultra, "state": "ready"}, v3],  # nothing new
+        [{**ultra, "state": "ready", "active": False}, {**v3, "active": True}],  # switched elsewhere
+        [{**ultra, "state": "missing", "active": False}, {**v3, "active": True}],  # deleted
+    ]
+    script = _cards_script(
+        f"""
+    page([["cards"], ["model-download"], ["model-caution", "p"]]);
+    const answers = {json.dumps(answers)};
+    let next = 0;
+    fetch = async () => ({{ json: async () => answers[next++] }});
+    const changes = [];
+    const cards = mountModelCards(document.getElementById("cards"), {{ onChange: () => changes.push(next) }});
+    const state = () => document.getElementById("cards").children[0].children
+      .flatMap((c) => [c, ...c.children]).find((el) => el.className.includes("model-card-state")).textContent;
+    (async () => {{
+      const states = [];
+      for (let i = 0; i < answers.length; i++) {{ await cards.refresh(); states.push(state()); }}
+      out([changes, states]);
+    }})();
+    """
+    )
+    changes, states = run(script)
+    assert changes == [3, 5, 6]
+    assert states[0] == "In use · Not downloaded" and states[2] == "In use" and states[-1] == "Not downloaded"
+
+
+@needs_node
+def test_refreshing_the_speech_models_redraws_settings_and_the_home_tab_only_while_it_is_shown():
+    from test_dashboard_fixes_js import FAKE_DOM, run
+
+    script = (
+        FAKE_DOM
+        + re.search(r"^function refreshSpeechModels\(.*?^}\n", MODELS_JS, re.S | re.M).group(0)
+        + """
+    page([["tab-home", "section"]]);
+    const calls = [];
+    const modelSelect = { disabled: false };
+    const loadModelSwitcher = async () => calls.push("list, box and cards");
+    const settingsModelDownload = { refresh: () => calls.push("box") };
+    const modelCards = { refresh: () => calls.push("cards") };
+    const loadHomeStatus = () => calls.push("home status");
+    const refreshModelNote = () => calls.push("note");
+    const steps = [];
+    refreshSpeechModels(); steps.push(calls.splice(0));
+    document.getElementById("tab-home").classList.add("active");
+    refreshSpeechModels(); steps.push(calls.splice(0));
+    modelSelect.disabled = true;  // a switch runs: its own poll redraws the list at its end
+    refreshSpeechModels(); steps.push(calls.splice(0));
+    out(steps);
+    """
+    )
+    assert run(script) == [
+        ["list, box and cards"],
+        ["list, box and cards", "home status", "note"],
+        ["box", "cards", "home status", "note"],
+    ]
+
+
+def test_every_place_that_downloads_or_switches_refreshes_the_speech_models():
+    setup = (STATIC / "dashboard-setup.js").read_text(encoding="utf-8")
+    box = setup[setup.index("const setupModelDownload = mountModelDownload(") :][:500]
+    assert "refreshSpeechModels();" in box and 'd.state === "downloading"' in box  # once it has ended
+    assert "onChange: () => refreshSpeechModels()" in MODELS_JS
+    settings_box = MODELS_JS[MODELS_JS.index("const settingsModelDownload = mountModelDownload(") :][:200]
+    assert "refreshSpeechModels();" in settings_box
+    poll = MODELS_JS[MODELS_JS.index("function pollModelStatus") :][:2600]
+    assert poll.count("refreshSpeechModels();") == 3  # ready, error, idle
+    # Opening Settings > Models, as a page or with the tab, and looking at the page again.
+    assert 'if (id === "settings-card-models") refreshSpeechModels();' in MODELS_JS
+    core = (STATIC / "dashboard-core.js").read_text(encoding="utf-8")
+    assert 'typeof refreshSpeechModels === "function" && modelsPageIsOpen()' in core
+    assert 'document.addEventListener("visibilitychange"' in MODELS_JS[MODELS_JS.index("function modelsPageIsOpen") :]
+    # One switch poll at a time, also when the page is opened again during a download at start.
+    assert "if (modelStatusPoll === null && status &&" in MODELS_JS
+
+
+@needs_node
+def test_a_refresh_from_elsewhere_keeps_the_notes_word_that_the_switch_is_done():
+    from test_dashboard_fixes_js import run
+    from test_model_note import NOTE, NOTE_JS, page_script
+
+    script = (
+        page_script()
+        + NOTE_JS
+        + f"""
+    const loadHomeStatus = () => {{}}, loadModelSwitcher = async () => {{}}, refreshSpeechModels = () => {{}};
+    page([["model-note", "section"]]);
+    const host = document.getElementById("model-note");
+    const note = {json.dumps(NOTE)};
+    (async () => {{
+      const steps = [];
+      replies.set("/api/models/note", {{ ...note, state: "switching" }});
+      await loadModelNote();
+      replies.set("/api/models/note", {{ ...note, show: false, active: true }});
+      await loadModelNote(); steps.push(host.hidden);
+      refreshModelNote(); for (let i = 0; i < 20; i++) await null; steps.push(host.hidden);  // the cards' refresh
+      await loadModelNote(); steps.push(host.hidden);  // Home opened again
+      out(steps);
+    }})();
+    """
+    )
+    assert run(script) == [False, False, True]

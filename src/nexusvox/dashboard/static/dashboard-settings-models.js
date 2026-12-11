@@ -1068,14 +1068,7 @@ function describeModelCard(d) {
   } else {
     details.push("Runs on this PC's processor (CPU).");
   }
-  if (d.speakers === "fallback") {
-    const where = docker ? `${d.fallback_name}'s container` : `${d.fallback_name}'s GPU server`;
-    details.push(d.optional_container && docker
-      ? `Uploads and meetings with speaker detection run in that container, or else in ${where}.`
-      : `Uploads and meetings with speaker detection run in ${where} instead.`);
-  } else if (d.speakers === "none" && d.speakers_note) {
-    details.push(d.speakers_note);
-  }
+  details.push(...(d.speaker_lines || []));
   details.push(d.disk_bytes > 0
     ? `The copy on this PC takes ${describeModelDiskSize(d.disk_bytes)}.`
     : d.size ? `Download size: ${d.size}.` : "");
@@ -1132,15 +1125,16 @@ function describeModelCard(d) {
   };
 }
 
-// Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onReady(d)` when a model finished downloading.
-// `onMoved()` when a move to the way out (`way_out`) has ended.
-function mountModelCards(host, { onUse = () => {}, onReady = () => {}, onMoved = () => {} } = {}) {
+// Builds the cards inside `host`; `onUse(id)` runs on "Use this model", `onChange()` when a download has ended, a model
+// was deleted, another model is in use, or a move to the way out (`way_out`) has ended.
+function mountModelCards(host, { onUse = () => {}, onChange = () => {} } = {}) {
   const cards = new Map(); // model id -> its elements
   const covered = document.getElementById("model-download"); // the single-model box: the cards say the same
   let timer = null;
   let run = 0; // bumped by every refresh: only the newest one schedules the next poll
   let failures = 0;
   let lastStates = {};
+  let lastActive = null; // the id of the model in use
   let moving = false; // whether the app is on its way to the model a card offered instead of its own
 
   const add = (parent, tag, className) => {
@@ -1409,10 +1403,11 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {}, onMoved =
     else if (rows.some((d) => d.delete_busy)) timer = setTimeout(refresh, MODEL_DELETE_RECHECK_MS);
     const before = lastStates;
     lastStates = Object.fromEntries(rows.map((d) => [d.id, d.state]));
-    for (const d of rows) {
-      if (d.state === "ready" && before[d.id] && before[d.id] !== "ready") onReady(d);
-    }
-    if (wasMoving && !moving) onMoved(); // the app runs on another model now, or the move failed
+    const wasActive = lastActive;
+    lastActive = (rows.find((d) => d.active) || { id: "" }).id; // "": a model without a card
+    const settled = rows.some((d) => before[d.id] && before[d.id] !== d.state && d.state !== "downloading");
+    const switched = wasActive !== null && wasActive !== lastActive;
+    if (settled || switched || (wasMoving && !moving)) onChange();
   }
 
   return { refresh };
@@ -1420,19 +1415,47 @@ function mountModelCards(host, { onUse = () => {}, onReady = () => {}, onMoved =
 
 // ── Model Switcher ──────────────────────────────────────────────────
 const modelSelect = document.getElementById("model-select");
-// Settings > Models: a finished download redraws the list, so the model's "downloaded" mark follows.
 const settingsModelDownload = mountModelDownload(document.getElementById("model-download"), (d) => {
-  if (d.state === "ready") loadModelSwitcher();
+  if (d.state !== "downloading") refreshSpeechModels();
 });
 
-// Settings > Models: the Parakeet cards. A finished download redraws the list; "Use this model" is the select's own switch.
+// Settings > Models: the Parakeet cards. "Use this model" is the select's own switch.
 const modelCards = mountModelCards(document.getElementById("model-cards"), {
   onUse: (id) => {
     if (modelSelect.disabled) return; // a switch is running
     switchModel(id);
   },
-  onReady: () => loadModelSwitcher(),
-  onMoved: () => loadModelSwitcher(),
+  onChange: () => refreshSpeechModels(),
+});
+
+// Redraws whatever shows the speech models: the list, the download box and the cards of Settings > Models, and Home's
+// status line and note. It runs when a download ends or the model in use changes, wherever on the page that was
+// started (a card, the list, the first-run setup), when Settings > Models opens, and when the page is looked at again.
+function refreshSpeechModels() {
+  if (modelSelect.disabled) {
+    // A switch is running: its poll redraws the list when it is done.
+    settingsModelDownload.refresh();
+    modelCards.refresh();
+  } else {
+    loadModelSwitcher().catch((err) => console.error("Could not load the speech models:", err));
+  }
+  if (document.getElementById("tab-home").classList.contains("active")) {
+    loadHomeStatus(Promise.resolve());
+    refreshModelNote();
+  }
+}
+
+function modelsPageIsOpen() {
+  return document.getElementById("settings-card-models").classList.contains("active");
+}
+
+onSettingsPageOpen((id) => {
+  if (id === "settings-card-models") refreshSpeechModels();
+});
+
+document.addEventListener("visibilitychange", () => {
+  const shown = (id) => document.getElementById(id).classList.contains("active");
+  if (!document.hidden && (shown("tab-home") || (shown("tab-settings") && modelsPageIsOpen()))) refreshSpeechModels();
 });
 
 // " ✓ downloaded" or " · not downloaded (~670 MB)" for a model with a copy on this PC; nothing for the
@@ -1461,7 +1484,7 @@ async function loadModelSwitcher() {
   modelCards.refresh();
   // An in-process model (Parakeet on CPU) may still be downloading or loading from the start.
   const status = await fetch("/api/models/status").then((r) => r.json()).catch(() => null);
-  if (status && (status.status === "downloading" || status.status === "loading")) {
+  if (modelStatusPoll === null && status && (status.status === "downloading" || status.status === "loading")) {
     showModelStatus(status.note ? `${status.note}. ${STATUS_MESSAGES[status.status]}` : STATUS_MESSAGES[status.status]);
     pollModelStatus(current.model);
   }
@@ -1578,7 +1601,14 @@ const STATUS_MESSAGES = {
   error: "Switch failed.",
 };
 
+let modelStatusPoll = null; // one poll at a time: a newer one takes over
+
 function pollModelStatus(prevModel) {
+  clearInterval(modelStatusPoll);
+  const stop = () => {
+    clearInterval(interval);
+    if (modelStatusPoll === interval) modelStatusPoll = null;
+  };
   const interval = setInterval(async () => {
     try {
       const data = await fetch("/api/models/status").then((r) => r.json());
@@ -1587,35 +1617,34 @@ function pollModelStatus(prevModel) {
       showModelStatus(msg);
 
       if (data.status === "ready") {
-        clearInterval(interval);
+        stop();
         modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
         modelSelect.dataset.target = "";
         modelSelect.disabled = false;
-        // The switch downloaded the model: redraw the list so its mark follows.
-        loadModelSwitcher();
+        refreshSpeechModels(); // the switch may have downloaded the model, too
         hideModelStatusLater(data.note ? 5000 : 2000);
       } else if (data.status === "error") {
-        clearInterval(interval);
+        stop();
         modelSelect.dataset.target = "";
         showModelInSelect(prevModel);
         modelSelect.disabled = false;
         showModelStatus("Error: " + (data.error || "Unknown"));
         hideModelStatusLater(5000);
         // The config may name the new model already (its load failed): the page shows what the app really has.
-        loadModelSwitcher();
+        refreshSpeechModels();
       } else if (data.status === "idle" || data.status === "missing") {
         // Switch already completed or was no-op; "missing": the new model waits for its Download button
-        clearInterval(interval);
+        stop();
         modelSelect.dataset.prev = modelSelect.dataset.target || modelSelect.dataset.prev;
         modelSelect.dataset.target = "";
         modelSelect.disabled = false;
         showModelInSelect(modelSelect.dataset.prev); // the switch is done: the note names the new model
         hideModelStatus();
-        settingsModelDownload.refresh();
-        modelCards.refresh();
+        refreshSpeechModels();
       }
     } catch {
       // Network error during poll, keep trying
     }
   }, 2000);
+  modelStatusPoll = interval;
 }

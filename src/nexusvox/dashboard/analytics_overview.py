@@ -176,6 +176,7 @@ def _command_row_stats(session_factory: sessionmaker, start: str | None, end: st
     One query feeds both. Polish attempts (a `polish_status`, or a `[polish ...]` / `[extension ...]` label) are
     counted by their own card; every other `COMMAND_APP` row is a voice command. A command row is saved
     whether or not the command worked, so the count is of commands recognised, not of commands that succeeded.
+    Rows saved now are labelled `[command ...]`; they always carry a `polish_status`, which is what counts them.
 
     Polish rows from before `polish_status` existed carry only their label, and were saved only when the
     polish went through, so a `[polish] ...` or `[extension] ...` row without a status counts as applied or

@@ -12,8 +12,10 @@ import inspect
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from ..audio.capture import AudioCapture
+from ..audio.mic_repair import repair_leftover_mute
 from ..audio.remote_mic import RemoteAudioSource, RemoteMicServer
 from ..config import Config, resolve_device, save_config
 from ..dashboard import open_dashboard, running_dashboard_api
@@ -235,6 +237,10 @@ class NexusVoxApp(
             # Start menu or shortcut start: the user wants the window. Only the autostart stays in the tray.
             logger.info("Manual start: opening the dashboard")
             self._loop.run_in_executor(None, self._open_dashboard_logged)
+
+        # An earlier version may have been killed with the microphone muted (#485).
+        data_dir = Path(self._config.database.path).parent
+        await self._loop.run_in_executor(None, repair_leftover_mute, data_dir)
 
         llm_start_renewal(lambda: self._config.llm)  # keeps a loaded model loaded; loads nothing
         if self._config.cleanup.level != "off":

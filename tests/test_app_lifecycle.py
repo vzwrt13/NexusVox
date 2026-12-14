@@ -33,6 +33,7 @@ def _running_app(monkeypatch) -> tuple[NexusVoxApp, MagicMock]:
     """An app `run()` can start, without any real component; also the dashboard API its shutdown reports to."""
     api = MagicMock()
     patch_app(monkeypatch, "running_dashboard_api", lambda: api)
+    patch_app(monkeypatch, "repair_leftover_mute", lambda data_dir: None)  # never a real microphone
     app = NexusVoxApp.__new__(NexusVoxApp)
     app._config = Config()
     app._autostart = True  # the dashboard is not opened: no browser in a test
@@ -101,6 +102,19 @@ def _start_and_quit(monkeypatch, *, autostart: bool, setup_done: bool) -> MagicM
     app.run()
     thread.join(5)
     return opened
+
+
+def test_the_start_repairs_a_mute_left_in_the_data_folder(monkeypatch, tmp_path):
+    app, _ = _running_app(monkeypatch)
+    app._config.database.path = str(tmp_path / "nexusvox.db")
+    repaired = []
+    patch_app(monkeypatch, "repair_leftover_mute", repaired.append)
+    ready = threading.Event()
+    app._tray.start.side_effect = ready.set
+    thread = _quit_once(app, ready)
+    app.run()
+    thread.join(5)
+    assert repaired == [tmp_path]
 
 
 def test_a_manual_start_opens_the_dashboard(monkeypatch):

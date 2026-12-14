@@ -36,7 +36,7 @@ SENTENCE = "Hello world. This is a test of the frozen application."
 # The steps after the setup, in the order they run: the names `--only` takes.
 STEPS = (
     "decode", "speech", "tray", "dashboard", "parakeet",
-    "lingua", "sounddevice", "loopback", "pynput", "overlay", "whisper",
+    "lingua", "sounddevice", "mic_repair", "loopback", "pynput", "overlay", "whisper",
 )  # fmt: skip
 USAGE = (
     f"usage: NexusVox.exe --selftest <work-dir> [--download] [--only <step>[,<step>...]]\nsteps: {', '.join(STEPS)}\n"
@@ -311,6 +311,16 @@ def run(work: Path, download: bool, only: set[str] | None = None) -> NoReturn:
 
         record("sounddevice sees PortAudio", len(sounddevice.query_devices()) > 0, sounddevice.__version__)
 
+    def mic_repair() -> None:
+        # The calls of `audio/mic_repair.py`, without touching a microphone (CI has none).
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+
+        from nexusvox.system.com import ensure_com
+
+        ensure_com()
+        loaded = AudioUtilities.GetDeviceEnumerator() is not None and bool(IAudioEndpointVolume)
+        record("mic repair loads pycaw", loaded)
+
     def loopback() -> None:
         import pyaudiowpatch
 
@@ -334,6 +344,7 @@ def run(work: Path, download: bool, only: set[str] | None = None) -> NoReturn:
     for step_name, step in (
         ("lingua", lingua),
         ("sounddevice", portaudio),
+        ("mic_repair", mic_repair),
         ("loopback", loopback),
         ("pynput", hook),
     ):

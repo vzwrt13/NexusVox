@@ -22,8 +22,9 @@ def _settings_section() -> str:
 
 def test_settings_groups_in_order():
     titles = re.findall(r'<h4 class="nexus-section-title">([^<]+)</h4>', _settings_section())
-    top = [t for t in titles if t in ("Dictation", "Text &amp; Polish", "Vocabulary", "Models", "Meetings", "Privacy")]
-    assert top == ["Dictation", "Vocabulary", "Text &amp; Polish", "Models", "Meetings", "Privacy"]
+    names = ("Dictation", "Text &amp; Commands", "Vocabulary", "Models", "Meetings", "Privacy")
+    top = [t for t in titles if t in names]
+    assert top == ["Dictation", "Vocabulary", "Text &amp; Commands", "Models", "Meetings", "Privacy"]
 
 
 def test_advanced_is_the_last_page_and_holds_rare_options():
@@ -44,7 +45,7 @@ def test_llm_dropdown_lives_in_the_models_card():
     card = section[start : section.index("meeting-settings-card", start)]
     assert 'id="model-select"' in card and 'id="llm-model-select"' in card
     assert card.index('id="model-select"') < card.index('id="llm-model-select"')
-    assert "Language model (LLM)" in card and "Used by Cleanup, Polish and upload cleanup" in card
+    assert "Language model (LLM)" in card and "Used by Cleanup, Commands and upload cleanup" in card
     assert 'id="llm-model-input"' not in HTML
 
 
@@ -110,7 +111,7 @@ def test_sidebar_is_pinned_to_the_viewport_and_its_nav_scrolls():
     assert "margin-top: auto" in footer
 
 
-SECTIONS = ["Dictation", "Vocabulary", "Commands", "Text &amp; Polish", "Models", "Meetings", "Privacy", "Advanced"]
+SECTIONS = ["Dictation", "Vocabulary", "Commands", "Text &amp; Commands", "Models", "Meetings", "Privacy", "Advanced"]
 
 
 def test_nav_has_one_link_per_page_in_page_order():

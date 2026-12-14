@@ -39,9 +39,9 @@ mode = "hold"
 # NexusVox pasted last is pasted once more. Same key names as `key`; empty turns it off.
 # Also editable in the dashboard Settings tab.
 paste_key = "V"
-# Polish the selected text: select text, start a recording with the hotkey, tap this key
+# Text command key: select text, start a recording with the hotkey, tap this key
 # while every modifier is down (e.g. "P" -> Ctrl+Win+P) and say what to do ("make it
-# shorter", "mach es formeller") - or nothing for a general polish. The selection is
+# shorter", "mach es formeller") - or nothing for a general rewrite. The selection is
 # rewritten by the [llm] model and pasted over itself (Ctrl+Z in the app undoes it).
 # Empty (default) turns it off. Also editable in the dashboard Settings tab.
 polish_key = ""
@@ -211,7 +211,7 @@ service = "voice-assistant"
 timeout_s = 5.0
 
 [os_control]
-# Command recordings: press command_key as the last key of the voice hotkey chord ("Y" by
+# Voice command key: press it (command_key) as the last key of the voice hotkey chord ("Y" by
 # default, so Ctrl+Win+Y; "OEM_102" is the "<" key on a German keyboard) and that
 # recording is not typed - its transcript goes to a local TCP port as
 # `send <service> <text>`, for example to a window switcher that understands "focus 3".
@@ -246,16 +246,16 @@ timeout_s = 8.0
 mode = "visual"
 
 [llm]
-# The language model server polish uses. NexusVox does not ship a model: run Ollama
+# The language model server Commands and Cleanup use. NexusVox does not ship a model: run Ollama
 # (https://ollama.com, then `ollama pull gemma4:e4b`, or `gemma4:e2b` without a CUDA GPU) or any OpenAI-compatible server.
 # protocol: "ollama" (url without /v1; turns a reasoning model's thinking off) or
 # "openai" (url up to /v1, e.g. http://127.0.0.1:1234/v1 for LM Studio).
 # If the server is down or fails, the selection stays as it was (error beep).
 url = "http://127.0.0.1:11434"
 protocol = "ollama"
-# gemma4:e4b: ~4.6 GB VRAM, ~0.5 s per polish on an RTX 5070 Ti, keeps tone and language.
-# Mind the VRAM the speech model needs; bigger models (e.g. gemma4:12b, ~8 GB) polish better.
-# Not set: gemma4:e4b with a CUDA GPU, gemma4:e2b (smaller, ~2 s per polish on the CPU) without.
+# gemma4:e4b: ~4.6 GB VRAM, ~0.5 s per command on an RTX 5070 Ti, keeps tone and language.
+# Mind the VRAM the speech model needs; bigger models (e.g. gemma4:12b, ~8 GB) rewrite better.
+# Not set: gemma4:e4b with a CUDA GPU, gemma4:e2b (smaller, ~2 s per command on the CPU) without.
 # Setting it here or in the dashboard keeps your choice. `ollama pull` the model first.
 # model = "gemma4:e4b"
 # Sent as a Bearer token when set (cloud or protected servers). Leave empty for local ones.
@@ -294,7 +294,7 @@ api_key = ""
 # api_key = ""
 
 [cleanup]
-# Tidy every dictation through the [llm] model before it is typed (same model as polish).
+# Tidy every dictation through the [llm] model before it is typed (same model as Commands).
 # "off" (default), "light": removes fillers ("um", "äh"), false starts and repeated words and
 # fixes punctuation, keeps the wording; "medium": also grammar, slightly more concise.
 # Adds ~0.6 s per dictation with a CUDA GPU, about 2-6 s on the CPU (gemma4:e2b). The transcript is saved as spoken. A reply that
@@ -307,10 +307,10 @@ level = "off"
 # timeout_s = 3.0
 
 [polish]
-# Polish in terminals too (Windows Terminal, console, Git Bash, VS Code/Orca terminals).
-# A terminal does not report its selection, so polish copies it with Ctrl+C - which
+# Commands in terminals too (Windows Terminal, console, Git Bash, VS Code/Orca terminals).
+# A terminal does not report its selection, so a command copies it with Ctrl+C - which
 # interrupts the running program when nothing is selected - and the rewritten text is
-# pasted at the prompt, not over the selection. Off: polish plays the error beep there.
+# pasted at the prompt, not over the selection. Off: a command plays the error beep there.
 # Also switchable in the dashboard Settings tab.
 in_terminals = false
 

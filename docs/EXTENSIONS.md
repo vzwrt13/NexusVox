@@ -403,7 +403,7 @@ class AppModes(Extension):
 def on_selection_command(self, selection: str, command: str, app: ActiveApp) -> str | None: ...
 ```
 
-Runs on the polish key (`[hotkey].polish_key`): the user selects text, holds the hotkey, taps the polish key and
+Runs on the text command key (`[hotkey].polish_key`): the user selects text, holds the hotkey, taps the text command key and
 speaks a command. The core reads the selection (as for polish) and offers the selection and the spoken
 `command` (what was said, possibly empty) to the extensions in entry-point order. The first one that returns a
 string wins: the core pastes it over the selection, as polish does (Ctrl+Z in the app undoes it), saves the
@@ -567,7 +567,7 @@ class Snippets(Extension):
 def expand_instruction(self, instruction: str, app: ActiveApp) -> str | None: ...
 ```
 
-Runs on the polish key after the core has resolved the spoken words (a command phrase becomes the command's
+Runs on the text command key after the core has resolved the spoken words (a command phrase becomes the command's
 instruction; nothing said, with no default command, becomes the built-in default instruction) and before the language model is called. Return the instruction to
 send instead, or `None` to leave it. An extension can use it to expand a spoken trigger into a longer text.
 
@@ -588,7 +588,7 @@ send instead, or `None` to leave it. An extension can use it to expand a spoken 
 def polish_result(self, result: str, app: ActiveApp, model: str) -> str | None: ...
 ```
 
-Runs on the polish key after the language model has answered and before the core pastes the answer over the
+Runs on the text command key after the language model has answered and before the core pastes the answer over the
 selection. `result` is the model's answer without the whitespace around the selection (the core puts the selection's leading and trailing whitespace, such as a line's newline, back around whatever the extensions return), `app` the window the polish was started in and `model` the name of the
 model that produced it (the `[llm]` model of the polish task). Return the text to paste instead, or `None` to leave
 it. An extension can use it to put text in by code instead of trusting the model with it, for example to swap

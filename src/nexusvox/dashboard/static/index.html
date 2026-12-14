@@ -119,7 +119,7 @@
           <a class="settings-link active" href="#settings/dictation" data-page="dictation" data-card="settings-card-dictation" aria-current="page">Dictation</a>
           <a class="settings-link" href="#settings/vocabulary" data-page="vocabulary" data-card="settings-card-vocabulary">Vocabulary</a>
           <a class="settings-link" href="#settings/commands" data-page="commands" data-card="settings-card-commands">Commands</a>
-          <a class="settings-link" href="#settings/text-polish" data-page="text-polish" data-card="settings-card-text-polish">Text &amp; Polish</a>
+          <a class="settings-link" href="#settings/text-polish" data-page="text-polish" data-card="settings-card-text-polish">Text &amp; Commands</a>
           <a class="settings-link" href="#settings/models" data-page="models" data-card="settings-card-models">Models</a>
           <a class="settings-link" href="#settings/meetings" data-page="meetings" data-card="meeting-settings-card">Meetings</a>
           <a class="settings-link" href="#settings/privacy" data-page="privacy" data-card="settings-card-privacy">Privacy</a>
@@ -252,7 +252,7 @@
             <li>Say a command, for example <em>make shorter</em>. Words after it are added: <em>make shorter, and keep the numbers</em>.</li>
           </ol>
           <p id="commands-keys-hint" class="settings-hint status-line down" hidden></p>
-          <p class="settings-hint">Change the keys: the <a href="#settings/dictation">dictation hotkey</a> and the <a href="#settings/text-polish">polish key</a>.</p>
+          <p class="settings-hint">Change the keys: the <a href="#settings/dictation">dictation hotkey</a> and the <a href="#settings/text-polish">text command key</a>.</p>
         </div>
 
         <div class="settings-sub" id="commands-builtin" hidden>
@@ -266,7 +266,7 @@
         <div class="settings-sub">
           <div class="setting-info">
             <h3>Your Commands</h3>
-            <p>Say the phrase in the first box and the instruction in the second is applied to the selected text. Give a command more than one phrase with <code>/</code> between them (<code>make shorter / mach kürzer</code>); close spellings match. The default command applies when you tap the polish key without saying anything. Each change is saved when you leave the field.</p>
+            <p>Say the phrase in the first box and the instruction in the second is applied to the selected text. Give a command more than one phrase with <code>/</code> between them (<code>make shorter / mach kürzer</code>); close spellings match. The default command applies when you tap the text command key without saying anything. Each change is saved when you leave the field.</p>
           </div>
           <form id="command-form" class="commands-row commands-new">
             <input type="text" id="command-name" class="dict-input" placeholder="When I say, e.g. make shorter / mach kürzer" aria-label="When I say" maxlength="200" required>
@@ -280,7 +280,7 @@
       </div>
 
       <div class="settings-card" id="settings-card-text-polish">
-        <h4 class="nexus-section-title">Text &amp; Polish</h4>
+        <h4 class="nexus-section-title">Text &amp; Commands</h4>
         <p class="settings-hint" style="margin-top: 6px;">What happens to the words after you speak them: tidying, rewriting, translating and spoken formatting.</p>
 
         <div class="setting-row" style="margin-top: 16px;">
@@ -294,8 +294,8 @@
 
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
-            <h3>Polish Selected Text Key</h3>
-            <p>Select text, start a recording with the hotkey, tap this key and say what to do ("make it shorter", "mach es formeller") - or nothing for a general polish. A local language model rewrites the selection and pastes it over it; Ctrl+Z in the app undoes it.</p>
+            <h3>Text Command Key</h3>
+            <p>Select text, start a recording with the hotkey, tap this key and say what to do ("make it shorter", "mach es formeller") - or nothing for a general rewrite. A local language model rewrites the selection and pastes it over it; Ctrl+Z in the app undoes it.</p>
             <p id="polish-key-help" class="settings-hint"></p>
             <p id="llm-status" class="status-line"></p>
           </div>
@@ -422,9 +422,9 @@
         <div class="setting-row" style="margin-top: 16px;">
           <div class="setting-info">
             <h3 id="llm-model-title">Language model (LLM)</h3>
-            <p>Used by Cleanup, Polish and upload cleanup. Models that are not installed are greyed out with their download size; nothing downloads until you confirm it. It shares the GPU with the speech model - mind the VRAM.</p>
+            <p>Used by Cleanup, Commands and upload cleanup. Models that are not installed are greyed out with their download size; nothing downloads until you confirm it. It shares the GPU with the speech model - mind the VRAM.</p>
             <p id="llm-model-hint" class="settings-hint status-line" hidden></p>
-            <p id="llm-slow-hint" class="settings-hint status-line warn" hidden>Noticeable latency on this hardware: Cleanup and Polish are slower.</p>
+            <p id="llm-slow-hint" class="settings-hint status-line warn" hidden>Noticeable latency on this hardware: Cleanup and Commands are slower.</p>
             <button type="button" id="llm-pull-selected" class="btn btn-tint" hidden></button>
           </div>
           <select id="llm-model-select" class="select-input"></select>
@@ -442,7 +442,7 @@
           <div class="setting-row">
             <div class="setting-info">
               <h3>Use different models per task</h3>
-              <p>Off: the language model above does everything. On: a small, fast model cleans up your dictations, and the model above becomes the main model for everything else, such as Polish, uploaded files and extensions. Both stay loaded while NexusVox runs - mind the VRAM.</p>
+              <p>Off: the language model above does everything. On: a small, fast model cleans up your dictations, and the model above becomes the main model for everything else, such as Commands, uploaded files and extensions. Both stay loaded while NexusVox runs - mind the VRAM.</p>
             </div>
             <label class="toggle">
               <input type="checkbox" id="llm-per-task-toggle">
@@ -623,8 +623,8 @@
 
         <div class="setting-row" style="margin-top: 8px;">
           <div class="setting-info">
-            <h3>Polish In Terminals Too</h3>
-            <p>Terminals do not tell NexusVox what is selected, so polish copies the selection with Ctrl+C there - which interrupts the running program when nothing is selected. The rewritten text is pasted at the prompt, not over the selection. Off: polish plays the error beep in terminals.</p>
+            <h3>Commands In Terminals Too</h3>
+            <p>Terminals do not tell NexusVox what is selected, so a command copies the selection with Ctrl+C there - which interrupts the running program when nothing is selected. The rewritten text is pasted at the prompt, not over the selection. Off: a command plays the error beep in terminals.</p>
           </div>
           <label class="toggle">
             <input type="checkbox" id="polish-terminals-toggle">
@@ -844,7 +844,7 @@
         </div>
         <div class="stat-card">
           <span class="stat-value" id="stat-polished">--</span>
-          <span class="stat-label" id="stat-polished-label">Polished</span>
+          <span class="stat-label" id="stat-polished-label">Commands Applied</span>
         </div>
         <div class="stat-card">
           <span class="stat-value" id="stat-commands">--</span>
@@ -926,7 +926,7 @@
         </div>
         <div class="chart-card wide">
           <h3>Speed by model</h3>
-          <p class="hint">Language model passes (cleanup and polish) from your stored dictations: how long the
+          <p class="hint">Language model passes (cleanup and commands) from your stored dictations: how long the
             model took and how often it ran out of time. Dictations from before this was stored are not counted.</p>
           <div class="table-wrap">
             <table class="model-table">

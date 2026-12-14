@@ -317,9 +317,8 @@ class TranscriptionCycle:
                 # Hold and Toggle: audio runs from the first moment, but the tray, the chime and the overlay
                 # wait a moment, so a longer shortcut that starts with the chord (Ctrl+Win+Alt+letter,
                 # Ctrl+Win+Arrow) is discarded before anything shows. Counted from the key press, so the
-                # connection and the microphone opening already used up part of the wait. (The mic guard
-                # mutes at the press and is released again by the discard.) The wait never drops below
-                # START_CUE_MIN_WAIT_S, even when the connection already used up the delay.
+                # connection and the microphone opening already used up part of the wait. The wait never drops
+                # below START_CUE_MIN_WAIT_S, even when the connection already used up the delay.
                 wait_s = max(START_CUE_MIN_WAIT_S, START_CUE_DELAY_S - (time.monotonic() - self._press_time))
                 cue_timer = loop.call_later(wait_s, show_start_cue)
             if not remote:
@@ -348,8 +347,6 @@ class TranscriptionCycle:
                 mark, cancelled, stop_at = (None, False, None) if remote else (self._hotkey.mark, False, None)
                 if not remote:
                     self._hotkey.cancel()
-                    if self._mic_guard is not None:
-                        self._mic_guard.release_async()
             recording_stopped = True
             if cue_timer is not None:
                 cue_timer.cancel()
@@ -575,8 +572,8 @@ class TranscriptionCycle:
                 self._cue(None, ERROR)
             if not recording_stopped and not remote:
                 # The recording this intent belonged to is gone. Without this, toggle
-                # mode would treat the next press as "stop" (and keep the mic guard
-                # muted); hold mode would queue a stale stop that skips the next cycle.
+                # mode would treat the next press as "stop"; hold mode would queue a
+                # stale stop that skips the next cycle.
                 self._hotkey.cancel()
             if not remote:
                 # `_hotkey.command` may still describe the last hotkey recording.
@@ -585,18 +582,13 @@ class TranscriptionCycle:
             if cue_timer is not None:
                 cue_timer.cancel()
             await end_take(time.monotonic())  # a take that died before its stop is stored too
-            # Key-up already queued a release; this covers a cycle that died mid-hold.
-            # Skip it while the hotkey is held again: the user may already be in the
-            # next dictation (pressed during transcription), and its hold must stand.
-            if self._mic_guard is not None and not self._hotkey.active:
-                self._mic_guard.release_async()
             if self._overlay is not None and not remote:
                 if not self._hotkey.active:
                     self._overlay.show("done")  # the text is typed (or nothing was); an error stays its moment
                 elif self._shows_overlay():
                     # Held again: the next take starts when its connection is up, but the user is speaking now.
                     self._overlay.show(RECORDING)
-            await hang_up()  # last, after the mic guard: a server that hangs here must not keep apps muted
+            await hang_up()  # last: a server that hangs here must not hold back the tray and the overlay
 
     def _paste(self, text: str, delay_ms: int, press_enter: bool) -> tuple[float, str | None]:
         """Type the text at the cursor (runs in the executor); also the process name of the app it lands in.

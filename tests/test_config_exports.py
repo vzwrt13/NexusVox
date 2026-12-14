@@ -15,7 +15,7 @@ EXPORTED = """
     ExperimentalConfig FEEDBACK_MODES FeedbackConfig HOTKEY_KEY_VKS HOTKEY_MODES HOTKEY_MODIFIERS HotkeyConfig
     InferenceConfig LEGACY_HOTKEY_MODIFIERS LEGACY_MEETING_KEY LEGACY_MEETING_MODIFIERS LLM_E4B_MIN_VRAM_GB
     LLM_MODEL_CPU LLM_PROTOCOLS LOG_LEVELS LearnFromEditsConfig LlmConfig MAX_SPEAKER_LABEL_CHARS MODEL_REGISTRY
-    MeetingConfig MicGuardConfig OSCommandsConfig OsControlConfig Path PolishConfig RemoteMicConfig SupportConfig
+    MeetingConfig OSCommandsConfig OsControlConfig Path PolishConfig RemoteMicConfig SupportConfig
     TranslatorConfig VoiceCommandsConfig _DEFAULT_STRUCTURAL _DEFAULT_SYMBOLS _MEETING_HOTKEY_FALLBACKS
     _REMOVED_MODEL_URLS _WARNED_REMOVED_MODELS _cleanup_config _config_lock _experimental_flag _feedback_form_url
     _llm_model _log_level _max_recording_s _own_voice_label _polish_key _vram_gb _vram_probed annotations

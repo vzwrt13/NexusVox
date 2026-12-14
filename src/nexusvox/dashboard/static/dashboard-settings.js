@@ -3,7 +3,6 @@
 // ── Settings ─────────────────────────────────────────────────────────
 const translateToggle = document.getElementById("translate-toggle");
 const hotkeyModeSelect = document.getElementById("hotkey-mode-select");
-const micGuardToggle = document.getElementById("mic-guard-toggle");
 const storeAudioToggle = document.getElementById("store-audio-toggle");
 const reviewTabButton = document.getElementById("review-tab-button");
 const storedAudioSummary = document.getElementById("stored-audio-summary");
@@ -228,7 +227,6 @@ async function loadTranslatorStatus() {
     );
   }
 }
-micGuardToggle.addEventListener("change", () => postSetting("/api/settings/mic-guard", { enabled: micGuardToggle.checked }));
 // The Review tab plays stored audio, so it shows while storing is on or some audio is left (the server says which).
 function applyReviewTab(show) {
   reviewTabButton.hidden = !show;
@@ -705,7 +703,6 @@ async function loadSettings() {
   cleanupLevelSelect.value = s.cleanup_level;
   feedbackModeSelect.value = s.feedback_mode;
   loadLlmStatus();
-  micGuardToggle.checked = s.mic_guard_enabled;
   storeAudioToggle.checked = s.store_audio;
   logFullTextToggle.checked = s.log_full_text;
   showPipToggle.checked = s.show_pip;

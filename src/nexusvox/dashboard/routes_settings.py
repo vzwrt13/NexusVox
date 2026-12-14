@@ -142,11 +142,6 @@ def register(app: Flask, api: DashboardAPI) -> None:
     def get_llm_status():
         return jsonify(api.get_llm_status())
 
-    @app.route("/api/settings/mic-guard", methods=["POST"])
-    def set_mic_guard():
-        data = _json_object()
-        return jsonify(api.set_mic_guard_enabled(_switch(data, False)))
-
     @app.route("/api/settings/log-full-text", methods=["POST"])
     def set_log_full_text():
         data = _json_object()

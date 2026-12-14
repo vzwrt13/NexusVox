@@ -321,7 +321,6 @@ NexusVox/
     │   └── records.py          # Saved rows, audio files and statistics
     ├── audio/
     │   ├── capture.py          # Microphone capture (16kHz PCM16)
-    │   ├── mic_guard.py        # Mutes other apps' capture sessions while recording
     │   ├── remote_mic.py       # Phone microphone over WebSocket
     │   └── state.py            # Which audio streams are open
     ├── dictation/

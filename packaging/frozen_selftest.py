@@ -36,7 +36,7 @@ SENTENCE = "Hello world. This is a test of the frozen application."
 # The steps after the setup, in the order they run: the names `--only` takes.
 STEPS = (
     "decode", "speech", "tray", "dashboard", "parakeet",
-    "lingua", "sounddevice", "mic_guard", "loopback", "pynput", "overlay", "whisper",
+    "lingua", "sounddevice", "loopback", "pynput", "overlay", "whisper",
 )  # fmt: skip
 USAGE = (
     f"usage: NexusVox.exe --selftest <work-dir> [--download] [--only <step>[,<step>...]]\nsteps: {', '.join(STEPS)}\n"
@@ -311,11 +311,6 @@ def run(work: Path, download: bool, only: set[str] | None = None) -> NoReturn:
 
         record("sounddevice sees PortAudio", len(sounddevice.query_devices()) > 0, sounddevice.__version__)
 
-    def wasapi_sessions() -> None:
-        from nexusvox.audio.mic_guard import enumerate_capture_sessions
-
-        record("mic guard enumerates WASAPI sessions", isinstance(enumerate_capture_sessions(), list))
-
     def loopback() -> None:
         import pyaudiowpatch
 
@@ -339,7 +334,6 @@ def run(work: Path, download: bool, only: set[str] | None = None) -> NoReturn:
     for step_name, step in (
         ("lingua", lingua),
         ("sounddevice", portaudio),
-        ("mic_guard", wasapi_sessions),
         ("loopback", loopback),
         ("pynput", hook),
     ):

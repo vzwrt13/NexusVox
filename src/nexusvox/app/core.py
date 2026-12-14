@@ -12,10 +12,8 @@ import inspect
 import threading
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 from ..audio.capture import AudioCapture
-from ..audio.mic_guard import MicGuard, create_mic_guard
 from ..audio.remote_mic import RemoteAudioSource, RemoteMicServer
 from ..config import Config, resolve_device, save_config
 from ..dashboard import open_dashboard, running_dashboard_api
@@ -119,15 +117,6 @@ class NexusVoxApp(
         self._meeting_hotkey = MeetingHotkey(config.meeting, self._on_meeting_hotkey)
         self._meeting_toggle_lock = threading.Lock()
 
-        # Mutes other apps' microphone sessions while the hotkey is held. Always built
-        # (None only when pycaw is missing); `[mic_guard].enabled` is checked per hold so
-        # the dashboard toggle is live. Release is unconditional and idempotent.
-        self._mic_guard: MicGuard | None = create_mic_guard(
-            Path(config.database.path).parent,
-            watchdog_s=config.mic_guard.watchdog_s,
-            still_held=self._hotkey.still_recording,
-        )
-
         self._tray = SystemTray(
             on_quit=self._on_quit,
             on_toggle_translate=self._toggle_translate,
@@ -222,8 +211,7 @@ class NexusVoxApp(
         except asyncio.CancelledError:
             logger.info("Quit requested")
         finally:
-            # Also after a crash of `_serve`: other apps' microphones are unmuted and an open meeting's
-            # WAV files are finalized either way.
+            # Also after a crash of `_serve`: an open meeting's WAV files are finalized either way.
             await self._shutdown()
 
     async def _serve(self) -> None:
@@ -247,14 +235,6 @@ class NexusVoxApp(
             # Start menu or shortcut start: the user wants the window. Only the autostart stays in the tray.
             logger.info("Manual start: opening the dashboard")
             self._loop.run_in_executor(None, self._open_dashboard_logged)
-
-        if self._mic_guard is not None:
-            # Repair what a killed previous run left muted, even if the guard has been
-            # switched off since. The warm-up (one-off COM wrapper cost, otherwise paid
-            # on the first key-down) is only worth it while the guard is enabled.
-            await self._loop.run_in_executor(None, self._mic_guard.restore_leftovers)
-            if self._config.mic_guard.enabled:
-                await self._loop.run_in_executor(None, self._mic_guard.warm_up)
 
         llm_start_renewal(lambda: self._config.llm)  # keeps a loaded model loaded; loads nothing
         if self._config.cleanup.level != "off":
@@ -311,9 +291,8 @@ class NexusVoxApp(
     async def _shutdown(self) -> None:
         """Clean up all components.
 
-        The hotkey hook goes first, so no press can mute other apps again, then the mic guard is released;
-        it is released once more as the last step, after a hold the hook queued just before it stopped.
-        Each step is guarded: one that fails (or a second cancel) is logged and the rest still run.
+        The hotkey hook goes first, so no press starts a recording during the shutdown. Each step is guarded:
+        one that fails (or a second cancel) is logged and the rest still run.
         """
         logger.info("Shutting down...")
         loop = asyncio.get_running_loop()
@@ -324,8 +303,6 @@ class NexusVoxApp(
                 api.shutdown_meeting()
 
         await self._shutdown_step("hotkey", self._hotkey.stop)
-        if self._mic_guard is not None:
-            await self._shutdown_step("mic guard", self._mic_guard.release)
         await self._shutdown_step("meeting hotkey", self._meeting_hotkey.stop)
         await self._shutdown_step("meeting", close_meeting)
         await self._shutdown_step("tray", self._tray.stop)
@@ -341,15 +318,13 @@ class NexusVoxApp(
         # The model stays loaded while the app runs (renewed hourly); give its memory back on quit.
         await self._shutdown_step("LLM renewal", llm_stop_renewal)
         await self._shutdown_step("LLM unload", lambda: loop.run_in_executor(None, llm_unload_all, self._config.llm))
-        if self._mic_guard is not None:
-            await self._shutdown_step("mic guard", self._mic_guard.release)  # idempotent: usually nothing left
 
     @staticmethod
     async def _shutdown_step(name: str, step: Callable[[], object]) -> None:
         """Run one shutdown step (plain or awaitable); a failure or a cancel is logged, never raised.
 
         A cancel lands here when the main task is cancelled again during the shutdown; the remaining steps
-        (the meeting's WAV files, the mic guard) matter more than ending at once.
+        (the meeting's WAV files) matter more than ending at once.
         """
         try:
             result = step()

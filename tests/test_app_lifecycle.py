@@ -44,7 +44,6 @@ def _running_app(monkeypatch) -> tuple[NexusVoxApp, MagicMock]:
     app._audio = MagicMock()
     app._edit_watcher = MagicMock()
     app._stats_pool = MagicMock()
-    app._mic_guard = None
     app._remote_mic = None
     app._remote_recording = False
     app._transcriber_lock = asyncio.Lock()
@@ -182,17 +181,16 @@ def test_a_crash_of_the_main_loop_still_runs_the_shutdown(monkeypatch):
     _assert_shut_down(app, api)
 
 
-def test_the_shutdown_stops_the_hook_then_releases_the_mic_guard_and_survives_a_failing_step(monkeypatch):
+def test_the_shutdown_stops_the_hook_first_and_survives_a_failing_step(monkeypatch):
     app, api = _running_app(monkeypatch)
     steps = []
-    app._mic_guard = MagicMock()
-    app._mic_guard.release.side_effect = lambda: steps.append("mic guard")
 
     def broken_hotkey_stop():
         steps.append("hotkey")
         raise RuntimeError("hook already gone")
 
     app._hotkey.stop.side_effect = broken_hotkey_stop
+    app._meeting_hotkey.stop.side_effect = lambda: steps.append("meeting hotkey")
     loop_thread = []
     app._stats_pool.shutdown.side_effect = lambda **_kw: loop_thread.append(threading.get_ident())
 
@@ -201,8 +199,7 @@ def test_the_shutdown_stops_the_hook_then_releases_the_mic_guard_and_survives_a_
         await app._shutdown()
 
     asyncio.run(scenario())
-    # No press can mute again once the hook is gone; the last step releases a hold it queued before.
-    assert steps == ["hotkey", "mic guard", "mic guard"]
+    assert steps == ["hotkey", "meeting hotkey"]  # no press starts a recording once the hook is gone
     _assert_shut_down(app, api)  # every later step still ran
     assert loop_thread[0] != loop_thread[1]  # a locked database never holds the loop
 
@@ -430,7 +427,6 @@ def _take_app(monkeypatch, *, stop_info, press_time=100.0) -> NexusVoxApp:
     app._overlay = None
     app._press_time = press_time
     app._tray = MagicMock()
-    app._mic_guard = None
     app._audio = MagicMock()
     app._stream_audio = AsyncMock(return_value=bytearray(b"\x01\x00"))
     app._polish_selection = AsyncMock()

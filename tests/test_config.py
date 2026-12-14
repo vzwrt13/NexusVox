@@ -1222,7 +1222,6 @@ _SWITCHES = [
     ("assistant", "enabled", lambda c: c.assistant.enabled, False),
     ("os_control", "enabled", lambda c: c.os_control.enabled, False),
     ("translator", "enabled", lambda c: c.translator.enabled, False),
-    ("mic_guard", "enabled", lambda c: c.mic_guard.enabled, False),
     ("os_commands", "enabled", lambda c: c.os_commands.enabled, False),
     ("learn_from_edits", "enabled", lambda c: c.learn_from_edits.enabled, False),
     ("polish", "in_terminals", lambda c: c.polish.in_terminals, False),
@@ -1260,7 +1259,6 @@ def test_a_bad_number_falls_back_to_the_default_with_a_warning(tmp_path, caplog)
         '[assistant]\nport = "49730a"\ntimeout_s = "60s"\n'
         "[os_control]\nport = 70000\ntimeout_s = -1\n"
         "[translator]\ntimeout_s = inf\n"
-        '[mic_guard]\nwatchdog_s = "soon"\n'
         "[learn_from_edits]\nwindow_s = true\n"
         "[remote_mic]\nport = 0\n"
         '[llm]\ntimeout_s = "slow"\n'
@@ -1273,7 +1271,6 @@ def test_a_bad_number_falls_back_to_the_default_with_a_warning(tmp_path, caplog)
     assert (cfg.assistant.port, cfg.assistant.timeout_s) == (49730, 5.0)
     assert (cfg.os_control.port, cfg.os_control.timeout_s) == (49730, 5.0)
     assert cfg.translator.timeout_s == 8.0
-    assert cfg.mic_guard.watchdog_s == 30.0
     assert cfg.learn_from_edits.window_s == 20.0
     assert cfg.remote_mic.port == 47393
     assert cfg.llm.timeout_s == LlmConfig.timeout_s
@@ -1302,16 +1299,16 @@ def test_a_port_with_a_fraction_is_refused_not_cut(tmp_path, caplog, raw):
 
 
 def test_a_wait_longer_than_the_platform_can_sleep_is_refused(tmp_path):
-    """`threading.Timer(1e10, ...)` raises OverflowError in its thread: the mic watchdog would never fire."""
+    """`threading.Timer(1e10, ...)` raises OverflowError in its thread: the timer would never fire."""
     import threading
 
     path = tmp_path / "config.toml"
-    path.write_text("[mic_guard]\nwatchdog_s = 1e10\n[learn_from_edits]\nwindow_s = 1e10\n[llm]\ntimeout_s = 1e10\n")
+    path.write_text("[learn_from_edits]\nwindow_s = 1e10\n[llm]\ntimeout_s = 1e10\n")
     cfg = load_config(path)
-    assert (cfg.mic_guard.watchdog_s, cfg.learn_from_edits.window_s) == (30.0, 20.0)
+    assert cfg.learn_from_edits.window_s == 20.0
     assert cfg.llm.timeout_s == LlmConfig.timeout_s
-    path.write_text(f"[mic_guard]\nwatchdog_s = {threading.TIMEOUT_MAX / 2}\n")
-    assert load_config(path).mic_guard.watchdog_s == threading.TIMEOUT_MAX / 2
+    path.write_text(f"[learn_from_edits]\nwindow_s = {threading.TIMEOUT_MAX / 2}\n")
+    assert load_config(path).learn_from_edits.window_s == threading.TIMEOUT_MAX / 2
 
 
 def test_a_bad_cleanup_timeout_falls_back_to_the_hardware_default(tmp_path, monkeypatch):
@@ -1325,9 +1322,9 @@ def test_a_bad_cleanup_timeout_falls_back_to_the_hardware_default(tmp_path, monk
 
 def test_numbers_written_as_text_or_whole_are_still_read(tmp_path):
     path = tmp_path / "config.toml"
-    path.write_text('[assistant]\nport = "49731"\ntimeout_s = 2\n[mic_guard]\nwatchdog_s = 0\n')
+    path.write_text('[assistant]\nport = "49731"\ntimeout_s = 2\n')
     cfg = load_config(path)
-    assert (cfg.assistant.port, cfg.assistant.timeout_s, cfg.mic_guard.watchdog_s) == (49731, 2.0, 0.0)
+    assert (cfg.assistant.port, cfg.assistant.timeout_s) == (49731, 2.0)
 
 
 @pytest.mark.parametrize("raw", ["0", "-5", "inf", "nan", '"60s"', "true"])
@@ -1508,3 +1505,18 @@ def test_the_git_revision_is_logged_from_a_thread_in_a_checkout(monkeypatch):
     monkeypatch.setattr(entry.threading, "Thread", FakeThread)
     entry._log_code_revision()
     assert started and started[0]["daemon"] is True
+
+
+def test_a_config_that_still_has_the_removed_mic_guard_section_loads(tmp_path, caplog):
+    """The mic guard is gone (#485). A config written by an older version loads as if the section were not there,
+    whatever it holds, and the next save drops it."""
+    path = tmp_path / "config.toml"
+    path.write_text('[mic_guard]\nenabled = true\nwatchdog_s = "soon"\n[audio]\nsample_rate = 8000\n')
+    with caplog.at_level("WARNING", logger="nexusvox.config"):
+        cfg = load_config(path)
+
+    assert cfg.audio.sample_rate == 8000
+    assert not hasattr(cfg, "mic_guard")
+    assert not any("mic_guard" in record.getMessage() for record in caplog.records)
+    save_config(cfg, path)
+    assert "mic_guard" not in path.read_text(encoding="utf-8")

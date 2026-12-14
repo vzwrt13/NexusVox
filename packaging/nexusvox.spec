@@ -23,7 +23,6 @@ for package in (
     "ctranslate2",
     "av",  # PyAV decodes audio in faster-whisper; its Cython submodules are imported lazily
     "lingua",
-    "pycaw",
     "comtypes",
     "pyaudiowpatch",
     "sounddevice",

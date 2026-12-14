@@ -58,7 +58,6 @@ dependencies = [
     # results are what transcribers/local_parakeet.py reads.
     "onnx-asr>=0.12,<0.13",
     "onnxruntime>=1.22,<2",
-    "pycaw>=20240210; sys_platform=='win32'",
     "comtypes>=1.4; sys_platform=='win32'",
     # WASAPI loopback (system audio) for meetings/recorder.py
     "PyAudioWPatch>=0.2.12.7; sys_platform=='win32'",

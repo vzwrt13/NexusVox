@@ -409,8 +409,8 @@ def test_only_without_its_list_is_a_usage_error(argv, tmp_path, monkeypatch):
 def test_only_takes_the_listed_steps(monkeypatch):
     seen = []
     monkeypatch.setattr(selftest, "run", lambda work, download, only: seen.append((download, only)))
-    selftest.main(["NexusVox.exe", "--selftest", "work", "--only", "tray,mic_guard", "--download"])
-    assert seen == [(True, {"tray", "mic_guard"})]
+    selftest.main(["NexusVox.exe", "--selftest", "work", "--only", "tray,loopback", "--download"])
+    assert seen == [(True, {"tray", "loopback"})]
 
 
 def test_the_notices_carry_a_written_source_offer_naming_the_lgpl_libraries(tmp_path):

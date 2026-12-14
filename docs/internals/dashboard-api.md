@@ -16,7 +16,6 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | GET | `/api/setup/mic-level` | `{level}` 0..1 (dB scale) of the chosen microphone, the loudest chunk since the last read, or `{level: 0, error}`. The first read opens an input stream; it closes by itself 3 s after the last read |
 | POST | `/api/setup/mic-level/stop` | Closes the level stream at once |
 | POST | `/api/setup/complete` | Finished or skipped: sets `[general].setup_done` to true and returns the settings |
-| POST | `/api/settings/mic-guard` | Toggle muting other apps' microphone sessions while recording |
 | POST | `/api/settings/show-pip` | Toggle Pip, the dashboard mascot, and his speech bubbles `{enabled}` (`[general].show_pip`, live) |
 | POST | `/api/settings/log-full-text` | Toggle full dictated text in the file log `{enabled}` (`[general].log_full_text`, live) |
 | POST | `/api/feedback/preview` | The report the Feedback tab would send, as text: `{kind, message, include_log}` -> `{ok, preview, log_included}`; sends nothing; the reply has a `token` for this report. Errors (`{error, message}`): 400 `invalid` (unknown kind, message under 3 characters), 413 `too_large` (message over 5,000), 404 `disabled` (`[support].feedback_form_url` empty, not https, or not on `nexusvox.app`) |

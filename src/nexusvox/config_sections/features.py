@@ -1,4 +1,4 @@
-"""`[os_commands]`, `[experimental]`, `[mic_guard]`, `[feedback]` and `[learn_from_edits]`: optional app features."""
+"""`[os_commands]`, `[experimental]`, `[feedback]` and `[learn_from_edits]`: optional app features."""
 
 from __future__ import annotations
 
@@ -23,17 +23,6 @@ class ExperimentalConfig:
     os_commands: bool = False
     flag_command: bool = False
     dev_tab: bool = False
-
-
-@dataclass
-class MicGuardConfig:
-    """Mute every other app's microphone session (Discord, Teams, browser calls) while
-    push-to-talk is held, and put each back the way it was on release. Per-session
-    WASAPI mute, never the device. `watchdog_s` restores the microphones if no key-up
-    is ever seen while the keys are no longer physically down."""
-
-    enabled: bool = False
-    watchdog_s: float = 30.0
 
 
 FEEDBACK_MODES = ("sound", "visual", "both")

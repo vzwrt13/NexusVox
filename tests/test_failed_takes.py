@@ -242,7 +242,6 @@ def _app(monkeypatch, tmp_path, *, store_audio=True):
     app._overlay = None
     app._press_time = time.monotonic()
     app._tray = MagicMock()
-    app._mic_guard = None
     app._audio = MagicMock()
     app._audio.start.side_effect = lambda: app._record_stop_event.set()
     app._audio.chunks = lambda: _chunks(PCM)

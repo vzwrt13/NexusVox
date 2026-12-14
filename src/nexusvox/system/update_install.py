@@ -17,8 +17,7 @@ did not ask for). Then, in this order:
    `packaging/nexusvox.iss`) and the app's own files are in use, then runs the installer with ``/SILENT /SP-
    /NORESTART`` (a progress window, no wizard pages; per-user, no admin; the earlier folder and tasks are kept),
    deletes it and starts NexusVox again. Settings, history and recordings live outside the program folder and stay.
-4. **Quit** the app the normal way (the tray's Quit), so a meeting is finalized and other apps' microphones are
-   unmuted before the files are replaced.
+4. **Quit** the app the normal way (the tray's Quit), so a meeting is finalized before the files are replaced.
 
 Only the installed app offers this (`paths.is_frozen`): a run from source has no installed copy to replace.
 """

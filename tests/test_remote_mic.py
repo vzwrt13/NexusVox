@@ -253,7 +253,6 @@ def _app(*, hotkey_active: bool = False) -> "NexusVoxApp":
     app._config = Config()
     app._loop = MagicMock()
     app._hotkey = MagicMock(active=hotkey_active, command=True)
-    app._mic_guard = MagicMock()
     app._remote_audio = RemoteAudioSource()
     app._remote_recording = False
     app._remote_cancelled = False
@@ -292,7 +291,6 @@ def test_hotkey_is_ignored_during_a_remote_recording():
     app._on_hotkey_activate()
     app._on_hotkey_deactivate()
     app._loop.call_soon_threadsafe.assert_not_called()
-    app._mic_guard.hold_async.assert_not_called()
 
 
 @needs_app

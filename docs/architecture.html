@@ -5739,7 +5739,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <h3>Inputs</h3>
         </div>
         <ul>
-          <li>Hotkey: [hotkey] modifiers plus optional key, hold or toggle mode; marker keys tapped during a recording make it an os-control command (command key), paste the last text again (paste key, V) or rewrite the selection (polish key, off by default)</li>
+          <li>Hotkey: [hotkey] modifiers plus optional key, hold or toggle mode; marker keys tapped during a recording make it an os-control command (voice command key), paste the last text again (paste key, V) or rewrite the selection (text command key, off by default)</li>
           <li>Remote mic: phone sends start, PCM16 frames, stop over /v1/remote-mic with a Bearer token; text returns in done</li>
         </ul>
       </div>
@@ -5774,7 +5774,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
         <ul>
           <li>Controller TCP: send &lt;service&gt; &lt;text&gt; for assistant and os-control</li>
-          <li>Polish: the selection is read through UI Automation (system/uia.py), Ctrl+C only for controls that report none and in a terminal only with [polish].in_terminals (then pasted at the prompt); the [llm] server (Ollama /api/chat or OpenAI-compatible; with [llm].per_task on, dictation cleanup goes to a second, fast model of [llm.fast]) rewrites it by the spoken instruction and the reply is pasted over it unless the focus moved meanwhile (then the paste key pastes it); a quick polish-key tap uses the default instruction; nothing selected or a model error beeps</li>
+          <li>Polish: the selection is read through UI Automation (system/uia.py), Ctrl+C only for controls that report none and in a terminal only with [polish].in_terminals (then pasted at the prompt); the [llm] server (Ollama /api/chat or OpenAI-compatible; with [llm].per_task on, dictation cleanup goes to a second, fast model of [llm.fast]) rewrites it by the spoken instruction and the reply is pasted over it unless the focus moved meanwhile (then the paste key pastes it); a quick tap of the text command key uses the default instruction; nothing selected or a model error beeps</li>
           <li>Dashboard probes the model server live: GET /api/settings/llm-status</li>
           <li>Dictation feedback (<code>dictation/overlay.py</code>, <code>[feedback].mode</code>): the start/stop chimes, a click-through live waveform at the bottom centre of the screen, or both; read on every cue</li>
           <li>Translator, mic guard, learn-from-edits and remote mic are off by default</li>

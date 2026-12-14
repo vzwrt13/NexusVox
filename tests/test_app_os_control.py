@@ -161,7 +161,7 @@ def test_polish_pastes_the_rewritten_selection(monkeypatch):
     asyncio.run(app._polish_selection("mach es formeller", MagicMock()))
     assert (calls["pasted"], calls["beeps"]) == (["Sehr geehrte Damen und Herren"], [])
     assert app._last_typed == "Sehr geehrte Damen und Herren"
-    assert app._save_command.call_args.args[1] == "[polish] mach es formeller"
+    assert app._save_command.call_args.args[1] == "[command] mach es formeller"
     kwargs = app._save_command.call_args.kwargs
     assert kwargs["polish_status"] == "applied" and kwargs["polish_ms"] >= 0
 
@@ -173,7 +173,7 @@ def test_polish_uses_a_spoken_preset_and_saves_its_name(monkeypatch):
     app, calls = _polish_app(monkeypatch, "hi leute", "Sehr geehrte Damen und Herren", presets=[preset])
     asyncio.run(app._polish_selection("Formelle Mail", MagicMock()))
     assert calls["instruction"] == "Schreib das als formelle E-Mail."
-    assert app._save_command.call_args.args[1:] == ("[polish] formelle Mail", "Formelle Mail")
+    assert app._save_command.call_args.args[1:] == ("[command] formelle Mail", "Formelle Mail")
 
 
 def test_polish_ignores_an_instruction_in_an_unexpected_script(monkeypatch, caplog):
@@ -186,7 +186,7 @@ def test_polish_ignores_an_instruction_in_an_unexpected_script(monkeypatch, capl
     assert "instruction" not in calls
     assert "CYRILLIC" in caplog.text and "Бриф" not in caplog.text
     # The attempt is kept like every other failed polish, with its audio.
-    assert app._save_command.call_args.args[1:] == ("[polish failed] Бриф.", "Бриф.")
+    assert app._save_command.call_args.args[1:] == ("[command failed] Бриф.", "Бриф.")
     assert app._save_command.call_args.kwargs["polish_status"] == "failed"
 
 
@@ -210,7 +210,7 @@ def test_polish_with_a_misheard_preset_name_picks_the_preset(monkeypatch):
     app, calls = _polish_app(monkeypatch, "hi leute", "ok", presets=[Command("Brief", "Make it brief.")])
     asyncio.run(app._polish_selection("Brif", MagicMock()))
     assert calls["instruction"] == "Make it brief."
-    assert app._save_command.call_args.args[1] == "[polish] Brief"
+    assert app._save_command.call_args.args[1] == "[command] Brief"
 
 
 def test_polish_without_an_instruction_uses_the_default_preset(monkeypatch):
@@ -235,7 +235,7 @@ def test_polish_with_the_model_down_keeps_the_selection(monkeypatch):
     asyncio.run(app._polish_selection("", MagicMock()))
     assert (calls["pasted"], calls["beeps"]) == ([], ["error"])
     assert app._save_command.call_args.kwargs["polish_status"] == "failed"
-    assert app._save_command.call_args.args[1] == "[polish failed] default"
+    assert app._save_command.call_args.args[1] == "[command failed] default"
 
 
 def test_polish_with_a_slow_model_is_saved_as_a_timeout(monkeypatch):
@@ -271,7 +271,7 @@ def test_polish_tap_with_nothing_spoken_is_saved_without_a_recording(monkeypatch
     app, _calls = _polish_app(monkeypatch, "hi leute", "Hi Leute")
     asyncio.run(app._polish_selection("", None))
     args, kwargs = app._save_command.call_args
-    assert args == (None, "[polish] default", "")
+    assert args == (None, "[command] default", "")
     assert kwargs["polish_status"] == "applied"
 
 
@@ -280,7 +280,7 @@ def test_polish_does_not_paste_when_the_focus_moved(monkeypatch):
     asyncio.run(app._polish_selection("mach es formeller", MagicMock()))
     assert (calls["pasted"], calls["beeps"]) == ([], ["error"])
     assert app._last_typed == "Hallo zusammen"  # the paste key still pastes it
-    assert app._save_command.call_args.args[1] == "[polish failed] mach es formeller"
+    assert app._save_command.call_args.args[1] == "[command failed] mach es formeller"
     assert app._save_command.call_args.kwargs["polish_status"] == "failed"  # nothing was pasted
 
 
@@ -961,7 +961,7 @@ def test_polish_hands_the_instruction_to_extensions_before_the_model(monkeypatch
     asyncio.run(app._polish_selection("sig", MagicMock()))
     assert calls["instruction"] == "add my full signature"
     assert seen == [("sig", ActiveApp("Code.exe", "main.py"))]
-    assert app._save_command.call_args.args[1] == "[polish] sig"  # the saved row keeps the spoken words
+    assert app._save_command.call_args.args[1] == "[command] sig"  # the saved row keeps the spoken words
 
 
 def test_polish_without_an_instruction_hook_is_unchanged(monkeypatch):

@@ -83,7 +83,7 @@ OUTCOMES = {
     "no_replacement": "watched, nothing learned: no word was replaced by another",
     "lost_field": "watched, nothing learned: the field became unreadable before an edit was seen",
     "processed": "skipped: auto cleanup or translation changed the text",
-    "polished": "skipped: Polish or an extension rewrote the text, nothing left to judge",
+    "polished": "skipped: a command or an extension rewrote the text, nothing left to judge",
     "clipboard": "skipped: the paste failed",
     "terminal": "skipped: terminals are not watched",
     "password": "skipped: password field",
@@ -103,7 +103,7 @@ _ENDED = {
     "window": "time window over",
     "next_dictation": "the next dictation arrived",
     "unreadable": "the field could not be read any more",
-    "rewrite": "Polish or an extension rewrote text, the watch stopped before it",
+    "rewrite": "a command or an extension rewrote text, the watch stopped before it",
 }
 
 

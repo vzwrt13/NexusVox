@@ -19,6 +19,7 @@ from nexusvox.dashboard.analytics import (
     get_latency_over_time,
     get_learn_outcomes,
     get_model_breakdown,
+    get_model_speed,
     get_most_corrected,
     get_overview,
     get_peak_usage_hours,
@@ -795,6 +796,45 @@ def test_overview_polish_stats(session_factory):
     # Polish attempts and command rows are no dictations. Legacy polish rows without `polish_status` count as
     # dictations only when they carry no command app (the oldest ones); the ones marked COMMAND_APP do not.
     assert result["total_transcriptions"] == 2
+
+
+def test_overview_counts_rows_labelled_command(session_factory):
+    """What the app saves now: `[command ...]` labels, counted by their `polish_status`."""
+    now = datetime.now()
+
+    def row(text, status, ms):
+        return {
+            "text": text,
+            "language": "en",
+            "duration_ms": 1,
+            "created_at": now,
+            "app": COMMAND_APP,
+            "polish_status": status,
+            "polish_ms": ms,
+            "llm_model": "m",
+            "llm_url": "http://127.0.0.1:11434",
+        }
+
+    _seed(
+        session_factory,
+        [
+            row("[command] formal", "applied", 300),
+            row("[command] shorter", "applied", 500),
+            row("[command] default", "timeout", 3002),
+            row("[command failed] default", "failed", 10),
+        ],
+    )
+
+    result = get_overview(session_factory)
+
+    assert result["polish_applied"] == 2
+    assert result["polish_timeouts"] == 1
+    assert result["polish_failed"] == 1
+    assert result["avg_polish_ms"] == 400
+    assert result["command_count"] == 0 and result["top_commands"] == []  # not voice commands
+    assert result["total_transcriptions"] == 0
+    [speed] = get_model_speed(session_factory)
+    assert speed["level"] == "polish" and speed["count"] == 4
 
 
 def test_overview_ignores_command_rows(session_factory):

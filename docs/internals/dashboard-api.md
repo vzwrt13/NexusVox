@@ -7,7 +7,7 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | Method | Path | Purpose |
 |--------|------|---------|
 | GET | `/api/settings` | Translate, hotkey mode + modifiers + key (+ the allowed modifier/key options) |
-| POST | `/api/settings/hotkey` | Set the binding `{modifiers, key}` (400 on an unusable one, or on a key the paste, polish or enabled os-control command key uses: the listener would drop that marker silently) |
+| POST | `/api/settings/hotkey` | Set the binding `{modifiers, key}` (400 on an unusable one, or on a key the paste, text command or enabled voice command key uses: the listener would drop that marker silently) |
 | POST | `/api/settings/hotkey-mode` | Set `hold` or `toggle` (400 on anything else) |
 | POST | `/api/settings/feedback-mode` | Set dictation feedback `{mode}`: `sound`, `visual`, `both` (400 otherwise) |
 | GET | `/api/setup` | `{needed}`: whether the first-run setup is due (`[general].setup_done` is false). The page asks at start |
@@ -89,7 +89,7 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | GET | `/api/failed-takes` | Kept recordings without text, newest first: `[{id, created_at_ms, duration_ms, stored, retrying}]`; `stored` false: only when the disk refused the file (it is in memory, gone when the app ends); with `store_audio` off they are on disk too, in `<audio_dir>/failed` |
 | POST | `/api/failed-takes/<id>/retry` | Transcribe one again with the current model and save its text as a dictation (blocking; `ok`, `text` or `error`) |
 | DELETE | `/api/failed-takes/<id>` | Discard one |
-| POST | `/api/settings/polish-key` | Set the polish-selected-text key `{key}` (`""` = off; 400 on a clash) |
+| POST | `/api/settings/polish-key` | Set the text command key `{key}` (`""` = off; 400 on a clash) |
 | POST | `/api/settings/cleanup-level` | Set auto cleanup `{level}`: `off`, `light`, `medium` (400 otherwise); a level other than off warms up every model in use (`llm.active_models`), the fast one included |
 | POST | `/api/settings/polish-terminals` | Toggle polish in terminals `{enabled}` (`[polish].in_terminals`) |
 | POST | `/api/settings/llm-model` | Set the `[llm]` model name `{model}` (400 when blank); warms it up while cleanup is on |

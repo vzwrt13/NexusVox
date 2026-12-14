@@ -39,7 +39,7 @@ mode = "hold"
 # NexusVox pasted last is pasted once more. Same key names as `key`; empty turns it off.
 # Also editable in the dashboard Settings tab.
 paste_key = "V"
-# Commands on the selected text: select text, start a recording with the hotkey, tap this key
+# Text command key: select text, start a recording with the hotkey, tap this key
 # while every modifier is down (e.g. "P" -> Ctrl+Win+P) and say what to do ("make it
 # shorter", "mach es formeller") - or nothing for a general rewrite. The selection is
 # rewritten by the [llm] model and pasted over itself (Ctrl+Z in the app undoes it).
@@ -211,7 +211,7 @@ service = "voice-assistant"
 timeout_s = 5.0
 
 [os_control]
-# Command recordings: press command_key as the last key of the voice hotkey chord ("Y" by
+# Voice command key: press it (command_key) as the last key of the voice hotkey chord ("Y" by
 # default, so Ctrl+Win+Y; "OEM_102" is the "<" key on a German keyboard) and that
 # recording is not typed - its transcript goes to a local TCP port as
 # `send <service> <text>`, for example to a window switcher that understands "focus 3".

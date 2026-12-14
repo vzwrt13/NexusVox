@@ -73,7 +73,7 @@ LLM_TASK_LABELS = {
 LLM_ROLES = ("main", "fast")
 
 # `[hotkey]` fields that hold a marker key, and how an error message names each.
-_MARKER_KEY_FIELDS = {"paste_key": "paste", "polish_key": "command"}
+_MARKER_KEY_FIELDS = {"paste_key": "paste", "polish_key": "text command"}
 
 
 def _server_label(url: str) -> str:
@@ -172,7 +172,7 @@ class SettingsMixin(DashboardState):
         command key wins a clash and the binding's own key is never a marker. `field` is the marker being set.
         """
         if name and self._config.os_control.enabled and name == self._config.os_control.command_key:
-            return f"{name} is the os-control command key"
+            return f"{name} is the voice command key"
         for other, label in _MARKER_KEY_FIELDS.items():
             if name and other != field and name == getattr(self._config.hotkey, other):
                 return f"{name} is already the {label} key"

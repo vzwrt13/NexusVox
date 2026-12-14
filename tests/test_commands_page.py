@@ -107,7 +107,7 @@ def test_the_keycaps_follow_the_loaded_settings_and_a_missing_polish_key_is_expl
         "console.log(JSON.stringify([first, node('commands-keys-hint').textContent]));"
     )
     assert out[0][0] == [["commands-hotkey-keycaps", "ctrl+win", ""]] and out[0][1] == ""
-    assert "command key is off" in out[1]
+    assert "text command key is off" in out[1]
 
 
 @needs_node

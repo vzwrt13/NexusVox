@@ -10,7 +10,7 @@ Two optional features hand a sentence to another program instead of typing it:
 
 NexusVox only routes the text. The program on the other end is **not part of NexusVox**:
 you run it yourself, and any program that speaks the contract below works. Both features
-are off by default; with them off, `Y` is not a command key (`Ctrl+Win+Y` is then just a Windows shortcut) and "nexus
+are off by default; with them off, `Y` is not the voice command key (`Ctrl+Win+Y` is then just a Windows shortcut) and "nexus
 assistant ..." is typed like any other sentence.
 
 ## Configuration
@@ -34,10 +34,10 @@ service = "voice-assistant"
 timeout_s = 5.0
 ```
 
-The command key only counts when it is pressed during a recording with every hotkey
+The voice command key only counts when it is pressed during a recording with every hotkey
 modifier held, so it completes the chord. Anything else — `Shift+Y`, `AltGr+Y`, or `Y`
 pressed before the last modifier — types normally. If you change the voice hotkey in
-Settings → Dictation, the command chord changes with it (`Ctrl+Alt` makes it
+Settings → Dictation, the voice command chord changes with it (`Ctrl+Alt` makes it
 `Ctrl+Alt+Y`).
 
 Both features may share one port: the `service` name tells your program which one is
@@ -62,7 +62,7 @@ success. No connection, a refused connection or no answer within `timeout_s` cou
 
 | Request                    | When                                                                                   |
 |----------------------------|----------------------------------------------------------------------------------------|
-| `send os-control ::show`   | The moment the command key is pressed, so your program can show a hint while the user speaks. The reply is ignored. |
+| `send os-control ::show`   | The moment the voice command key is pressed, so your program can show a hint while the user speaks. The reply is ignored. |
 | `send os-control <text>`   | After the recording, with the transcript.                                              |
 | `send os-control ::hide`   | Instead of the text when the transcript is empty, and when the recording was skipped or failed. |
 

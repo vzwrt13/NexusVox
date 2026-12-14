@@ -15,11 +15,11 @@ function renderCommandKeys() {
     // No key yet: say so in step 2 instead of leaving a gap, and link to where it is picked.
     polish.append(Object.assign(document.createElement("a"), {
       href: "#settings/text-polish",
-      textContent: "a command key (pick one first)",
+      textContent: "a text command key (pick one first)",
     }));
   }
   const hint = document.getElementById("commands-keys-hint");
-  hint.textContent = key ? "" : "The command key is off, so commands cannot be started yet. Pick one under Text & Commands.";
+  hint.textContent = key ? "" : "The text command key is off, so commands cannot be started yet. Pick one under Text & Commands.";
   hint.hidden = Boolean(key);
 }
 
@@ -45,7 +45,7 @@ function renderCommands() {
     <div class="commands-row" data-id="${c.id}">
       <input type="text" class="dict-input cmd-name" value="${escapeHtml(c.name)}" aria-label="When I say" maxlength="200">
       <textarea class="dict-input cmd-instruction" rows="2" aria-label="Do this with the text">${escapeHtml(c.instruction)}</textarea>
-      <label class="settings-hint commands-default" title="Used when you tap the command key without saying anything"><input type="checkbox" class="cmd-default"${c.is_default ? " checked" : ""}> Default</label>
+      <label class="settings-hint commands-default" title="Used when you tap the text command key without saying anything"><input type="checkbox" class="cmd-default"${c.is_default ? " checked" : ""}> Default</label>
       <button type="button" class="dict-delete cmd-delete" title="Remove" aria-label="Remove this command">&#10005;</button>
     </div>`).join("") : '<p class="nexus-empty">No commands yet.</p>';
 }

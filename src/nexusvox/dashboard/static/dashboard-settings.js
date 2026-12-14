@@ -67,8 +67,8 @@ function renderHotkeyHint(mode, modifiers, key) {
   );
   marker(
     "polish-key-help",
-    "Select text first. While holding the hotkey, press the command key once (or keep it down), e.g. P, and say what to do with the selection. Release to rewrite the selected text.",
-    "Select text first, then start and say what to do with it. Press the hotkey + the command key, e.g. P, to stop and rewrite the selected text. Held when you start also counts.",
+    "Select text first. While holding the hotkey, press the text command key once (or keep it down), e.g. P, and say what to do with the selection. Release to rewrite the selected text.",
+    "Select text first, then start and say what to do with it. Press the hotkey + the text command key, e.g. P, to stop and rewrite the selected text. Held when you start also counts.",
   );
 }
 

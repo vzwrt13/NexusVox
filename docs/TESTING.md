@@ -143,7 +143,7 @@ tests/
 | `test_window_manager.py` | `system/window_manager.py` | Window matching by process, close never kills a prompting app, open with special paths (Windows only) |
 | `test_experimental.py` | `config.py`, `dashboard/routes_*.py` | `[experimental]` flags: strict bool parsing, endpoints not registered and page elements hidden by default, each flag bringing back only its feature |
 | `test_experimental_voice.py` | `app/commands.py` | The voice commands "nexus <window action>" and "nexus flag" are typed as text by default and run with their flag |
-| `test_hotkey.py` | `dictation/hotkey.py` | Hold/toggle modes, key bindings and swallowing, the command key and the paste key (first marker wins, typed normally outside a recording) |
+| `test_hotkey.py` | `dictation/hotkey.py` | Hold/toggle modes, key bindings and swallowing, the voice command key and the paste key (first marker wins, typed normally outside a recording) |
 | `test_app_os_control.py` | `app/cycle.py`, `app/polish.py` | The cycle's control flow with mocked collaborators: `::hide` after a skipped or failed command recording, pasting the last text |
 | `test_app_lifecycle.py` | `app/core.py`, `app/cycle.py`, `app/models.py` | Quit reaches the shutdown, a model switch is refused during a dictation, a stale stop does not skip a held press, press times stay per take, saving stays off the event loop |
 | `test_edit_watch.py` | `dictation/edit_watch.py` | Locating the pasted span, ignoring text typed around it, rejecting rewrites and language mix-ups (English and German), watcher thread with fake fields |

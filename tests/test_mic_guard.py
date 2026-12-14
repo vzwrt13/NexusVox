@@ -5,14 +5,24 @@ from __future__ import annotations
 import json
 import threading
 
-from nexusvox.audio.mic_guard import STATE_FILENAME, MicGuard
+import pytest
+
+from nexusvox.audio import mic_guard
+from nexusvox.audio.mic_guard import STATE_FILENAME, MicGuard, SessionList
+
+INACTIVE, ACTIVE, EXPIRED = 0, 1, 2
 
 
 class FakeSession:
-    def __init__(self, pid: int, muted: bool = False, *, app: str = "app"):
+    def __init__(
+        self, pid: int, muted: bool = False, *, app: str = "app", state: int = ACTIVE, device: str = "headset"
+    ):
         self.pid = pid
-        self.session_id = f"{app}|sid"
-        self.instance_id = f"{app}|sid|{pid}"
+        self.app = app
+        self.device = self.device_id = device
+        self.state = state
+        self.session_id = f"{device}|{app}|sid"
+        self.instance_id = f"{device}|{app}|sid|{pid}"
         self.muted = muted
         self.set_calls: list[bool] = []
 
@@ -165,7 +175,7 @@ def test_restore_leftovers_unmutes_by_instance_or_stable_id(tmp_path):
             {
                 "ts": 0,
                 "entries": [
-                    {"pid": 1, "instance_id": "discord|sid|1", "session_id": "discord|sid"},
+                    {"pid": 1, "instance_id": "headset|discord|sid|1", "session_id": "headset|discord|sid"},
                 ],
             }
         )
@@ -367,3 +377,204 @@ def test_a_failing_enumeration_logs_one_warning_and_no_traceback(caplog):
         assert guard.hold() == []
     above_debug = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(above_debug) == 1 and not above_debug[0].exc_info
+
+
+def test_hold_line_names_every_session_with_its_device_and_outcome(caplog):
+    sessions = [
+        FakeSession(1, app="chrome.exe", device="webcam"),
+        FakeSession(2, muted=True, app="teams.exe"),
+        FakeSession(3, muted=True, app="steam.exe", state=INACTIVE),
+        FakeSession(4, app="old.exe", state=EXPIRED),
+        FakeSession(999, app="nexusvox.exe"),
+        FakeSession(0, app="system"),
+    ]
+    g = _guard(sessions)
+
+    with caplog.at_level("INFO", logger="nexusvox.mic_guard"):
+        g.hold()
+
+    (line,) = [r.getMessage() for r in caplog.records]
+    assert line == (
+        "Mic guard: muted 1 capture session(s), 1 already muted"
+        "; teams.exe (pid 2) on headset: already muted"
+        "; steam.exe (pid 3) on headset: skipped (inactive)"
+        "; old.exe (pid 4) on headset: skipped (expired)"
+        "; nexusvox.exe (pid 999) on headset: skipped (own)"
+        "; chrome.exe (pid 1) on webcam: muted"
+    )
+
+
+def test_an_expired_session_is_neither_muted_nor_counted_and_blocks_nothing():
+    expired = FakeSession(1, muted=True, app="chrome", state=EXPIRED)
+    live = FakeSession(2, app="chrome")
+    g = _guard([expired, live])
+
+    assert [e.pid for e in g.hold()] == [2]
+    assert g.release() == 1
+    assert live.muted is False
+    assert expired.set_calls == []
+
+
+def test_an_inactive_unmuted_session_is_muted_too_after_the_active_ones():
+    order: list[int] = []
+    idle = FakeSession(1, app="teams", state=INACTIVE)
+    recording = FakeSession(2, app="chrome")
+    for s in (idle, recording):
+        s.set_mute = lambda muted, s=s: order.append(s.pid)
+    g = _guard([idle, recording])
+
+    g.hold()
+
+    assert order == [2, 1]
+
+
+def test_a_session_that_expires_during_the_hold_is_still_restored(caplog):
+    s = FakeSession(1, app="chrome")
+    g = _guard([s])
+
+    g.hold()
+    s.state = EXPIRED
+    with caplog.at_level("WARNING", logger="nexusvox.mic_guard"):
+        assert g.release() == 1
+    assert s.muted is False
+    assert not caplog.records
+
+
+def test_an_expired_session_and_the_stand_in_for_it_are_both_restored():
+    old = FakeSession(1, app="discord")
+    current = [old]
+    g = _guard(current)
+
+    g.hold()
+    old.state = EXPIRED
+    rejoined = FakeSession(1, muted=True, app="discord")
+    rejoined.instance_id += "|rejoined"
+    current.append(rejoined)
+
+    assert g.release() == 2
+    assert (old.muted, rejoined.muted) == (False, False)
+    assert not g.active
+
+
+def test_a_device_that_cannot_be_read_at_release_is_retried(tmp_path):
+    headset = FakeSession(1, app="teams")
+    webcam = FakeSession(2, app="chrome", device="webcam")
+    listing = [SessionList([headset, webcam])]
+    path = tmp_path / STATE_FILENAME
+    g = MicGuard(lambda: listing[0], own_pids=set(), watchdog_s=0, state_path=path)
+
+    g.hold()
+    listing[0] = SessionList([headset], unreadable={"webcam"})
+
+    assert g.release() == 1
+    assert headset.muted is False
+    assert webcam.muted is True
+    assert [e.pid for e in g.muted_entries] == [2]
+    assert [e["pid"] for e in json.loads(path.read_text())["entries"]] == [2]
+
+    listing[0] = SessionList([headset, webcam])
+    assert g.release() == 1
+    assert webcam.muted is False
+    assert not g.active
+    assert not path.exists()
+
+
+def test_restore_after_a_crash_keeps_the_record_of_an_unreadable_device(tmp_path):
+    path = tmp_path / STATE_FILENAME
+    webcam = FakeSession(2, app="chrome", device="webcam")
+    _killed_during_hold(path, [webcam])
+
+    g = MicGuard(lambda: SessionList(unreadable={"webcam"}), own_pids=set(), watchdog_s=0, state_path=path)
+    assert g.restore_leftovers() == 0
+    assert path.exists()
+
+    assert _guard([webcam], state_path=path).restore_leftovers() == 1
+    assert webcam.muted is False
+    assert not path.exists()
+
+
+# -- WASAPI enumeration, with fake COM objects ------------------------------------------------
+
+
+class _FakeDevice:
+    def __init__(self, device_id: str, controls: list | None):
+        self.device_id = device_id
+        self.controls = controls  # None: the device cannot be activated
+
+    def GetId(self):
+        return self.device_id
+
+    def Activate(self, *_args):
+        if self.controls is None:
+            raise OSError("device is going away")
+        sessions = type(
+            "Sessions",
+            (),
+            {"GetCount": lambda _: len(self.controls), "GetSession": lambda _, i: self.controls[i]},
+        )()
+        manager = type("Manager", (), {"GetSessionEnumerator": lambda _: sessions})()
+        return type("Unknown", (), {"QueryInterface": lambda _, __: manager})()
+
+
+@pytest.fixture
+def capture_devices(monkeypatch):
+    """The devices `enumerate_capture_sessions` sees. Nothing of the PC's audio is touched."""
+    pytest.importorskip("pycaw")
+    from pycaw.pycaw import AudioUtilities
+
+    devices: list[_FakeDevice] = []
+
+    class Collection:
+        def GetCount(self):
+            return len(devices)
+
+        def Item(self, i):
+            return devices[i]
+
+    class Enumerator:
+        def EnumAudioEndpoints(self, *_args):
+            return Collection()
+
+        def GetDefaultAudioEndpoint(self, *_args):
+            return devices[0]  # the console default; the guard must not stop there
+
+    monkeypatch.setattr(mic_guard, "ensure_com", lambda: None)
+    monkeypatch.setattr(mic_guard, "_device_name", lambda device: device.GetId())
+    monkeypatch.setattr(
+        mic_guard, "WasapiCaptureSession", lambda control, device, device_id: FakeSession(control, device=device)
+    )
+    monkeypatch.setattr(AudioUtilities, "GetDeviceEnumerator", staticmethod(Enumerator))
+    return devices
+
+
+def test_a_session_on_the_communications_device_is_muted_and_restored(capture_devices):
+    # The fake controls are PIDs: 1 records from the default device, 2 from the communications one.
+    capture_devices += [_FakeDevice("headset", [1]), _FakeDevice("communications", [2])]
+    listed = {}
+
+    def enumerate_once():
+        sessions = mic_guard.enumerate_capture_sessions()
+        for s in sessions:
+            listed.setdefault(s.pid, s)
+        return SessionList([listed[s.pid] for s in sessions])
+
+    g = MicGuard(enumerate_once, own_pids=set(), watchdog_s=0)
+
+    assert sorted(e.pid for e in g.hold()) == [1, 2]
+    assert listed[2].device == "communications" and listed[2].muted
+    assert g.release() == 2
+    assert not listed[1].muted and not listed[2].muted
+
+
+def test_a_device_that_cannot_be_read_does_not_hide_the_others(capture_devices):
+    capture_devices += [_FakeDevice("gone", None), _FakeDevice("webcam", [3])]
+
+    sessions = mic_guard.enumerate_capture_sessions()
+
+    assert [s.pid for s in sessions] == [3]
+    assert sessions.unreadable == {"gone"}
+
+
+def test_no_capture_device_at_all_is_an_error(capture_devices):
+    with pytest.raises(RuntimeError):
+        mic_guard.enumerate_capture_sessions()

@@ -1,14 +1,18 @@
 """Mute every other app's microphone while push-to-talk is held.
 
-While the hotkey is down, every WASAPI capture session on the default microphone that
-does not belong to NexusVox (Discord, Teams, a browser call, ...) is muted per session,
-never at the device level. On key-up each session goes back to the mute state it had
-before, so a session the user muted on purpose stays muted.
+While the hotkey is down, every WASAPI capture session on every active microphone that
+does not belong to NexusVox (Teams, a browser call, ...) is muted per session, never at
+the device level. All capture devices count, not only the default one: an app records
+from whichever device it picked, and a second microphone in the room hears the same
+voice. On key-up each session goes back to the mute state it had before, so a session
+the user muted on purpose stays muted.
 
 Nothing may stay muted after NexusVox lets go of the key, exits, or dies:
 
 - `release()` is idempotent and is called on key-up, in the `finally` of the recording
   cycle, from `atexit`, and from a watchdog timer that fires if key-up is never seen;
+- a muted session on a device that cannot be read at release stays on record, and the
+  next release tries again;
 - while a hold is active the affected sessions are written to a small state file, and
   `restore_leftovers()` unmutes them on the next start if the previous process was killed;
   when that file cannot be written, nothing is muted;
@@ -34,7 +38,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +58,8 @@ def _log_enumeration_failure(outcome: str) -> None:
 STATE_FILENAME = "mic_guard_state.json"
 
 # AudioSessionState values from audiosessiontypes.h
+_SESSION_INACTIVE = 0
+_SESSION_ACTIVE = 1
 _SESSION_EXPIRED = 2
 
 
@@ -63,10 +69,22 @@ class CaptureSession(Protocol):
     pid: int
     instance_id: str  # unique per live session (IAudioSessionControl2.GetSessionInstanceIdentifier)
     session_id: str  # stable per app across restarts (IAudioSessionControl2.GetSessionIdentifier)
+    state: int  # AudioSessionState: inactive, active or expired
+    app: str  # process name, for the log
+    device: str  # name of the capture device, for the log
+    device_id: str
 
     def get_mute(self) -> bool: ...
 
     def set_mute(self, muted: bool) -> None: ...
+
+
+class SessionList(list):
+    """The sessions of one enumeration, and the ids of the capture devices that could not be read."""
+
+    def __init__(self, sessions: Iterable[CaptureSession] = (), unreadable: Iterable[str] = ()) -> None:
+        super().__init__(sessions)
+        self.unreadable: set[str] = set(unreadable)
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,7 @@ class MutedEntry:
     pid: int
     instance_id: str
     session_id: str
+    device_id: str = ""  # empty in a state file an older version wrote
 
 
 class MicGuard:
@@ -150,17 +169,29 @@ class MicGuard:
                 return []
 
             targets: list[tuple[CaptureSession, MutedEntry]] = []
+            outcomes: list[tuple[CaptureSession, str]] = []
             seen = {s.instance_id for s in sessions}
             for s in sessions:
-                if s.pid == 0 or s.pid in self._own_pids:
+                if s.pid == 0:
+                    continue  # system sounds, not an app
+                if s.pid in self._own_pids:
+                    outcomes.append((s, "skipped (own)"))
+                    continue
+                if s.state == _SESSION_EXPIRED:
+                    outcomes.append((s, "skipped (expired)"))
                     continue
                 try:
                     if s.get_mute():
-                        continue  # muted on purpose by the user; leave it alone
+                        # Muted on purpose by the user; leave it alone.
+                        outcomes.append((s, "already muted" if s.state == _SESSION_ACTIVE else "skipped (inactive)"))
+                        continue
                 except Exception:
                     logger.warning("Mic guard: cannot read mute state of pid %d, skipping", s.pid)
+                    outcomes.append((s, "skipped (mute state unreadable)"))
                     continue
-                targets.append((s, MutedEntry(s.pid, s.instance_id, s.session_id)))
+                targets.append((s, MutedEntry(s.pid, s.instance_id, s.session_id, s.device_id)))
+            # SetMute takes a while per session: the ones that are recording now go first.
+            targets.sort(key=lambda target: target[0].state != _SESSION_ACTIVE)
 
             # Persist before muting: if we die between the two, the next start unmutes
             # sessions that were unmuted anyway, which is harmless. Without the file a crash
@@ -175,20 +206,22 @@ class MicGuard:
             for s, entry in targets:
                 try:
                     s.set_mute(True)
-                    muted.append(entry)
                 except Exception:
                     logger.warning("Mic guard: muting pid %d failed", s.pid)
+                    outcomes.append((s, "skipped (muting failed)"))
+                else:
+                    muted.append(entry)
+                    outcomes.append((s, "muted"))
             self._muted = muted
             if not muted:
                 self._clear_state()
             elif self._watchdog_s > 0:
                 self._arm_watchdog()
             logger.info(
-                "Mic guard: muted %d capture session(s) (pids %s), %d already muted, %d own",
+                "Mic guard: muted %d capture session(s), %d already muted%s",
                 len(muted),
-                [e.pid for e in muted],
-                sum(1 for s in sessions if s.pid not in self._own_pids and s.pid != 0) - len(targets),
-                sum(1 for s in sessions if s.pid in self._own_pids),
+                sum(1 for _, outcome in outcomes if outcome == "already muted"),
+                "".join(f"; {s.app} (pid {s.pid}) on {s.device}: {outcome}" for s, outcome in outcomes),
             )
             return list(muted)
 
@@ -206,14 +239,22 @@ class MicGuard:
                 # release (or the next start) retries instead of leaving them muted.
                 logger.error("Mic guard: %d session(s) still muted, will retry on the next release", len(self._muted))
                 return 0
-            restored, missing = result
+            restored, missing, unread = result
             if missing:
                 logger.warning("Mic guard: %d muted session(s) vanished before restore", missing)
-            self._muted = []
-            self._seen = set()
-            self._clear_state()
+            self._keep(unread, self._seen)
             logger.info("Mic guard: restored %d capture session(s)", restored)
             return restored
+
+    def _keep(self, unread: list[MutedEntry], seen: set[str]) -> None:
+        """After a restore: forget everything but the sessions on devices that could not be read."""
+        self._muted = unread
+        self._seen = seen if unread else set()
+        if not unread:
+            self._clear_state()
+            return
+        logger.error("Mic guard: %d session(s) on an unreadable device, will retry on the next release", len(unread))
+        self._write_state(unread, seen)
 
     def _arm_watchdog(self) -> None:
         self._watchdog = threading.Timer(self._watchdog_s, self._on_watchdog)
@@ -258,35 +299,42 @@ class MicGuard:
             result = self._restore(entries, seen)
             if result is None:
                 return 0  # state file kept, the next start tries again
-            restored, _missing = result
-            self._clear_state()
+            restored, _missing, unread = result
+            self._keep(unread, seen)
         logger.info("Mic guard: restored %d microphone session(s) left muted by a previous run", restored)
         return restored
 
-    def _restore(self, entries: list[MutedEntry], seen: set[str]) -> tuple[int, int] | None:
-        """Unmute the muted sessions, and one stand-in for each that vanished.
+    def _restore(self, entries: list[MutedEntry], seen: set[str]) -> tuple[int, int, list[MutedEntry]] | None:
+        """Unmute the muted sessions, and one stand-in for each that vanished or expired.
 
-        A stand-in has the vanished session's stable identifier, did not exist at the hold (`seen`), is muted now
-        (Windows carried the mute over) and is neither NexusVox's own nor the system's. Returns (restored, missing):
-        the sessions unmuted and the vanished ones without a stand-in. None when enumeration failed and nothing
-        was touched.
+        A stand-in has that session's stable identifier, did not exist at the hold (`seen`), is muted now
+        (Windows carried the mute over) and is neither NexusVox's own nor the system's. An expired session is
+        unmuted as well. Returns (restored, missing, unread): the sessions unmuted, the number of vanished ones
+        without a stand-in, and the entries on a device that could not be read. None when enumeration failed and
+        nothing was touched.
         """
         try:
             sessions = self._enumerate()
         except Exception:
             _log_enumeration_failure("nothing restored")
             return None
+        unreadable = getattr(sessions, "unreadable", set())
         present = {s.instance_id for s in sessions}
+        live = {s.instance_id for s in sessions if s.state != _SESSION_EXPIRED}
         wanted = {e.instance_id for e in entries}
-        vanished = Counter(e.session_id for e in entries if e.instance_id not in present and e.session_id)
+        ended = Counter(e.session_id for e in entries if e.instance_id not in live and e.session_id)
         restored = 0
-        for s in sessions:
+        # Live sessions first, so an expired one never takes the place of the stand-in that is in use.
+        for s in sorted(sessions, key=lambda s: s.state == _SESSION_EXPIRED):
             if s.instance_id in wanted:
                 restored += self._unmute(s)
-            elif vanished[s.session_id] > 0 and self._is_stand_in(s, seen):
-                vanished[s.session_id] -= 1
+            elif ended[s.session_id] > 0 and self._is_stand_in(s, seen):
+                ended[s.session_id] -= 1
                 restored += self._unmute(s)
-        return restored, sum(vanished.values())
+        lost = [e for e in entries if e.instance_id not in present]
+        unread = [e for e in lost if e.device_id in unreadable]
+        gone = Counter(e.session_id for e in lost if e not in unread and e.session_id)
+        return restored, sum((gone & ended).values()), unread  # `ended` now counts those without a stand-in
 
     def _is_stand_in(self, s: CaptureSession, seen: set[str]) -> bool:
         if s.instance_id in seen or s.pid == 0 or s.pid in self._own_pids:
@@ -337,7 +385,10 @@ class MicGuard:
             return [], set()
         try:
             data = json.loads(self._state_path.read_text(encoding="utf-8"))
-            entries = [MutedEntry(int(e["pid"]), str(e["instance_id"]), str(e["session_id"])) for e in data["entries"]]
+            entries = [
+                MutedEntry(int(e["pid"]), str(e["instance_id"]), str(e["session_id"]), str(e.get("device_id", "")))
+                for e in data["entries"]
+            ]
             return entries, {str(i) for i in data.get("seen", [])}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             logger.warning("Mic guard: state file %s is unreadable, ignoring", self._state_path)
@@ -348,9 +399,9 @@ class MicGuard:
 
 
 class WasapiCaptureSession:
-    """A live session on the default capture endpoint, wrapped for `CaptureSession`."""
+    """A session on a capture endpoint, wrapped for `CaptureSession`."""
 
-    def __init__(self, control) -> None:
+    def __init__(self, control, device: str, device_id: str) -> None:
         from pycaw.pycaw import IAudioSessionControl2, ISimpleAudioVolume
 
         ctl2 = control.QueryInterface(IAudioSessionControl2)
@@ -359,6 +410,9 @@ class WasapiCaptureSession:
         self.instance_id: str = ctl2.GetSessionInstanceIdentifier() or ""
         self.session_id: str = ctl2.GetSessionIdentifier() or ""
         self.state: int = control.GetState()
+        self.app: str = _process_name(self.pid)
+        self.device = device
+        self.device_id = device_id
 
     def get_mute(self) -> bool:
         return bool(self._volume.GetMute())
@@ -367,30 +421,62 @@ class WasapiCaptureSession:
         self._volume.SetMute(1 if muted else 0, None)
 
 
-def enumerate_capture_sessions() -> list[CaptureSession]:
-    """All non-expired audio sessions on the default microphone (eCapture / eConsole).
+def _process_name(pid: int) -> str:
+    """The executable name for the log; never the path, which holds the user name."""
+    try:
+        import psutil  # comes with pycaw
 
-    pycaw's `AudioUtilities.GetAllSessions()` only looks at the render endpoint, so the
-    capture device is requested explicitly.
+        return psutil.Process(pid).name()
+    except Exception:
+        return "unknown process"
+
+
+def _device_name(device) -> str:
+    from pycaw.pycaw import AudioUtilities
+
+    try:
+        return AudioUtilities.CreateDevice(device).FriendlyName or "unnamed device"
+    except Exception:
+        return "unnamed device"
+
+
+def enumerate_capture_sessions() -> SessionList:
+    """All audio sessions on every active capture device, expired ones included (`MicGuard` sorts them out).
+
+    Not only the default device: apps record from the default communications device or one picked in their
+    settings, and pycaw's `AudioUtilities.GetAllSessions()` only looks at the render endpoint.
     """
     from comtypes import CLSCTX_ALL
-    from pycaw.constants import EDataFlow, ERole
+    from pycaw.constants import DEVICE_STATE, EDataFlow
     from pycaw.pycaw import AudioUtilities, IAudioSessionManager2
 
     ensure_com()
     enumerator = AudioUtilities.GetDeviceEnumerator()
-    device = enumerator.GetDefaultAudioEndpoint(EDataFlow.eCapture.value, ERole.eConsole.value)
-    manager = device.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None).QueryInterface(IAudioSessionManager2)
-    sessions = manager.GetSessionEnumerator()
-    result: list[CaptureSession] = []
-    for i in range(sessions.GetCount()):
+    devices = enumerator.EnumAudioEndpoints(EDataFlow.eCapture.value, DEVICE_STATE.ACTIVE.value)
+    count = devices.GetCount()
+    if not count:
+        # An error, not an empty list: a release then keeps its record until a microphone is back.
+        raise RuntimeError("no active capture device")
+    result = SessionList()
+    for d in range(count):
+        device_id = ""
         try:
-            session = WasapiCaptureSession(sessions.GetSession(i))
+            device = devices.Item(d)
+            device_id = device.GetId()
+            manager = device.Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None)
+            sessions = manager.QueryInterface(IAudioSessionManager2).GetSessionEnumerator()
+            session_count = sessions.GetCount()
         except Exception:
-            logger.debug("Mic guard: skipping unreadable session %d", i, exc_info=True)
+            logger.warning("Mic guard: cannot read capture device %d of %d", d + 1, count)
+            logger.debug("Mic guard: capture device failure", exc_info=True)
+            result.unreadable.add(device_id)
             continue
-        if session.state != _SESSION_EXPIRED:
-            result.append(session)
+        name = _device_name(device)
+        for i in range(session_count):
+            try:
+                result.append(WasapiCaptureSession(sessions.GetSession(i), name, device_id))
+            except Exception:
+                logger.debug("Mic guard: skipping unreadable session %d", i, exc_info=True)
     return result
 
 

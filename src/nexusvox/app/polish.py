@@ -243,12 +243,13 @@ class SelectionPolish:
         model_ms: int | None,
         llm: tuple[str, str] | None = None,
     ) -> None:
-        """Save a polish (or extension) attempt, off the event loop, as ``[kind] detail`` or ``[kind failed] detail``.
+        """Save a polish (or extension) attempt, off the event loop, as ``[tag] detail`` or ``[tag failed] detail``.
 
         A failed attempt gets its own label so the history does not show it as a polish that happened.
         *llm* is the (model, server URL) the request went to, taken when it was sent; None stores no model.
         """
-        label = f"[{kind}{'' if ok else ' failed'}] {detail}"
+        tag = "command" if kind == "polish" else kind  # what the history shows; the feature is called Commands
+        label = f"[{tag}{'' if ok else ' failed'}] {detail}"
         save = functools.partial(
             self._save_command,
             recording,

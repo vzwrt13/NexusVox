@@ -227,21 +227,21 @@ A system tray icon also appears, where you can toggle translation or quit the ap
 3. **Release** any of the modifier keys — recording stops (second beep)
 4. The transcribed text is automatically pasted at your cursor position
 
-To paste the last text again, hold `Ctrl + Win`, tap `V`, let go: the recording is dropped and the text NexusVox pasted last is pasted once more (key in Settings → Text & Polish, `[hotkey].paste_key`; empty turns it off).
+To paste the last text again, hold `Ctrl + Win`, tap `V`, let go: the recording is dropped and the text NexusVox pasted last is pasted once more (key in Settings → Text & Commands, `[hotkey].paste_key`; empty turns it off).
 
-### Cleanup and Polish need Ollama
+### Cleanup and Commands need Ollama
 
-Dictation works on its own. Auto Cleanup, Polish and the upload cleanup use a local language model, and NexusVox does not ship one. If Ollama is missing, Settings shows a red hint under *Auto Cleanup* and *Polish Selected Text Key* (only when you turned them on), in the *Models* card, and under *Clean up text* in the upload dialog of the Recordings tab (only with that option on). If `[llm].url` points to another PC, the hint shows that address instead of an install link:
+Dictation works on its own. Auto Cleanup, Commands and the upload cleanup use a local language model, and NexusVox does not ship one. If Ollama is missing, Settings shows a red hint under *Auto Cleanup* and *Command Key* (only when you turned them on), in the *Models* card, and under *Clean up text* in the upload dialog of the Recordings tab (only with that option on). If `[llm].url` points to another PC, the hint shows that address instead of an install link:
 
 1. Install Ollama from [ollama.com/download](https://ollama.com/download) and start it (it runs in the tray).
 2. Open Settings → Models. If Ollama is running but the chosen model is missing, the hint says so and a *Download* button fetches it after you confirm. You can also pick another model from the list (models that are not installed are greyed out).
 3. Wait a few seconds. The hint disappears on its own while Settings is open; no restart is needed.
 
-To rewrite selected text by voice, pick a *Polish Selected Text Key* in Settings → Text & Polish (e.g. `P`), install [Ollama](https://ollama.com) and run `ollama pull gemma4:e4b` (`gemma4:e2b` on a PC without an NVIDIA GPU: that is the model NexusVox asks for there unless you set `[llm].model`). Then select text in any app, hold `Ctrl + Win`, tap `P`, say what to do ("make it shorter", "mach es formeller", "translate to English") or nothing, and let go: the selection is replaced by the rewritten text (Ctrl+Z undoes it). The model shares the GPU with the speech model - the dashboard shows whether the model server answers. Other servers (LM Studio, llama.cpp, vLLM, a cloud API) work through `[llm]` with `protocol = "openai"`. Terminals are skipped by default, because a terminal does not report its selection and polish would have to send Ctrl+C, which stops the running program when nothing is selected. Turn on *Polish In Terminals Too* (Settings → Advanced) (`[polish].in_terminals`) to polish there as well; the rewritten text is then pasted at the prompt.
+To rewrite selected text by voice, pick a *Command Key* in Settings → Text & Commands (e.g. `P`), install [Ollama](https://ollama.com) and run `ollama pull gemma4:e4b` (`gemma4:e2b` on a PC without an NVIDIA GPU: that is the model NexusVox asks for there unless you set `[llm].model`). Then select text in any app, hold `Ctrl + Win`, tap `P`, say what to do ("make it shorter", "mach es formeller", "translate to English") or nothing, and let go: the selection is replaced by the rewritten text (Ctrl+Z undoes it). The model shares the GPU with the speech model - the dashboard shows whether the model server answers. Other servers (LM Studio, llama.cpp, vLLM, a cloud API) work through `[llm]` with `protocol = "openai"`. Terminals are skipped by default, because a terminal does not report its selection and a command would have to send Ctrl+C, which stops the running program when nothing is selected. Turn on *Commands In Terminals Too* (Settings → Advanced) (`[polish].in_terminals`) to use commands there as well; the rewritten text is then pasted at the prompt.
 
-Settings → *Commands* holds the voice commands that rewrite selected text. Nine come built in, each with an English phrase and a German alias (*make shorter / mach kürzer*, *make longer*, *bullet points / als Stichpunkte*, *fix grammar*, *make formal*, *make casual*, *summarise it / fass zusammen*, *translate to English*, *translate to German*). Select text, hold the hotkey, tap the polish key and say a phrase; words after it are added ("make shorter, and keep the numbers"). Add your own under *Your commands*: *When I say* (several phrases with `/` between them) and *Do this with the text*, each change is saved when you leave the field. Close spellings match, phrases can be in any language, and the command marked *Default* is used when you say nothing. Presets from an earlier version were moved here automatically.
+Settings → *Commands* holds the voice commands that rewrite selected text. Nine come built in, each with an English phrase and a German alias (*make shorter / mach kürzer*, *make longer*, *bullet points / als Stichpunkte*, *fix grammar*, *make formal*, *make casual*, *summarise it / fass zusammen*, *translate to English*, *translate to German*). Select text, hold the hotkey, tap the command key and say a phrase; words after it are added ("make shorter, and keep the numbers"). Add your own under *Your commands*: *When I say* (several phrases with `/` between them) and *Do this with the text*, each change is saved when you leave the field. Close spellings match, phrases can be in any language, and the command marked *Default* is used when you say nothing. Presets from an earlier version were moved here automatically.
 
-To tidy every dictation, set *Auto Cleanup* in Settings → Text & Polish (or `[cleanup].level`) to *Light* (fillers such as "um" and "äh", false starts and repeated words go, punctuation is fixed, your wording stays) or *Medium* (also grammar, slightly more concise). It uses the same model server as polish and adds about half a second per dictation. NexusVox loads the model at start; while it is still loading, or when the model's reply looks like an answer or a rewrite rather than your words cleaned up, the dictation is typed unchanged. Dictations under three words are not sent, and the transcript is saved as you said it.
+To tidy every dictation, set *Auto Cleanup* in Settings → Text & Commands (or `[cleanup].level`) to *Light* (fillers such as "um" and "äh", false starts and repeated words go, punctuation is fixed, your wording stays) or *Medium* (also grammar, slightly more concise). It uses the same model server as Commands and adds about half a second per dictation. NexusVox loads the model at start; while it is still loading, or when the model's reply looks like an answer or a rewrite rather than your words cleaned up, the dictation is typed unchanged. Dictations under three words are not sent, and the transcript is saved as you said it.
 
 Prefer not to keep the keys down? Switch **Hotkey Mode** to *Toggle* in the dashboard's Settings tab (or `mode = "toggle"` in `config.toml`): press `Ctrl + Win` once to start, press it again to stop. The change takes effect immediately.
 
@@ -261,7 +261,7 @@ With `[voice_commands].enabled = true`, certain spoken phrases are converted bef
 | "period", "comma", etc. | `.`, `,`, etc. (configurable via `symbols`) |
 | "[text], press enter" / "[Text], Enter drücken" (with `press_enter`) | pastes `text`, then presses Enter |
 
-The press enter command only fires at the very end of a dictation ("press enter to continue" stays text). Also accepted: "hit enter", "drück Enter", "drücke Enter". Turn it on in the dashboard under Settings → Text & Polish → Voice Commands → Press Enter Command.
+The press enter command only fires at the very end of a dictation ("press enter to continue" stays text). Also accepted: "hit enter", "drück Enter", "drücke Enter". Turn it on in the dashboard under Settings → Text & Commands → Voice Commands → Press Enter Command.
 
 ### Learn From Edits
 
@@ -317,7 +317,7 @@ NexusVox/
     │   ├── events.py           # Hotkey, phone and os-control callbacks
     │   ├── feedback.py         # Chimes and overlay cues of a dictation
     │   ├── models.py           # Model switching and warm-up
-    │   ├── polish.py           # Paste key and Polish on the selected text
+    │   ├── polish.py           # Paste key and Commands on the selected text
     │   └── records.py          # Saved rows, audio files and statistics
     ├── audio/
     │   ├── capture.py          # Microphone capture (16kHz PCM16)

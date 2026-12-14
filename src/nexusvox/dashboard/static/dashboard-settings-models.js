@@ -9,7 +9,7 @@ const OLLAMA_DOWNLOAD_URL = "https://ollama.com/download";
 const OLLAMA_SITE_URL = "https://ollama.com";
 const OLLAMA_DEFAULT_URL = "http://127.0.0.1:11434";
 const OLLAMA_NOT_INSTALLED =
-  "Not installed yet. Ollama is a free app that runs AI language models on your own PC. Cleanup and Polish stay off until it is installed and running; everything else works without it.";
+  "Not installed yet. Ollama is a free app that runs AI language models on your own PC. Cleanup and Commands stay off until it is installed and running; everything else works without it.";
 // Installed but stopped: a yellow status row (needs action) with a button that starts it (`onStart(button)` does the work).
 function renderOllamaNotRunning(el, onStart) {
   const button = actionButton("Start Ollama", () => onStart(button));
@@ -35,7 +35,7 @@ function isLocalLlmUrl(url) {
 function ollamaHint(s, { here = false } = {}) {
   if (!s.reachable) {
     if (s.protocol && s.protocol !== "ollama") {
-      return { state: "down", text: `○ No model server at ${s.url} — Cleanup and Polish are off until it answers.`, link: false };
+      return { state: "down", text: `○ No model server at ${s.url} — Cleanup and Commands are off until it answers.`, link: false };
     }
     if (!isLocalLlmUrl(s.url)) {
       return {
@@ -46,7 +46,7 @@ function ollamaHint(s, { here = false } = {}) {
     }
     return {
       state: "down",
-      text: `○ Ollama is not running at ${s.url}. Cleanup, Polish and upload cleanup need it; dictation works without.${here ? " The saved model is kept." : ""} Install and start Ollama: `,
+      text: `○ Ollama is not running at ${s.url}. Cleanup, Commands and upload cleanup need it; dictation works without.${here ? " The saved model is kept." : ""} Install and start Ollama: `,
       link: true,
     };
   }
@@ -319,7 +319,7 @@ function llmFastOptionGroups(data) {
 // What the main model is used for, for the overview: everything unless per-task models are on.
 function llmMainUsedFor(data) {
   const roles = data.roles;
-  if (!roles || !roles.enabled || !roles.fast) return "Cleanup, Polish, upload cleanup, extensions";
+  if (!roles || !roles.enabled || !roles.fast) return "Cleanup, Commands, upload cleanup, extensions";
   const main = roles.tasks.filter((t) => t.role === "main").map((t) => t.label);
   return [...main, "extensions"].join(", ");
 }

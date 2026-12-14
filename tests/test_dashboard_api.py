@@ -1169,7 +1169,7 @@ def test_polish_key_and_model_settings(flask_client, monkeypatch):
     assert flask_client.get("/api/settings").get_json()["polish_key"] == ""
     assert post("/api/settings/polish-key", {"key": "p"}).get_json()["polish_key"] == "P"
     clash = post("/api/settings/paste-key", {"key": "P"})
-    assert clash.status_code == 400 and "polish" in clash.get_json()["error"]
+    assert clash.status_code == 400 and "command key" in clash.get_json()["error"]
     assert post("/api/settings/llm-model", {"model": "gemma4:12b"}).get_json()["llm_model"] == "gemma4:12b"
     assert post("/api/settings/llm-model", {"model": " "}).status_code == 400
 
@@ -1380,7 +1380,7 @@ def test_llm_models_endpoint_reports_the_loaded_split(flask_client, monkeypatch)
 
 @pytest.mark.parametrize(
     ("marker_route", "marker_key", "label"),
-    [(None, "V", "paste key"), ("/api/settings/polish-key", "P", "polish key")],
+    [(None, "V", "paste key"), ("/api/settings/polish-key", "P", "command key")],
 )
 def test_hotkey_cannot_take_the_key_of_a_marker(flask_client, marker_route, marker_key, label):
     if marker_route:

@@ -67,13 +67,13 @@ OLLAMA_START_POLL_S = 0.5
 # How the Models page names each task of `LLM_TASKS`, and the two roles.
 LLM_TASK_LABELS = {
     "dictation_cleanup": "Dictation cleanup",
-    "polish": "Polish",
+    "polish": "Commands",
     "file_cleanup": "Cleanup of uploaded files",
 }
 LLM_ROLES = ("main", "fast")
 
 # `[hotkey]` fields that hold a marker key, and how an error message names each.
-_MARKER_KEY_FIELDS = {"paste_key": "paste", "polish_key": "polish"}
+_MARKER_KEY_FIELDS = {"paste_key": "paste", "polish_key": "command"}
 
 
 def _server_label(url: str) -> str:

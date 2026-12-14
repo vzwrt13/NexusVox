@@ -423,7 +423,7 @@ function renderOverview(d) {
   if (d.polish_timeouts) polishParts.push(d.polish_timeouts + " timed out");
   if (d.polish_failed) polishParts.push(d.polish_failed + " failed");
   document.getElementById("stat-polished-label").textContent =
-    "Polished" + (polishParts.length ? " (" + polishParts.join(", ") + ")" : "");
+    "Commands Applied" + (polishParts.length ? " (" + polishParts.join(", ") + ")" : "");
 
   document.getElementById("stat-commands").textContent = d.command_count;
   document.getElementById("stat-commands-label").textContent =
@@ -634,7 +634,7 @@ function renderModelBreakdown(rows) {
 }
 
 // ── Speed By Model ───────────────────────────────────────────────────
-const SPEED_LEVELS = { light: "Cleanup, light", medium: "Cleanup, medium", polish: "Polish" };
+const SPEED_LEVELS = { light: "Cleanup, light", medium: "Cleanup, medium", polish: "Commands" };
 const SPEED_DEVICES = { cpu: "CPU", gpu: "GPU", local: "Local server", remote: "Remote server", unknown: "Unknown" };
 
 function renderModelSpeed(rows) {

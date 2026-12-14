@@ -6,7 +6,7 @@
 |---|---|---|
 | Start | Hold the hotkey | Press and release the hotkey once |
 | End normally (paste as is) | Release the hotkey | Press the hotkey again |
-| End with Polish (rewrites the **selected text**; what you say is the instruction, e.g. "make it shorter") | Select text first. Press the polish key (e.g. `P`) at any moment while holding, then release | Select text first. Hotkey + polish key: stops the recording and rewrites the selection by what you said |
+| End with a command (rewrites the **selected text**; what you say is the instruction, e.g. "make it shorter") | Select text first. Press the command key (e.g. `P`) at any moment while holding, then release | Select text first. Hotkey + command key: stops the recording and rewrites the selection by what you said |
 | Paste the last text again | Paste key (`V`) while holding | Hotkey + `V` |
 | Command (`[os_control]`) | Command key while holding | Hotkey + command key |
 | Marker already held at the start | Counts | Counts, also when you end with the plain hotkey |
@@ -43,7 +43,7 @@ Code paths: `dictation/hotkey.py` (`HotkeyListener`, runs inside the keyboard ho
 - **Chord press**: the event that completes the binding (`_complete_press`, `dictation/hotkey.py:130`).
 - **Marker keys**: a key pressed during a recording while every binding modifier is down
   turns the recording into something else (`_handle_marker_key`, `dictation/hotkey.py:160`): command
-  key (`[os_control]`), paste key (`[hotkey].paste_key`, default `V`), polish key
+  key (`[os_control]`), paste key (`[hotkey].paste_key`, default `V`), command key
   (`[hotkey].polish_key`, default off). The first marker wins; the key is swallowed.
 - **Menu keys**: with Alt or Win in the binding, a neutral mask key is typed when the chord completes (and for a
   genuinely new Alt/Win press, not for an auto-repeat of a held one), so releasing Ctrl/Shift first leaves no lone
@@ -72,13 +72,13 @@ Code paths: `dictation/hotkey.py` (`HotkeyListener`, runs inside the keyboard ho
 |---|---|---|---|---|
 | Plain dictation | No marker | Transcript goes through nexus commands, assistant, dictionary, voice commands, cleanup, translation, paste | Identical after the stop | `app/cycle.py` |
 | Paste last | Paste key during the recording | Press chord, speak or not, tap `V` while holding, release: recording dropped, last text pasted again. A quick tap of the chord with `V` pastes too | Press chord (keys up), re-hold the modifiers, press `V`: with a key binding this works; with a **modifier-only** binding, re-pressing all modifiers is a chord press and *stops* the recording first, so `V` is no longer a marker (it types `Ctrl+Win+V` into the app). Only a `V` pressed during the *starting* hold works | `dictation/hotkey.py:160-176`, `app/cycle.py`, `app/polish.py` |
-| Polish | Polish key during the recording | Hold chord, speak the instruction, tap the polish key, release. Selection is read after the transcript arrives, rewritten, pasted over the selection | Same marker rule as above: with a key binding, start, speak, re-hold the modifiers + polish key, then press the chord to stop. With a modifier-only binding the polish key has to be pressed in the starting hold, before speaking | `app/cycle.py`, `app/polish.py` |
+| Commands | Command key during the recording | Hold chord, speak the instruction, tap the command key, release. Selection is read after the transcript arrives, rewritten, pasted over the selection | Same marker rule as above: with a key binding, start, speak, re-hold the modifiers + command key, then press the chord to stop. With a modifier-only binding the command key has to be pressed in the starting hold, before speaking | `app/cycle.py`, `app/polish.py` |
 | Command (`[os_control]`) | Command key during the recording | Same as polish, but `::show` goes out at the key press, the transcript goes to the Controller, `::hide` on empty or failed | Tested in `tests/test_hotkey.py:294` only for the "still holding" case; same modifier-only restriction | `app/events.py`, `app/cycle.py` |
 | Voice commands (`new line`, symbols, numbers, press enter) | Spoken words, no hotkey involvement | Applied in the pipeline | Identical | `pipeline.process_text` |
 | Extension command / OS / assistant / flag | Spoken, no hotkey involvement | Run instead of typing | Identical | `app/commands.py` |
 | Meeting recording | Separate `MeetingHotkey` (its own listener, always toggle, exact modifier match) | n/a | n/a | `dictation/hotkey.py:305-367`, `app/events.py` |
 
-### Polish specifics, same in both modes
+### Commands specifics, same in both modes
 
 Outcome table (all after the stop): nothing selected, terminal without `in_terminals`, model
 failure, focus moved, clipboard refused each give the error cue and leave the selection

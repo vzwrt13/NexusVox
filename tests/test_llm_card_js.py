@@ -132,7 +132,7 @@ _TWO_SERVERS = """
                    models: [{name: "big.gguf"}]}],
         roles: {enabled: true, main_server: "llama", fast: null, tasks: [
             {id: "dictation_cleanup", label: "Dictation cleanup", role: "fast"},
-            {id: "polish", label: "Polish", role: "main"},
+            {id: "polish", label: "Commands", role: "main"},
             {id: "file_cleanup", label: "Cleanup of uploaded files", role: "main"}]}};
 """
 
@@ -185,4 +185,4 @@ def test_the_overview_says_what_the_main_model_does():
         data.roles.fast = {url: "http://127.0.0.1:11434", protocol: "ollama", model: "gemma4:e2b", server: "Ollama"};
         console.log(JSON.stringify([before, llmMainUsedFor(data)]));"""
     )
-    assert out == ["Cleanup, Polish, upload cleanup, extensions", "Polish, Cleanup of uploaded files, extensions"]
+    assert out == ["Cleanup, Commands, upload cleanup, extensions", "Commands, Cleanup of uploaded files, extensions"]

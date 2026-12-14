@@ -20,7 +20,7 @@ It writes sixteen PNGs to `docs/images/`: one per tab, one per step of the first
 | `dashboard-setup-welcome.png`, `-microphone.png`, `-hotkey.png`, `-ready.png` | First-run setup | one image per step, ending at the step's card and the *Skip setup* link |
 | `guide-settings-dictation-hotkey.png` | Settings > Dictation | the Hotkey section (the rows after it are hidden) |
 | `guide-settings-vocabulary.png` | Settings > Vocabulary | the whole page |
-| `guide-settings-text-polish.png` | Settings > Text & Polish | the whole page |
+| `guide-settings-text-polish.png` | Settings > Text & Commands | the whole page |
 | `guide-settings-models.png` | Settings > Models | the *Speech model* list and the cards of the model chosen there (the language model rows after it are hidden) |
 | `guide-recordings-upload.png` | Recordings | one window: the *Upload a file* dialog with its drop area |
 | `guide-recordings-meeting-start.png` | Recordings | one window: the consent card that *Start recording* opens (it is never confirmed, so nothing records) |
@@ -45,7 +45,7 @@ The Recordings tab fills one window with its two panes and is photographed at a 
 script serves its own copy of the page with the elements after the last card to show hidden when a tab
 runs on for a long way (the selectors are in `SHOTS` and `GUIDE_SHOTS`; Analytics needs none now), photographs it in a tall
 viewport and cuts the empty strip below the last card, so each image ends at an element and follows the
-dashboard when its layout changes. The Settings page of `dashboard-settings.png` is Dictation; the `guide-*` shots open Vocabulary and Text & Polish by
+dashboard when its layout changes. The Settings page of `dashboard-settings.png` is Dictation; the `guide-*` shots open Vocabulary and Text & Commands by
 slug and hide the rows after the hotkey row on Dictation (selector in `GUIDE_SHOTS`). If a hide selector stops
 matching, the image simply gets longer: look at the
 result before committing.

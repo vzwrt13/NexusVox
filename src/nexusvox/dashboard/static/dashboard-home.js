@@ -5,7 +5,7 @@
 const HOME_TIPS = [
   "Say \"new paragraph\" or \"comma\" while you dictate: spoken punctuation and formatting work in English and German.",
   "Add names and product terms under Settings > Vocabulary so they are spelled the way you write them.",
-  "Select text, hold the dictation hotkey and tap the polish key to have it rewritten by voice.",
+  "Select text, hold the dictation hotkey and tap the command key to have it rewritten by voice.",
   "Record a meeting while you dictate: both keep working at the same time.",
   "Drop an audio file anywhere on the Recordings tab to transcribe it.",
   "Review lists dictations that may have been misheard, with the audio next to the text.",

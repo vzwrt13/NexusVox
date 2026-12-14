@@ -11,8 +11,8 @@ Nothing may stay muted after NexusVox lets go of the key, exits, or dies:
 
 - `release()` is idempotent and is called on key-up, in the `finally` of the recording
   cycle, from `atexit`, and from a watchdog timer that fires if key-up is never seen;
-- a muted session on a device that cannot be read at release stays on record, and the
-  next release tries again;
+- a muted session on a device that cannot be read at release stays on record and is tried
+  again on a timer and at the next hold, which mutes everything else as usual;
 - while a hold is active the affected sessions are written to a small state file, and
   `restore_leftovers()` unmutes them on the next start if the previous process was killed;
   when that file cannot be written, nothing is muted;
@@ -62,6 +62,8 @@ _SESSION_INACTIVE = 0
 _SESSION_ACTIVE = 1
 _SESSION_EXPIRED = 2
 
+_RETRY_MAX_S = 60.0  # the longest wait between two tries to restore a session that could not be reached
+
 
 class CaptureSession(Protocol):
     """The subset of a WASAPI capture session the guard needs."""
@@ -80,11 +82,18 @@ class CaptureSession(Protocol):
 
 
 class SessionList(list):
-    """The sessions of one enumeration, and the ids of the capture devices that could not be read."""
+    """The sessions of one enumeration, and what of it could not be read.
 
-    def __init__(self, sessions: Iterable[CaptureSession] = (), unreadable: Iterable[str] = ()) -> None:
+    `unreadable` holds the ids of capture devices that were not read completely; `unidentified` says that one of
+    them did not even give its id, so a session missing from the list may be on it.
+    """
+
+    def __init__(
+        self, sessions: Iterable[CaptureSession] = (), unreadable: Iterable[str] = (), unidentified: bool = False
+    ) -> None:
         super().__init__(sessions)
         self.unreadable: set[str] = set(unreadable)
+        self.unidentified = unidentified
 
 
 @dataclass(frozen=True)
@@ -118,6 +127,7 @@ class MicGuard:
         state_path: Path | None = None,
         watchdog_s: float = 30.0,
         still_held: Callable[[], bool] | None = None,
+        retry_s: float = 2.0,
     ) -> None:
         self._enumerate = enumerate
         self._still_held = still_held
@@ -125,7 +135,12 @@ class MicGuard:
         self._state_path = state_path
         self._watchdog_s = watchdog_s
         self._lock = threading.Lock()
+        # What the guard has muted and not restored: the current hold, or what a release could not reach.
         self._muted: list[MutedEntry] = []
+        self._holding = False  # True while the key is held and there are entries: no retry then
+        self._retry_s = retry_s  # first wait before an unfinished restore is tried again; 0 turns that off
+        self._retry_delay = retry_s
+        self._retry: threading.Timer | None = None
         # Instance ids of every session that existed at the hold: a stand-in for a vanished muted session is
         # never one of them, so a session the user muted before the hold is never unmuted.
         self._seen: set[str] = set()
@@ -158,19 +173,28 @@ class MicGuard:
             logger.exception("Mic guard: %s failed", fn.__name__)
 
     def hold(self) -> list[MutedEntry]:
-        """Mute every foreign session that is not already muted. Returns what was muted."""
+        """Mute every foreign session that is not already muted. Returns everything the guard holds muted."""
         with self._lock:
-            if self._muted:
+            if self._holding:
                 return list(self._muted)
             try:
                 sessions = self._enumerate()
             except Exception:
                 _log_enumeration_failure("nothing muted")
-                return []
+                self._begin_hold()
+                return list(self._muted)
+            self._cancel_retry()
+            # A release that could not finish left entries. Restore what can be reached now, so it is muted and
+            # recorded again below; what is still out of reach is carried through this hold.
+            if self._muted:
+                _restored, _missing, self._muted = self._restore(self._muted, self._seen, sessions)
+            carried = self._muted
 
             targets: list[tuple[CaptureSession, MutedEntry]] = []
             outcomes: list[tuple[CaptureSession, str]] = []
             seen = {s.instance_id for s in sessions}
+            if carried:
+                seen |= self._seen
             for s in sessions:
                 if s.pid == 0:
                     continue  # system sounds, not an app
@@ -196,9 +220,10 @@ class MicGuard:
             # Persist before muting: if we die between the two, the next start unmutes
             # sessions that were unmuted anyway, which is harmless. Without the file a crash
             # during the hold would leave them muted for good, so then nothing is muted.
-            entries = [e for _, e in targets]
+            entries = carried + [e for _, e in targets]
             if not self._write_state(entries, seen):
                 logger.error("Mic guard: cannot record the sessions to restore after a crash, nothing muted")
+                self._begin_hold()
                 return []
             self._seen = seen
 
@@ -212,18 +237,23 @@ class MicGuard:
                 else:
                     muted.append(entry)
                     outcomes.append((s, "muted"))
-            self._muted = muted
-            if not muted:
+            self._muted = carried + muted
+            if not self._muted:
                 self._clear_state()
-            elif self._watchdog_s > 0:
-                self._arm_watchdog()
+            self._begin_hold()
             logger.info(
                 "Mic guard: muted %d capture session(s), %d already muted%s",
                 len(muted),
                 sum(1 for _, outcome in outcomes if outcome == "already muted"),
                 "".join(f"; {s.app} (pid {s.pid}) on {s.device}: {outcome}" for s, outcome in outcomes),
             )
-            return list(muted)
+            return list(self._muted)
+
+    def _begin_hold(self) -> None:
+        """End of a `hold()`: entries stay as they are until the release, and the watchdog covers a lost key-up."""
+        self._holding = bool(self._muted)
+        if self._holding and self._watchdog_s > 0:
+            self._arm_watchdog()
 
     def release(self) -> int:
         """Restore every session muted by `hold()`. Idempotent. Returns how many were restored."""
@@ -231,30 +261,61 @@ class MicGuard:
             if self._watchdog is not None:
                 self._watchdog.cancel()
                 self._watchdog = None
+            self._holding = False
+            self._cancel_retry()
+            self._retry_delay = self._retry_s
             if not self._muted:
                 return 0
-            result = self._restore(self._muted, self._seen)
-            if result is None:
-                # Nothing was touched: keep the list and the state file so the next
-                # release (or the next start) retries instead of leaving them muted.
-                logger.error("Mic guard: %d session(s) still muted, will retry on the next release", len(self._muted))
-                return 0
-            restored, missing, unread = result
-            if missing:
-                logger.warning("Mic guard: %d muted session(s) vanished before restore", missing)
-            self._keep(unread, self._seen)
+            return self._restore_muted()
+
+    def _restore_muted(self, *, retrying: bool = False) -> int:
+        """Restore `_muted`, and arm a retry for what is left. Call with the lock held."""
+        level = logging.DEBUG if retrying else logging.ERROR  # said once, not at every retry
+        result = self._restore(self._muted, self._seen, quiet=retrying)
+        if result is None:
+            # Nothing was touched: keep the list and the state file and try again.
+            logger.log(level, "Mic guard: %d session(s) still muted, will retry", len(self._muted))
+            self._arm_retry()
+            return 0
+        restored, missing, unread = result
+        if missing:
+            logger.warning("Mic guard: %d muted session(s) vanished before restore", missing)
+        self._keep(unread, self._seen)
+        if unread:
+            logger.log(level, "Mic guard: %d session(s) on an unreadable device, will retry", len(unread))
+        if restored or not retrying:
             logger.info("Mic guard: restored %d capture session(s)", restored)
-            return restored
+        return restored
 
     def _keep(self, unread: list[MutedEntry], seen: set[str]) -> None:
-        """After a restore: forget everything but the sessions on devices that could not be read."""
+        """After a restore: forget everything but the entries that could not be reached."""
         self._muted = unread
         self._seen = seen if unread else set()
         if not unread:
             self._clear_state()
             return
-        logger.error("Mic guard: %d session(s) on an unreadable device, will retry on the next release", len(unread))
         self._write_state(unread, seen)
+        self._arm_retry()
+
+    def _arm_retry(self) -> None:
+        self._cancel_retry()
+        if self._retry_delay <= 0:
+            return
+        self._retry = threading.Timer(self._retry_delay, self._logged, args=(self._on_retry,))
+        self._retry.daemon = True
+        self._retry.start()
+
+    def _cancel_retry(self) -> None:
+        if self._retry is not None:
+            self._retry.cancel()
+            self._retry = None
+
+    def _on_retry(self) -> None:
+        with self._lock:
+            if self._holding or not self._muted:
+                return  # a hold took the entries over, or nothing is left
+            self._retry_delay = min(self._retry_delay * 2, _RETRY_MAX_S)
+            self._restore_muted(retrying=True)
 
     def _arm_watchdog(self) -> None:
         self._watchdog = threading.Timer(self._watchdog_s, self._on_watchdog)
@@ -290,51 +351,77 @@ class MicGuard:
 
     def restore_leftovers(self) -> int:
         """Unmute sessions a previous, killed NexusVox left muted. Call once at startup."""
-        entries, seen = self._read_state()
-        if not entries:
-            return 0
         with self._lock:
+            if self._muted:
+                return 0  # a hold got here first (the hotkey starts earlier): the state file is its own now
+            entries, seen = self._read_state()
+            if not entries:
+                return 0
             # Windows persists per-app mute under the session identifier, so a session that
             # was restarted since the crash is still muted: its stand-in is restored too.
             result = self._restore(entries, seen)
             if result is None:
-                return 0  # state file kept, the next start tries again
+                self._muted, self._seen = entries, seen  # the state file stays; retried while running
+                self._arm_retry()
+                return 0
             restored, _missing, unread = result
             self._keep(unread, seen)
         logger.info("Mic guard: restored %d microphone session(s) left muted by a previous run", restored)
         return restored
 
-    def _restore(self, entries: list[MutedEntry], seen: set[str]) -> tuple[int, int, list[MutedEntry]] | None:
+    def _restore(
+        self,
+        entries: list[MutedEntry],
+        seen: set[str],
+        sessions: list[CaptureSession] | None = None,
+        *,
+        quiet: bool = False,
+    ) -> tuple[int, int, list[MutedEntry]] | None:
         """Unmute the muted sessions, and one stand-in for each that vanished or expired.
 
         A stand-in has that session's stable identifier, did not exist at the hold (`seen`), is muted now
         (Windows carried the mute over) and is neither NexusVox's own nor the system's. An expired session is
         unmuted as well. Returns (restored, missing, unread): the sessions unmuted, the number of vanished ones
-        without a stand-in, and the entries on a device that could not be read. None when enumeration failed and
-        nothing was touched.
+        without a stand-in, and the entries that may be on a device that could not be read. None when enumeration
+        failed and nothing was touched. `sessions` is an enumeration the caller already made.
         """
-        try:
-            sessions = self._enumerate()
-        except Exception:
-            _log_enumeration_failure("nothing restored")
-            return None
+        if sessions is None:
+            try:
+                sessions = self._enumerate()
+            except Exception:
+                if quiet:
+                    logger.debug("Mic guard: enumeration failed again", exc_info=True)
+                else:
+                    _log_enumeration_failure("nothing restored")
+                return None
         unreadable = getattr(sessions, "unreadable", set())
+        unidentified = getattr(sessions, "unidentified", False)
         present = {s.instance_id for s in sessions}
         live = {s.instance_id for s in sessions if s.state != _SESSION_EXPIRED}
         wanted = {e.instance_id for e in entries}
         ended = Counter(e.session_id for e in entries if e.instance_id not in live and e.session_id)
+        stood_in: Counter[str] = Counter()
         restored = 0
         # Live sessions first, so an expired one never takes the place of the stand-in that is in use.
         for s in sorted(sessions, key=lambda s: s.state == _SESSION_EXPIRED):
             if s.instance_id in wanted:
                 restored += self._unmute(s)
-            elif ended[s.session_id] > 0 and self._is_stand_in(s, seen):
-                ended[s.session_id] -= 1
+            elif ended[s.session_id] > stood_in[s.session_id] and self._is_stand_in(s, seen):
+                stood_in[s.session_id] += 1
                 restored += self._unmute(s)
-        lost = [e for e in entries if e.instance_id not in present]
-        unread = [e for e in lost if e.device_id in unreadable]
-        gone = Counter(e.session_id for e in lost if e not in unread and e.session_id)
-        return restored, sum((gone & ended).values()), unread  # `ended` now counts those without a stand-in
+        missing = 0
+        unread: list[MutedEntry] = []
+        for e in entries:
+            if e.instance_id in present:
+                continue
+            if stood_in[e.session_id] > 0:
+                stood_in[e.session_id] -= 1
+            # An entry without a device id (an older state file) may be on any device that was not read.
+            elif unidentified or (e.device_id in unreadable if e.device_id else unreadable):
+                unread.append(e)
+            elif e.session_id:
+                missing += 1
+        return restored, missing, unread
 
     def _is_stand_in(self, s: CaptureSession, seen: set[str]) -> bool:
         if s.instance_id in seen or s.pid == 0 or s.pid in self._own_pids:
@@ -431,6 +518,12 @@ def _process_name(pid: int) -> str:
         return "unknown process"
 
 
+def _device_label(device_id: str) -> str:
+    """How the log names a capture device: a short part of its id. Its friendly name can hold the owner's name
+    (Bluetooth headsets), and the Feedback tab's log report sends the log."""
+    return f"mic {device_id.rsplit('.', 1)[-1].strip('{}')[:8] or 'unknown'}"
+
+
 def _device_name(device) -> str:
     from pycaw.pycaw import AudioUtilities
 
@@ -469,15 +562,25 @@ def enumerate_capture_sessions() -> SessionList:
         except Exception:
             logger.warning("Mic guard: cannot read capture device %d of %d", d + 1, count)
             logger.debug("Mic guard: capture device failure", exc_info=True)
-            result.unreadable.add(device_id)
+            _mark_unread(result, device_id)
             continue
-        name = _device_name(device)
+        label = _device_label(device_id)
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug("Mic guard: %s is %s", label, _device_name(device))
         for i in range(session_count):
             try:
-                result.append(WasapiCaptureSession(sessions.GetSession(i), name, device_id))
+                result.append(WasapiCaptureSession(sessions.GetSession(i), label, device_id))
             except Exception:
                 logger.debug("Mic guard: skipping unreadable session %d", i, exc_info=True)
+                _mark_unread(result, device_id)
     return result
+
+
+def _mark_unread(result: SessionList, device_id: str) -> None:
+    if device_id:
+        result.unreadable.add(device_id)
+    else:
+        result.unidentified = True
 
 
 def create_mic_guard(

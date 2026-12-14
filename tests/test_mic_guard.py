@@ -37,6 +37,7 @@ class FakeSession:
 def _guard(sessions, **kw) -> MicGuard:
     kw.setdefault("own_pids", {999})
     kw.setdefault("watchdog_s", 0)
+    kw.setdefault("retry_s", 0)
     return MicGuard(lambda: list(sessions), **kw)
 
 
@@ -126,7 +127,7 @@ def test_release_keeps_state_when_enumeration_fails(tmp_path):
             raise RuntimeError("default capture device changed")
         return [s]
 
-    g = MicGuard(flaky, own_pids=set(), watchdog_s=0, state_path=path)
+    g = MicGuard(flaky, own_pids=set(), watchdog_s=0, retry_s=0, state_path=path)
     g.hold()
 
     # The failed release touches nothing and forgets nothing, so the next one can retry.
@@ -461,7 +462,7 @@ def test_a_device_that_cannot_be_read_at_release_is_retried(tmp_path):
     webcam = FakeSession(2, app="chrome", device="webcam")
     listing = [SessionList([headset, webcam])]
     path = tmp_path / STATE_FILENAME
-    g = MicGuard(lambda: listing[0], own_pids=set(), watchdog_s=0, state_path=path)
+    g = MicGuard(lambda: listing[0], own_pids=set(), watchdog_s=0, retry_s=0, state_path=path)
 
     g.hold()
     listing[0] = SessionList([headset], unreadable={"webcam"})
@@ -484,7 +485,8 @@ def test_restore_after_a_crash_keeps_the_record_of_an_unreadable_device(tmp_path
     webcam = FakeSession(2, app="chrome", device="webcam")
     _killed_during_hold(path, [webcam])
 
-    g = MicGuard(lambda: SessionList(unreadable={"webcam"}), own_pids=set(), watchdog_s=0, state_path=path)
+    g = _guard(SessionList(), state_path=path)
+    g._enumerate = lambda: SessionList(unreadable={"webcam"})
     assert g.restore_leftovers() == 0
     assert path.exists()
 
@@ -497,11 +499,13 @@ def test_restore_after_a_crash_keeps_the_record_of_an_unreadable_device(tmp_path
 
 
 class _FakeDevice:
-    def __init__(self, device_id: str, controls: list | None):
-        self.device_id = device_id
+    def __init__(self, device_id: str | None, controls: list | None):
+        self.device_id = device_id  # None: GetId fails
         self.controls = controls  # None: the device cannot be activated
 
     def GetId(self):
+        if self.device_id is None:
+            raise OSError("device is going away")
         return self.device_id
 
     def Activate(self, *_args):
@@ -539,10 +543,16 @@ def capture_devices(monkeypatch):
             return devices[0]  # the console default; the guard must not stop there
 
     monkeypatch.setattr(mic_guard, "ensure_com", lambda: None)
-    monkeypatch.setattr(mic_guard, "_device_name", lambda device: device.GetId())
-    monkeypatch.setattr(
-        mic_guard, "WasapiCaptureSession", lambda control, device, device_id: FakeSession(control, device=device)
-    )
+
+    def session(control, label, device_id):
+        if control == "broken":
+            raise OSError("session is going away")
+        s = FakeSession(control, device=device_id)
+        s.device = label
+        return s
+
+    monkeypatch.setattr(mic_guard, "_device_name", lambda device: "Jane's AirPods")
+    monkeypatch.setattr(mic_guard, "WasapiCaptureSession", session)
     monkeypatch.setattr(AudioUtilities, "GetDeviceEnumerator", staticmethod(Enumerator))
     return devices
 
@@ -558,10 +568,10 @@ def test_a_session_on_the_communications_device_is_muted_and_restored(capture_de
             listed.setdefault(s.pid, s)
         return SessionList([listed[s.pid] for s in sessions])
 
-    g = MicGuard(enumerate_once, own_pids=set(), watchdog_s=0)
+    g = MicGuard(enumerate_once, own_pids=set(), watchdog_s=0, retry_s=0)
 
     assert sorted(e.pid for e in g.hold()) == [1, 2]
-    assert listed[2].device == "communications" and listed[2].muted
+    assert listed[2].device_id == "communications" and listed[2].muted
     assert g.release() == 2
     assert not listed[1].muted and not listed[2].muted
 
@@ -578,3 +588,190 @@ def test_a_device_that_cannot_be_read_does_not_hide_the_others(capture_devices):
 def test_no_capture_device_at_all_is_an_error(capture_devices):
     with pytest.raises(RuntimeError):
         mic_guard.enumerate_capture_sessions()
+
+
+def test_the_log_names_a_device_by_a_short_id_and_its_friendly_name_only_at_debug(capture_devices, caplog):
+    capture_devices.append(_FakeDevice("{0.0.1.00000000}.{1a2b3c4d-0000-1111-2222-333344445555}", [1]))
+
+    with caplog.at_level("DEBUG", logger="nexusvox.mic_guard"):
+        _guard(mic_guard.enumerate_capture_sessions()).hold()
+
+    above_debug = " ".join(r.getMessage() for r in caplog.records if r.levelname != "DEBUG")
+    assert "on mic 1a2b3c4d: muted" in above_debug
+    assert "Jane" not in above_debug
+    assert any(r.getMessage() == "Mic guard: mic 1a2b3c4d is Jane's AirPods" for r in caplog.records)
+
+
+def test_a_device_that_refuses_its_id_is_reported_as_unidentified(capture_devices):
+    capture_devices += [_FakeDevice(None, [1]), _FakeDevice("webcam", [3])]
+
+    sessions = mic_guard.enumerate_capture_sessions()
+
+    assert [s.pid for s in sessions] == [3]
+    assert sessions.unidentified
+    assert sessions.unreadable == set()
+
+
+def test_a_session_that_cannot_be_read_marks_its_device_unreadable(capture_devices):
+    capture_devices.append(_FakeDevice("webcam", ["broken", 3]))
+
+    sessions = mic_guard.enumerate_capture_sessions()
+
+    assert [s.pid for s in sessions] == [3]
+    assert sessions.unreadable == {"webcam"}
+
+
+# -- a release that could not finish ----------------------------------------------------------
+
+
+def _with_unreadable_webcam(**kw):
+    """A guard whose release could not read the webcam, and the list it enumerates (a one-element box)."""
+    headset = FakeSession(1, app="teams")
+    webcam = FakeSession(2, app="chrome", device="webcam")
+    listing = [SessionList([headset, webcam])]
+    g = _guard([], **kw)
+    g._enumerate = lambda: listing[0]
+    g.hold()
+    listing[0] = SessionList([headset], unreadable={"webcam"})
+    g.release()
+    assert (headset.muted, webcam.muted) == (False, True)
+    return g, listing, headset, webcam
+
+
+def _wait_until(condition) -> None:
+    for _ in range(200):
+        if condition():
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError("timed out")
+
+
+def test_the_next_hold_still_mutes_while_a_device_is_unreadable(tmp_path):
+    path = tmp_path / STATE_FILENAME
+    g, listing, headset, webcam = _with_unreadable_webcam(state_path=path)
+
+    g.hold()
+
+    assert headset.muted is True
+    assert sorted(e.pid for e in g.muted_entries) == [1, 2]
+    assert sorted(e["pid"] for e in json.loads(path.read_text())["entries"]) == [1, 2]
+
+    listing[0] = SessionList([headset, webcam])
+    assert g.release() == 2
+    assert (headset.muted, webcam.muted) == (False, False)
+    assert not path.exists()
+
+
+def test_the_next_hold_takes_a_readable_again_session_over_and_restores_it():
+    g, listing, headset, webcam = _with_unreadable_webcam()
+    listing[0] = SessionList([headset, webcam])
+
+    g.hold()
+    assert (headset.muted, webcam.muted) == (True, True)
+
+    assert g.release() == 2
+    assert webcam.set_calls == [True, False, True, False]
+    assert not g.active
+
+
+def test_an_unfinished_restore_is_retried_without_another_key_press(tmp_path):
+    path = tmp_path / STATE_FILENAME
+    g, listing, headset, webcam = _with_unreadable_webcam(retry_s=0.01, state_path=path)
+
+    listing[0] = SessionList([headset, webcam])
+
+    _wait_until(lambda: not path.exists())  # the last thing a restore does
+    assert webcam.muted is False
+    assert not g.active
+
+
+def test_a_failed_enumeration_at_release_is_retried():
+    s = FakeSession(1)
+    fail = [False]
+
+    def enumerate_sessions():
+        if fail[0]:
+            raise OSError("no capture device")
+        return [s]
+
+    g = _guard([], retry_s=0.01)
+    g._enumerate = enumerate_sessions
+    g.hold()
+    fail[0] = True
+    assert g.release() == 0
+    fail[0] = False
+
+    _wait_until(lambda: not g.active)
+    assert s.muted is False
+
+
+def test_a_retry_never_unmutes_during_a_hold():
+    g, listing, headset, webcam = _with_unreadable_webcam()
+    listing[0] = SessionList([headset, webcam])
+    g.hold()
+
+    g._on_retry()  # a timer that had already fired when the hold took over
+
+    assert (headset.muted, webcam.muted) == (True, True)
+
+
+def test_entries_stay_on_record_when_a_device_without_an_id_could_not_be_read():
+    s = FakeSession(1, app="chrome", device="webcam")
+    listing = [SessionList([s])]
+    g = _guard([])
+    g._enumerate = lambda: listing[0]
+    g.hold()
+
+    listing[0] = SessionList(unidentified=True)
+    assert g.release() == 0
+    assert g.active
+
+    listing[0] = SessionList([s])
+    assert g.release() == 1
+    assert s.muted is False
+
+
+def test_an_entry_of_an_older_state_file_is_kept_only_while_something_is_unreadable(tmp_path):
+    path = tmp_path / STATE_FILENAME
+    old = {"ts": 0, "entries": [{"pid": 1, "instance_id": "gone|1", "session_id": "gone"}]}
+    path.write_text(json.dumps(old))
+    g = _guard([], state_path=path)
+    g._enumerate = lambda: SessionList(unreadable={"webcam"})
+
+    g.restore_leftovers()
+    assert path.exists()
+
+    g._enumerate = SessionList
+    g.release()
+    assert not g.active
+    assert not path.exists()
+
+
+def test_a_hold_whose_enumeration_fails_still_keeps_retries_away():
+    g, listing, headset, webcam = _with_unreadable_webcam()
+
+    def boom():
+        raise OSError("audio service restarting")
+
+    g._enumerate = boom
+    g.hold()
+    g._enumerate = lambda: SessionList([headset, webcam])
+
+    g._on_retry()
+
+    assert webcam.muted is True
+    assert g.release() == 1
+    assert webcam.muted is False
+
+
+def test_a_late_restore_of_leftovers_does_not_touch_a_hold_in_progress(tmp_path):
+    path = tmp_path / STATE_FILENAME
+    s = FakeSession(1)
+    g = _guard([s], state_path=path)
+
+    g.hold()
+
+    assert g.restore_leftovers() == 0
+    assert s.muted is True
+    assert path.exists()
+    assert g.release() == 1

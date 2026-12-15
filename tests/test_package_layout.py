@@ -20,7 +20,6 @@ FIXED_LOGGERS = {
     "__main__.py": "nexusvox",
     "app/common.py": "nexusvox.app",
     "audio/capture.py": "nexusvox.audio",
-    "audio/mic_guard.py": "nexusvox.mic_guard",
     "audio/remote_mic.py": "nexusvox.remote_mic",
     "dashboard/api_base.py": "nexusvox.dashboard.api",
     "dashboard/routes_extensions.py": "nexusvox.dashboard",

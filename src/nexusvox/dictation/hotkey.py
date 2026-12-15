@@ -466,8 +466,7 @@ class HotkeyListener:
 
         The app calls this when a cycle aborts before its recording was stopped.
         In toggle mode nothing else would ever clear `_active`: the next press
-        would count as the "stop" of a recording that no longer exists, and the
-        mic guard would stay muted because `still_recording()` keeps saying yes.
+        would count as the "stop" of a recording that no longer exists.
         """
         with self._lock:
             timer, self._stop_timer = self._stop_timer, None
@@ -483,25 +482,6 @@ class HotkeyListener:
         """
         with self._lock:
             pass
-
-    def modifiers_physically_down(self) -> bool:
-        """True while every key of the binding is physically held, asked straight from Win32.
-
-        Independent of the pynput hook, so it still answers correctly if a key-up event
-        was lost (used by the mic guard watchdog to tell a long dictation from a stuck hold).
-        """
-        user32 = ctypes.windll.user32
-        groups: list[tuple[int, ...]] = [_MODIFIER_VKS[m] for m in self._modifiers]
-        if self._key_vk is not None:
-            groups.append((self._key_vk,))
-        return all(any(user32.GetAsyncKeyState(vk) & 0x8000 for vk in vks) for vks in groups)
-
-    def still_recording(self) -> bool:
-        """Whether the user still means to record: physical keys in hold mode, the
-        toggle state in toggle mode (there the keys are up while recording)."""
-        if self.mode == "toggle":
-            return self._active
-        return self.modifiers_physically_down()
 
     # -- lifecycle ------------------------------------------------------------
 

@@ -33,6 +33,7 @@ def _running_app(monkeypatch) -> tuple[NexusVoxApp, MagicMock]:
     """An app `run()` can start, without any real component; also the dashboard API its shutdown reports to."""
     api = MagicMock()
     patch_app(monkeypatch, "running_dashboard_api", lambda: api)
+    patch_app(monkeypatch, "repair_leftover_mute", lambda data_dir: None)  # never a real microphone
     app = NexusVoxApp.__new__(NexusVoxApp)
     app._config = Config()
     app._autostart = True  # the dashboard is not opened: no browser in a test
@@ -44,7 +45,6 @@ def _running_app(monkeypatch) -> tuple[NexusVoxApp, MagicMock]:
     app._audio = MagicMock()
     app._edit_watcher = MagicMock()
     app._stats_pool = MagicMock()
-    app._mic_guard = None
     app._remote_mic = None
     app._remote_recording = False
     app._transcriber_lock = asyncio.Lock()
@@ -102,6 +102,19 @@ def _start_and_quit(monkeypatch, *, autostart: bool, setup_done: bool) -> MagicM
     app.run()
     thread.join(5)
     return opened
+
+
+def test_the_start_repairs_a_mute_left_in_the_data_folder(monkeypatch, tmp_path):
+    app, _ = _running_app(monkeypatch)
+    app._config.database.path = str(tmp_path / "nexusvox.db")
+    repaired = []
+    patch_app(monkeypatch, "repair_leftover_mute", repaired.append)
+    ready = threading.Event()
+    app._tray.start.side_effect = ready.set
+    thread = _quit_once(app, ready)
+    app.run()
+    thread.join(5)
+    assert repaired == [tmp_path]
 
 
 def test_a_manual_start_opens_the_dashboard(monkeypatch):
@@ -182,17 +195,16 @@ def test_a_crash_of_the_main_loop_still_runs_the_shutdown(monkeypatch):
     _assert_shut_down(app, api)
 
 
-def test_the_shutdown_stops_the_hook_then_releases_the_mic_guard_and_survives_a_failing_step(monkeypatch):
+def test_the_shutdown_stops_the_hook_first_and_survives_a_failing_step(monkeypatch):
     app, api = _running_app(monkeypatch)
     steps = []
-    app._mic_guard = MagicMock()
-    app._mic_guard.release.side_effect = lambda: steps.append("mic guard")
 
     def broken_hotkey_stop():
         steps.append("hotkey")
         raise RuntimeError("hook already gone")
 
     app._hotkey.stop.side_effect = broken_hotkey_stop
+    app._meeting_hotkey.stop.side_effect = lambda: steps.append("meeting hotkey")
     loop_thread = []
     app._stats_pool.shutdown.side_effect = lambda **_kw: loop_thread.append(threading.get_ident())
 
@@ -201,8 +213,7 @@ def test_the_shutdown_stops_the_hook_then_releases_the_mic_guard_and_survives_a_
         await app._shutdown()
 
     asyncio.run(scenario())
-    # No press can mute again once the hook is gone; the last step releases a hold it queued before.
-    assert steps == ["hotkey", "mic guard", "mic guard"]
+    assert steps == ["hotkey", "meeting hotkey"]  # no press starts a recording once the hook is gone
     _assert_shut_down(app, api)  # every later step still ran
     assert loop_thread[0] != loop_thread[1]  # a locked database never holds the loop
 
@@ -430,7 +441,6 @@ def _take_app(monkeypatch, *, stop_info, press_time=100.0) -> NexusVoxApp:
     app._overlay = None
     app._press_time = press_time
     app._tray = MagicMock()
-    app._mic_guard = None
     app._audio = MagicMock()
     app._stream_audio = AsyncMock(return_value=bytearray(b"\x01\x00"))
     app._polish_selection = AsyncMock()

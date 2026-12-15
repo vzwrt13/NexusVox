@@ -47,7 +47,6 @@ def _app(
     app._overlay = None
     app._press_time = time.monotonic()
     app._tray = MagicMock()
-    app._mic_guard = None
     app._send_os_command = MagicMock(return_value="ok")
     return app
 
@@ -637,7 +636,6 @@ def test_the_cap_ends_the_recording_and_the_text_so_far_is_processed(monkeypatch
     app._audio.start.side_effect = None
     app._stop_info = None
     app._config.hotkey.max_recording_s = 0.05  # nobody ends this recording
-    app._mic_guard = MagicMock()
 
     async def cycle():
         app._record_stop_event = asyncio.Event()
@@ -646,7 +644,6 @@ def test_the_cap_ends_the_recording_and_the_text_so_far_is_processed(monkeypatch
     asyncio.run(cycle())
     assert pasted == ["Hallo Welt"]
     app._hotkey.cancel.assert_called()  # the toggle intent is cleared too
-    app._mic_guard.release_async.assert_called()
 
 
 def test_a_toggle_take_under_300_ms_is_dropped(monkeypatch):

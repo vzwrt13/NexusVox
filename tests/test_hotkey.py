@@ -112,21 +112,12 @@ def test_mode_switch_is_live():
     assert events == ["start", "stop", "start"] and hk.active
 
 
-def test_still_recording_uses_toggle_state_in_toggle_mode():
-    hk, _, _ = _listener("toggle")
-    _press_combo(hk)
-    _release_combo(hk)
-    assert hk.still_recording() is True
-    _press_combo(hk)
-    assert hk.still_recording() is False
-
-
 def test_cancel_drops_intent_without_callback():
     hk, events, _ = _listener("toggle")
     _press_combo(hk)
     _release_combo(hk)
     hk.cancel()
-    assert events == ["start"] and not hk.active and hk.still_recording() is False
+    assert events == ["start"] and not hk.active
     _press_combo(hk)  # the next press starts a new recording instead of "stopping" the lost one
     assert events == ["start", "start"] and hk.active
 
@@ -561,8 +552,6 @@ def test_right_win_counts_as_a_held_win_modifier(monkeypatch):
 
     monkeypatch.setattr(ctypes, "windll", type("W", (), {"user32": FakeUser32})(), raising=False)
     assert hotkey._physical_modifiers() == {"ctrl", "win"}
-    hk, _, _ = _listener("hold", modifiers=("ctrl", "win"))
-    assert hk.modifiers_physically_down() is True
 
 
 # -- Toggle: marker keys end the recording, grace window, Escape -------------------

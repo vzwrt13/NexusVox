@@ -10,9 +10,9 @@
 | Paste the last text again | Paste key (`V`) while holding | Hotkey + `V` |
 | Voice command (`[os_control]`) | Voice command key while holding | Hotkey + voice command key |
 | Marker already held at the start | Counts | Counts, also when you end with the plain hotkey |
-| Escape during a recording | Cancels: nothing is pasted, the mic guard is released, the overlay closes | Same |
+| Escape during a recording | Cancels: nothing is pasted, the overlay closes | Same |
 | Escape with no recording | Reaches the app unchanged | Same |
-| Another key joins the start chord (Ctrl+Win+Alt+letter, Ctrl+Win+Left/Right) | Discards the recording at once (within 1 s of the start): nothing is transcribed or pasted, the mic guard is released, the overlay closes. The key still reaches the app. A key struck later, or a volume/media key, a macro-pad or other injected key, does not count. A chord that completes while an extra modifier is already held does not start at all | Same, while the keys of the start chord are still held. Once they are released the recording runs on and typing never touches it. A stop chord is never refused |
+| Another key joins the start chord (Ctrl+Win+Alt+letter, Ctrl+Win+Left/Right) | Discards the recording at once (within 1 s of the start): nothing is transcribed or pasted, the overlay closes. The key still reaches the app. A key struck later, or a volume/media key, a macro-pad or other injected key, does not count. A chord that completes while an extra modifier is already held does not start at all | Same, while the keys of the start chord are still held. Once they are released the recording runs on and typing never touches it. A stop chord is never refused |
 | Start chime, tray and overlay | Appear 250 ms after the key press (`START_CUE_DELAY_S`, and never sooner than 120 ms after the microphone opened, `START_CUE_MIN_WAIT_S`, so a slow server connection cannot use the wait up), so a discard is silent; audio is captured from the first moment. A release inside that time still gets its start/stop pair | Same |
 | After `[hotkey].max_recording_s` (default 600 s) | Stops; what was said so far is processed normally (log line, tray notification) | Same |
 
@@ -33,7 +33,7 @@ The last section lists gaps and a proposed target for each.
 
 Code paths: `dictation/hotkey.py` (`HotkeyListener`, runs inside the keyboard hook), `app/events.py`
 (`_on_hotkey_activate/deactivate`), `app/cycle.py` (`_transcription_cycle`), `app/polish.py`
-(`_polish_selection`, `_paste_last_text`), `audio/mic_guard.py`. Tests: `tests/test_hotkey.py`.
+(`_polish_selection`, `_paste_last_text`). Tests: `tests/test_hotkey.py`.
 
 ## Vocabulary
 
@@ -62,7 +62,6 @@ Code paths: `dictation/hotkey.py` (`HotkeyListener`, runs inside the keyboard ho
 | Short press after recording began | Tiny audio goes to the transcriber; an empty transcript is dropped silently (`app/cycle.py`) | Same |
 | Escape | Not handled anywhere (no `Escape` in `src/` outside the dashboard JS) | Same |
 | Key swallowing | Binding key dead for the whole hold, even after modifiers go up | Binding key types again as soon as it is released |
-| Mic guard | Mutes on press, restores on release; watchdog re-arms while keys are physically down (`still_recording`, `dictation/hotkey.py:270`) | Mutes on start, restores on the stop press; watchdog re-arms while `_active` is true, i.e. forever |
 | Server unreachable at start | `connect()` raises, error cue, `cancel()` clears the intent (`_offline_stop`, `app/events.py`) | Same; without `cancel()` the next press would count as a stop |
 | Mode changed mid-recording | hold to toggle: keeps recording until the next press | toggle to hold: stops on the next key release |
 
@@ -112,9 +111,8 @@ Severity is a judgement from the code only; none was reproduced on a machine.
    and pastes. *Target:* Escape during a recording drops it without transcribing and plays
    a short cue, swallowing only that Escape. Needs a decision, since a global Escape hook
    must not eat Escape presses when no recording runs.
-4. **Forgotten toggle recording never ends (bug).** There is no maximum length, and the mic
-   guard watchdog only checks `_active` in toggle mode (`dictation/hotkey.py:270-275`), so other apps
-   stay muted indefinitely and audio keeps buffering in memory. *Target:* an optional
+4. **Forgotten toggle recording never ends (bug).** There is no maximum length, so audio keeps
+   buffering in memory. *Target:* an optional
    `[hotkey].max_recording_s` (default several minutes) that stops the recording like a
    press, and a stronger overlay cue while a toggle recording runs.
 5. **Short presses are silent (inconsistency).** A press released before the recording

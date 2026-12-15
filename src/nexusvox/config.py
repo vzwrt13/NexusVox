@@ -25,7 +25,6 @@ from .config_sections.features import (  # noqa: F401
     ExperimentalConfig,
     FeedbackConfig,
     LearnFromEditsConfig,
-    MicGuardConfig,
     OSCommandsConfig,
 )
 from .config_sections.hotkey import (  # noqa: F401
@@ -353,7 +352,6 @@ class Config:
     assistant: AssistantConfig = field(default_factory=AssistantConfig)
     os_control: OsControlConfig = field(default_factory=OsControlConfig)
     translator: TranslatorConfig = field(default_factory=TranslatorConfig)
-    mic_guard: MicGuardConfig = field(default_factory=MicGuardConfig)
     feedback: FeedbackConfig = field(default_factory=FeedbackConfig)
     learn_from_edits: LearnFromEditsConfig = field(default_factory=LearnFromEditsConfig)
     llm: LlmConfig = field(default_factory=LlmConfig)
@@ -571,7 +569,6 @@ def load_config(path: Path | None = None) -> Config:
     switcher_data = data.get("os_control", {})
     command_key = str(switcher_data.get("command_key", "Y")).upper()
     translator_data = data.get("translator", {})
-    mic_guard_data = data.get("mic_guard", {})
     feedback_data = data.get("feedback", {})
     learn_data = data.get("learn_from_edits", {})
     llm_data = data.get("llm", {})
@@ -677,10 +674,6 @@ def load_config(path: Path | None = None) -> Config:
             enabled=_strict_flag(translator_data, "enabled", "translator"),
             url=translator_data.get("url", "http://127.0.0.1:8003/translate"),
             timeout_s=_number(translator_data, "timeout_s", "translator", 8.0, positive=True),
-        ),
-        mic_guard=MicGuardConfig(
-            enabled=_strict_flag(mic_guard_data, "enabled", "mic_guard"),
-            watchdog_s=_number(mic_guard_data, "watchdog_s", "mic_guard", 30.0),  # 0 turns the watchdog off
         ),
         feedback=FeedbackConfig(
             mode=feedback_data.get("mode") if feedback_data.get("mode") in FEEDBACK_MODES else "sound",
@@ -999,11 +992,6 @@ def save_config(config: Config, path: Path | None = None) -> None:
                 ("enabled", config.translator.enabled),
                 ("url", config.translator.url),
                 ("timeout_s", config.translator.timeout_s),
-            ),
-            *_section(
-                "mic_guard",
-                ("enabled", config.mic_guard.enabled),
-                ("watchdog_s", config.mic_guard.watchdog_s),
             ),
             *_section("feedback", ("mode", config.feedback.mode)),
             *_section(

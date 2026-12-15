@@ -39,8 +39,6 @@ class InputEvents:
             _play(beep_error)  # otherwise the dead hotkey looks broken
             return
         self._press_time = time.monotonic()
-        if self._mic_guard is not None and self._config.mic_guard.enabled:
-            self._mic_guard.hold_async()
         if self._loop is not None and self._record_start_event is not None:
             self._loop.call_soon_threadsafe(self._record_start_event.set)
 
@@ -64,8 +62,6 @@ class InputEvents:
         if self._remote_recording:
             return
         self._stop_info = (self._hotkey.mark, False, self._hotkey.stop_requested_at)
-        if self._mic_guard is not None:
-            self._mic_guard.release_async()
         if self._loop is not None and self._record_stop_event is not None:
             self._loop.call_soon_threadsafe(self._record_stop_event.set)
 
@@ -73,8 +69,6 @@ class InputEvents:
         """Called from the hotkey thread when the recording is dropped, by Escape or (Hold) by a foreign key
         joining the chord: nothing is transcribed or pasted."""
         self._stop_info = (None, True, None)
-        if self._mic_guard is not None:
-            self._mic_guard.release_async()
         if self._loop is not None and self._record_stop_event is not None:
             self._loop.call_soon_threadsafe(self._record_stop_event.set)
 

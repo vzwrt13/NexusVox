@@ -31,7 +31,7 @@ class HotkeyConfig:
     # the spoken instruction through the [llm] model (Ctrl+Win+P). Empty: off.
     polish_key: str = ""
     # Every recording ends by itself after this many seconds, as if the user had ended it
-    # normally (a forgotten toggle recording would otherwise mute other apps forever). 0: no cap.
+    # normally (a forgotten toggle recording would otherwise run forever). 0: no cap.
     max_recording_s: int = 600
 
 

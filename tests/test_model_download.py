@@ -571,7 +571,6 @@ def _press_app(monkeypatch, *, setup_done: bool):
     app._config = MagicMock(hotkey=MagicMock(max_recording_s=600), setup_done=setup_done)
     app._press_time = 100.0
     app._audio = MagicMock()
-    app._mic_guard = None
     app._tray = MagicMock()
     app._overlay = None
     app._offline_stop = AsyncMock()

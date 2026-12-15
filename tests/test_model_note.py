@@ -662,6 +662,16 @@ def test_pip_introduces_ultra_in_the_release_that_brings_it():
     assert "Parakeet Ultra" in entry["title"] and entry["target"] == "settings/models"
 
 
+@needs_node
+def test_pip_names_the_release_changes_of_1_0_6_without_a_paid_plan():
+    from test_dashboard_fixes_js import run
+
+    data = (STATIC / "dashboard-pip-whats-new.js").read_text(encoding="utf-8")
+    entries = run("const out = (v) => console.log(JSON.stringify(v));\n" + data + "out(PIP_WHATS_NEW['1.0.6']);")
+    assert entries and all(e["title"] and e["text"] for e in entries)
+    assert not any("Pro" in e["title"].split() for e in entries)  # the popup is never about a paid plan
+
+
 # ── The way out: v3 when Ultra cannot be fetched (its CPU copy belongs to a third party) ──────────
 
 

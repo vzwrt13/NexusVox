@@ -81,7 +81,7 @@
     powershell -File packaging\sign_release.ps1 -Thumbprint 0123456789ABCDEF0123456789ABCDEF01234567
 
 .EXAMPLE
-    powershell -File packaging\sign_release.ps1 -ProCheckout F:\Claude-Projects\nexusvox-pro -Tag v1.0.5
+    powershell -File packaging\sign_release.ps1 -ProCheckout F:\Claude-Projects\nexusvox-pro -Tag v1.0.6
 #>
 [CmdletBinding()]
 param(

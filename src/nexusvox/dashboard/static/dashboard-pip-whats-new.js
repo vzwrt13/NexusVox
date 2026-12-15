@@ -14,6 +14,10 @@
 //     page ("settings/vocabulary", "analytics/week"). An entry without a target has no "Show me" link.
 //   - pick the features worth a mention, not every change: three or four steps are plenty.
 const PIP_WHATS_NEW = {
+  "1.0.6": [
+    { title: "Clearer command keys", text: "The Commands page now names its hotkeys Text command key and Voice command key.", target: "settings/commands" },
+    { title: "No more muted microphones", text: "The mute-other-apps option is gone because Windows cannot mute one app. A microphone that an older version left muted is unmuted once at start." },
+  ],
   "1.0.5": [
     { title: "Meet Parakeet Ultra", text: "A newer speech model that makes fewer mistakes in longer speech; short dictations come out about the same. You find it under Settings > Models.", target: "settings/models" },
     { title: "Commands in one place", text: "Voice commands that rewrite selected text now live on one Settings page, with nine starters to try.", target: "settings/commands" },

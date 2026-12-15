@@ -239,9 +239,9 @@ Pro is on sale from 1.0.6 on, with a 7-day free trial that you start in the Pro 
 
 - **App modes**: give an app its own style (casual, formal, concise, clean-up only or your own instruction), rewritten by a local language model.
 - **Snippets**: save text you type often under a short name and insert it by voice.
-- **Automatic summaries** of each meeting.
+- **Automatic summaries** of each meeting. They start by themselves on a PC with an NVIDIA GPU (CUDA); on other PCs you start a summary by hand.
 - **Ask your recordings**: search uploads and meetings offline and get an answer from the matching passages.
-- **Talk analysis**: each speaker's share, talk time, turns, interruptions and longest monologue.
+- **Talk analysis**: interruptions and the longest monologue per speaker, on top of the share, talk time and turns that the free app already shows.
 - **Voice profiles**: with your consent, NexusVox remembers a voice you have named; the profiles stay on your PC.
 - **Speaker detection without an NVIDIA GPU**, on the processor.
 

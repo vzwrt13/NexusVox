@@ -81,6 +81,14 @@ operation involves capabilities that look alarming out of context:
   only when Windows confirms a valid, timestamped Authenticode signature by
   NightShift AI GmbH; anything else is deleted unrun.
 
+  NexusVox Pro adds one more connection, to `licence.nexusvox.app`, and only when
+  Pro is installed. Starting a free trial sends the email address you type and a
+  hashed device ID. Activating a licence key, listing or removing a PC, and the
+  background renewal of a monthly licence send the licence ID, a hashed device ID
+  and the NexusVox version, nothing else. Without a Pro licence nothing is sent;
+  with one, the renewal check runs in the background and contacts the server when
+  a renewal is due, without a click. Audio and text are never part of it.
+
 ## Trust boundary
 
 Everything above runs as your user, on your machine, inside your session.

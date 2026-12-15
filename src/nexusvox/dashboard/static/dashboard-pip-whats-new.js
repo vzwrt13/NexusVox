@@ -15,7 +15,7 @@
 //   - pick the features worth a mention, not every change: three or four steps are plenty.
 const PIP_WHATS_NEW = {
   "1.0.6": [
-    { title: "Clearer command keys", text: "The Commands page now names its hotkeys Text command key and Voice command key.", target: "settings/commands" },
+    { title: "Text command key", text: "The hotkey that starts a text command has a clearer name now. You pick it under Settings > Text & Commands.", target: "settings/text-polish" },
     { title: "No more muted microphones", text: "The mute-other-apps option is gone because Windows cannot mute one app. A microphone that an older version left muted is unmuted once at start." },
   ],
   "1.0.5": [

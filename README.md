@@ -60,7 +60,7 @@ After the install, the dashboard opens and walks you through the microphone and 
 **Private by design.** Audio and text stay on your PC unless you point NexusVox at a server of your own. See
 [SECURITY.md](SECURITY.md) for what the app does on your machine.
 
-Summaries and minutes templates are part of [NexusVox Pro](https://nexusvox.app/pro), which is in development. Everything above is the free app.
+Summaries of meetings are part of [NexusVox Pro](https://nexusvox.app/pro). Everything above is the free app.
 
 ---
 
@@ -229,13 +229,23 @@ Starting NexusVox from the Start menu or a shortcut opens the dashboard; the Win
 
 ---
 
-## Free and Pro (coming soon)
+## Free and Pro
 
 The **core of NexusVox stays free and source-available under the PolyForm Noncommercial License 1.0.0**. That includes dictation, Commands, auto cleanup, file upload transcription and speaker detection. Basic export (TXT, SRT, VTT) is free. Nothing listed here is going to become paid.
 
 **Pro** is a separate, commercial extension that sits next to the core. It adds on top of NexusVox and does not take anything away from it.
 
-Pro is being built and is not on sale yet. The first planned Pro features are local summaries and minutes templates; there are no dates yet.
+Pro is on sale from 1.0.6 on, with a 7-day free trial that you start in the Pro tab of the app. Pro 1.0 adds:
+
+- **App modes**: give an app its own style (casual, formal, concise, clean-up only or your own instruction), rewritten by a local language model.
+- **Snippets**: save text you type often under a short name and insert it by voice.
+- **Automatic summaries** of each meeting. They start by themselves on a PC with an NVIDIA GPU (CUDA); on other PCs you start a summary by hand.
+- **Ask your recordings**: search uploads and meetings offline and get an answer from the matching passages.
+- **Talk analysis**: interruptions and the longest monologue per speaker, on top of the share, talk time and turns that the free app already shows.
+- **Voice profiles**: with your consent, NexusVox remembers a voice you have named; the profiles stay on your PC.
+- **Speaker detection without an NVIDIA GPU**, on the processor.
+
+Details and the trial: [nexusvox.app/pro](https://nexusvox.app/pro).
 
 Commercial use of the core needs NexusVox Pro or a commercial licence, available on request: info@nightshift-ai.de. Contributions are accepted under the [CLA](CONTRIBUTING.md#contributor-license-agreement-cla), which is what makes this possible.
 

@@ -171,6 +171,15 @@ def speech_segments(
     ]
 
 
+def speech_bounds(samples: np.ndarray) -> tuple[int, int]:
+    """The sample range from the first to the last frame that holds speech; all of the audio when none does."""
+    _ranges, speech = _analyse(samples, None, None)
+    frames = np.flatnonzero(speech)
+    if len(frames) == 0:
+        return 0, len(samples)
+    return int(frames[0]) * _PAUSE_FRAME, (int(frames[-1]) + 1) * _PAUSE_FRAME
+
+
 def _best_cut(
     quiet: np.ndarray, level: np.ndarray, lo: int, hi: int, min_pause: int, frames_per_s: float
 ) -> int | None:

@@ -363,6 +363,16 @@ class Extension:
         """
         return None
 
+    def speaker_note(self, transcript: FileTranscript, note: str) -> str | None:
+        """Change or drop the note that says why the speakers of a stored recording were not told apart.
+
+        The Recordings tab shows *note* with the transcript and, while there is one, does not count a meeting's
+        tracks as detected speakers. An extension that has labelled the speakers itself returns "" to drop it,
+        another text to show instead, or None to leave it. Called only for recordings that have such a note; a
+        failing or slow call (`HOOK_TIMEOUT_S`) leaves it. Keep it a lookup.
+        """
+        return None
+
     def dashboard_panels(self) -> list[DashboardPanel]:
         """Extra dashboard tabs."""
         return []
@@ -902,6 +912,18 @@ class ExtensionRegistry:
             if answers is not None:
                 out = answers
         return out
+
+    def speaker_note(self, transcript: FileTranscript, note: str, *, deadline: float | None = None) -> str:
+        """*note* as every extension's `speaker_note` leaves it, in load order; "" once one dropped it."""
+        if deadline is None:
+            deadline = time.monotonic() + HOOK_TIMEOUT_S
+        for extension in self.extensions:
+            if not note:
+                break
+            if self._overrides_hook(extension, "speaker_note"):
+                answer = self._text_hook(extension, "speaker_note", deadline, transcript, note)
+                note = note if answer is None else answer
+        return note
 
     @staticmethod
     def _display_all(extension: Extension, transcript: FileTranscript, texts: list[str]) -> list[str]:

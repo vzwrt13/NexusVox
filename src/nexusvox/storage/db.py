@@ -97,6 +97,8 @@ class Database:
             "ALTER TABLE file_transcriptions ADD COLUMN speaker_names TEXT",
             "ALTER TABLE file_transcriptions ADD COLUMN processing_ms INTEGER",
             "ALTER TABLE file_transcriptions ADD COLUMN title VARCHAR(255)",
+            "ALTER TABLE file_transcriptions ADD COLUMN speaker_note TEXT",
+            "ALTER TABLE file_transcriptions ADD COLUMN timing_note TEXT",
         ]
         with self._engine.connect() as conn:
             for sql in migrations:
@@ -597,6 +599,8 @@ class Database:
         audio_path: str | None = None,
         speaker_names: dict[int, str] | None = None,
         processing_ms: int | None = None,
+        speaker_note: str | None = None,
+        timing_note: str | None = None,
     ) -> FileTranscription:
         """Save a file-upload transcription record, with per-word timing when there is any.
 
@@ -618,6 +622,8 @@ class Database:
                 audio_path=audio_path,
                 speaker_names=json.dumps(speaker_names) if speaker_names else None,
                 processing_ms=processing_ms,
+                speaker_note=speaker_note,
+                timing_note=timing_note,
             )
             session.add(record)
             session.commit()

@@ -384,7 +384,7 @@ function recordingSignature(item) {
   const running = extensionUploadActions.filter((a) => runningUploadActions.has(`${a.id}:${item.id}`)).map((a) => a.id);
   return JSON.stringify([item.id, item.exports_unavailable, item.actions_unavailable, running, item.has_audio,
     item.original_filename, item.title, item.language, item.model, (item.text || "").length,
-    (item.cleaned_text || "").length]);
+    (item.cleaned_text || "").length, item.speaker_note]);
 }
 
 function currentDetail() {
@@ -435,7 +435,7 @@ function selectRecordingRow(id) {
 
 function recordingTextKey(item) {
   return JSON.stringify([(item.text || "").length, (item.cleaned_text || "").length, (item.text || "").slice(0, 200),
-    recShowOriginal.has(String(item.id))]);
+    item.speaker_note || "", recShowOriginal.has(String(item.id))]);
 }
 
 function buildRecordingDetail(item) {
@@ -931,7 +931,8 @@ function drawRecordingBody(detail, item) {
     if (!detail.isConnected || detail._textKey !== recordingTextKey(detail._item)) return;
     detail._turns = turns;
     detail._lines = transcriptLines(shownRecordingText(detail._item), turns, detail._item.kind);
-    detail._speakerCount = new Set(detail._lines.map((l) => l.who).filter(Boolean)).size;
+    const who = detail._lines.map((l) => l.who).filter(Boolean);
+    detail._speakerCount = detail._item.speaker_note ? 0 : new Set(who).size;
     if (!detail._editing) {
       detail.querySelector(".rec-meta").textContent = recordingDetailMeta(detail._item, detail._speakerCount);
     }
@@ -1076,9 +1077,22 @@ function transcriptLines(text, turns, kind) {
   });
 }
 
+// What is stored with the recording about its speakers: `speaker_note` says why they were not told apart or the tracks
+// not interleaved (an extension that labelled them drops it, see `speaker_note` in docs/EXTENSIONS.md), `timing_note`
+// how much of the audio has only guessed word times. One line each, above what it is about.
+function speakerNoteLines(...notes) {
+  return notes.filter(Boolean).map((text) => {
+    const line = document.createElement("p");
+    line.className = "rec-speaker-note";
+    setStatus(line, "warn", text);
+    return line;
+  });
+}
+
 function transcriptPanel(detail, item) {
   const wrap = document.createElement("div");
   wrap.className = "rec-transcript";
+  wrap.append(...speakerNoteLines(item.speaker_note, item.timing_note));
   if (item.cleaned_text) {
     const bar = document.createElement("div");
     bar.className = "rec-transcript-bar";
@@ -1273,7 +1287,7 @@ function applyTranscriptMark(detail) {
 //     div.rec-speaker-main
 //       span.rec-speaker-name[data-slot="name"]   the name; an extension may replace its content
 //       span.rec-speaker-bar > span.rec-speaker-fill
-//       span.rec-speaker-stats        share · talk time, turns
+//       span.rec-speaker-stats        share · talk time, turns (no turns when the rows are only a meeting's two tracks)
 //     span.rec-speaker-actions[data-slot="actions"]   empty, hidden until something is put in it
 const speakerRowHooks = []; // [{id, fn}] of NexusVoxExt.registerSpeakerRows
 
@@ -1307,7 +1321,7 @@ function speakerInitial(who) {
   return numbered ? numbered[1] : (Array.from(who.trim())[0] || "?").toUpperCase();
 }
 
-function speakerRow(s) {
+function speakerRow(s, detected) {
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -1338,7 +1352,7 @@ function speakerRow(s) {
   }
   const stats = el("span", "rec-speaker-stats");
   if (s.share !== null) stats.append(stat(s.share + "%", " · " + formatClock(Math.round(s.seconds))));
-  stats.append(stat(String(s.turns), s.turns === 1 ? " turn" : " turns"));
+  if (detected) stats.append(stat(String(s.turns), s.turns === 1 ? " turn" : " turns"));
   main.append(stats);
   const actions = el("span", "rec-speaker-actions");
   actions.dataset.slot = "actions";
@@ -1352,6 +1366,11 @@ function speakersPanel(detail, item) {
   const wrap = document.createElement("div");
   wrap.className = "rec-speakers";
   const speakers = speakerStats(detail._lines || []);
+  const note = item.speaker_note;
+  // The rows of a meeting stay (an extension may rename them), but as what they are.
+  const tracks = speakers.length ? "These are the recorded tracks, not detected speakers. " : "";
+  wrap.append(...speakerNoteLines(note && tracks + note, speakers.length && item.timing_note));
+  if (note && !speakers.length) return wrap;
   if (!speakers.length) {
     wrap.innerHTML = `<p class="empty-state">No speakers in this transcript. Turn on <strong>Detect speakers</strong> in the
       upload dialog to label who said what; meetings are always split by speaker.</p>`;
@@ -1359,7 +1378,7 @@ function speakersPanel(detail, item) {
   }
   const list = document.createElement("ul");
   list.className = "rec-speaker-list";
-  const rows = speakers.map((s) => ({ ...s, speaker: s.who, row: speakerRow(s) }));
+  const rows = speakers.map((s) => ({ ...s, speaker: s.who, row: speakerRow(s, !note) }));
   list.append(...rows.map((r) => r.row));
   // A redraw that was held back while a row was in use goes through when the focus leaves the list.
   list.addEventListener("focusout", (e) => {

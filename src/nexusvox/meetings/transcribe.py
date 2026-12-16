@@ -23,7 +23,7 @@ import struct
 import time
 import wave
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -511,7 +511,8 @@ def drop_dictation(
     """The microphone words minus those that touch a dictation take (padded by `margin` seconds on both sides).
 
     The microphone records what the user dictates; that text was typed elsewhere, so it does not belong in the
-    meeting. A word is dropped when its time span overlaps a padded range.
+    meeting. A word is dropped when its time span overlaps a padded range. A word whose time is only guessed stays: it
+    may have been said to the meeting (`guessed_near_dictation` tells when that matters).
     `dictations` must be sorted by start, as `load_meeting` returns it.
     """
     ranges = [(start - margin, end + margin) for start, end in dictations]  # sorted by start, as stored
@@ -523,10 +524,24 @@ def drop_dictation(
     kept = []
     for word in me:
         i = bisect.bisect_right(starts, word.end) - 1  # last range that starts before the word ends
-        if i >= 0 and reach[i] >= word.start:
+        if i >= 0 and reach[i] >= word.start and not word.guessed:
             continue
         kept.append(word)
     return kept
+
+
+def guessed_near_dictation(
+    me: list[Word], dictations: list[tuple[float, float]], margin: float = DICTATION_MARGIN_S
+) -> bool:
+    """Whether a stretch of microphone words with guessed times overlaps a dictation take, so what was dictated there
+    could not be told from what was said to the meeting."""
+    for guessed, run in itertools.groupby(me, key=lambda w: w.guessed):
+        if guessed:
+            words = list(run)
+            start, end = words[0].start - margin, words[-1].end + margin
+            if any(a <= end and b >= start for a, b in dictations):
+                return True
+    return False
 
 
 def interleave(me: list[Word], others: list[Word], slack: float = TURN_SLACK_S) -> list[Word]:
@@ -578,15 +593,20 @@ def merge_words(
     """
     mic_shift, system_shift = track_shifts(system_offset)
     others = [
-        Word(w.word, w.start + system_shift, w.end + system_shift, SPEAKER_FIRST_SYSTEM - 1 + (w.speaker or 1))
+        replace(
+            w,
+            start=w.start + system_shift,
+            end=w.end + system_shift,
+            speaker=SPEAKER_FIRST_SYSTEM - 1 + (w.speaker or 1),
+        )
         for w in others
     ]
-    me = [Word(w.word, w.start + mic_shift, w.end + mic_shift) for w in me]
+    me = [replace(w, start=w.start + mic_shift, end=w.end + mic_shift) for w in me]
     me = drop_echo(me, others)
     if dictations:
         # After the echo filter: taking dictated words out first could join two short echo runs into one.
         me = drop_dictation(me, [(start + mic_shift, end + mic_shift) for start, end in dictations])
-    return interleave([Word(w.word, w.start, w.end, SPEAKER_OWN) for w in me], others)
+    return interleave([replace(w, speaker=SPEAKER_OWN) for w in me], others)
 
 
 def format_meeting(words: list[Word], own_label: str = DEFAULT_OWN_VOICE_LABEL) -> str:

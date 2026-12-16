@@ -34,7 +34,7 @@ let extensionExports = [{ id: "txt", label: "Text" }];
 let extensionUploadActions = [];
 const runningUploadActions = new Set();
 const extensionPanels = {};
-const setStatus = () => {};
+const setStatus = (el, state, text) => { el.dataset.state = state || ""; el.textContent = text; };
 for (const f of ["openExtensionPanel", "loadPendingMeetings", "openMeetingRecording", "refreshDiarizeToggle",
   "resumeUploadJob", "activateTab", "downloadExport", "runUploadAction"]) globalThis[f] = () => {};
 const loadLlmStatus = () => Promise.resolve();
@@ -1186,6 +1186,77 @@ def test_without_word_timing_a_row_shows_turns_only_and_no_bar():
         {"speaker": "Speaker 1", "avatar": "1", "name": "Speaker 1", "bar": None, "stats": ["1 turn"]},
         {"speaker": "Speaker 2", "avatar": "2", "name": "Speaker 2", "bar": None, "stats": ["1 turn"]},
     ]
+
+
+SPEAKER_NOTE = r"""
+const NOTE = "The meeting is <b>not</b> interleaved by time.";
+// What the Transcript and the Speakers tab show: [[state, text] of each note, stats of each row, the empty hint]
+const shown = (item, lines) => ["transcript", "speakers"].map((tab) => {
+  const d = makeDetail(item);
+  d._lines = lines;
+  recChosenTab = tab;
+  renderRecordingTabs(d, item);
+  const panel = d.querySelector(".rec-" + (tab === "speakers" ? "speakers" : "transcript"));
+  return [d.querySelectorAll(".rec-speaker-note").map((n) => [n.dataset.state, n.textContent]),
+    d.querySelectorAll(".rec-speaker").map((li) => rowParts(li).stats),
+    (panel.innerHTML || "").includes("Detect speakers")];
+});
+"""
+
+
+def test_tracks_that_were_not_told_apart_say_so_and_are_not_counted_as_speakers():
+    result = run_recordings(
+        DETAIL
+        + TIMED_LINES
+        + SPEAKER_NOTE
+        + """const item = { ...ROWS[0], speaker_note: NOTE };
+        const timed = [{ ...timedLines[0] }, { ...timedLines[1], who: "Speaker 2" }];
+        out([shown(item, transcriptLines(item.text, [], "meeting")), shown(item, timed),
+          shown(ROWS[0], transcriptLines(item.text, [], "meeting"))]);"""
+    )
+    untimed, interleaved, detected = result
+    note = "The meeting is <b>not</b> interleaved by time."
+    tracks = f"These are the recorded tracks, not detected speakers. {note}"
+    assert untimed == [[[["warn", note]], [], False], [[["warn", tracks]], [[], []], False]]
+    # Interleaved, so the talk time is real; only the speakers were not detected.
+    assert interleaved[1] == [[["warn", tracks]], [["75% · 00:30"], ["25% · 00:10"]], False]
+    assert detected[1] == [[], [["1 turn"], ["1 turn"]], False]  # nothing to say: as before
+
+
+def test_an_upload_whose_speaker_detection_did_not_run_says_why_on_both_tabs():
+    result = run_recordings(
+        DETAIL
+        + TIMED_LINES
+        + SPEAKER_NOTE
+        + """const item = { ...ROWS[1], speaker_note: NOTE };
+        out(shown(item, transcriptLines(item.text, [], "upload")));"""
+    )
+    note = [["warn", "The meeting is <b>not</b> interleaved by time."]]
+    assert result == [[note, [], False], [note, [], False]]
+
+
+def test_guessed_times_are_a_note_of_their_own_and_leave_detected_speakers_alone():
+    result = run_recordings(
+        DETAIL
+        + TIMED_LINES
+        + SPEAKER_NOTE
+        + """const item = { ...ROWS[0], timing_note: "A guess." };
+        out([shown(item, timedLines.slice(0, 2)),
+          shown({ ...item, speaker_note: NOTE }, timedLines).map((tab) => tab[0].length)]);"""
+    )
+    (transcript, speakers), both = result
+    assert transcript[0] == speakers[0] == [["warn", "A guess."]]
+    assert speakers[1] == [["75% · 00:30", "1 turn"], ["25% · 00:10", "1 turn"]]
+    assert both == [2, 2]
+
+
+def test_the_body_is_drawn_again_when_an_extension_drops_the_note():
+    result = run_recordings(
+        """const item = { ...ROWS[0], speaker_note: "Not told apart." }, settled = { ...item, speaker_note: null };
+        out([recordingTextKey(item) !== recordingTextKey(settled),
+          recordingSignature(item) !== recordingSignature(settled)]);"""
+    )
+    assert result == [True, True]
 
 
 def test_a_name_is_shown_as_text_and_its_initial_is_a_letter():

@@ -78,7 +78,9 @@ own_voice_label = "Speaker 1"
 live_transcript = false
 # Keep meeting.wav, a playable mix of both tracks, after the meeting is transcribed (the dashboard plays it).
 # The two recorded tracks (mic.wav, system.wav) are always deleted after a successful transcription.
-# Off: meeting.wav is deleted too and only the transcript remains. Meetings already stored are not touched.
+# Off: meeting.wav is deleted too and only the transcript remains.
+# The same switch covers uploaded files: on, NexusVox keeps its own playable copy in audio/uploads (about 115 MB per
+# hour); off, only the transcript. Your original file is never touched, and neither is audio already stored.
 store_audio = true
 
 [audio]

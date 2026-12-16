@@ -55,7 +55,7 @@ from ..system.feedback_form import build_feedback_url
 from ..system.feedback_send import FeedbackError, app_feedback_url, build_report, render_preview, send_report
 from ..system.logsetup import log_dir
 from ..system.update_check import check_for_update, is_release_url
-from .api_base import DashboardState, logger
+from .api_base import AUDIO_UNREACHABLE, DashboardState, logger
 
 MAX_SERVER_NAME_CHARS = 60
 # How long a saved server's model list is reused: the Models card asks every 5 s, which is too often for a dead server.
@@ -645,7 +645,7 @@ class SettingsMixin(DashboardState):
             return True  # keep the tab: hiding it would hide audio that may be there
 
     def _audio_roots(self) -> list[Path]:
-        """The folders a dictation's audio file may be deleted from: the database folder and the audio folder.
+        """The folders a dictation's or upload's audio may be deleted from: the database folder and the audio folder.
 
         The audio folder is its own root because `audio_dir` can be absolute or a junction to another drive, which
         puts the files outside the database folder.
@@ -653,10 +653,11 @@ class SettingsMixin(DashboardState):
         root = self._db_dir()
         return [root, (root / self._config.database.audio_dir).resolve()]
 
-    def _audio_folder_unreachable(self) -> bool:
-        """The audio folder is not there and neither is the folder it sits in: a drive or share that is not
-        connected. Its files are then out of reach, not gone, so nothing may be counted as gone or cleared."""
-        folder = self._audio_roots()[1]
+    def _audio_folder_unreachable(self, folder: Path | None = None) -> bool:
+        """The audio folder (`folder`: the one a row names, when `audio_dir` may have changed since) is not there and
+        neither is the folder it sits in: a drive or share that is not connected. Its files are then out of reach,
+        not gone, so nothing may be counted as gone or cleared."""
+        folder = folder or self._audio_roots()[1]
         try:
             return not folder.is_dir() and not folder.parent.is_dir()
         except OSError:
@@ -703,10 +704,7 @@ class SettingsMixin(DashboardState):
         if self._db is None:
             return {"ok": False, "error": "DB not available"}
         if self._audio_folder_unreachable() and self._db.has_dictation_audio():
-            return {
-                "ok": False,
-                "error": "The audio folder cannot be reached (is its drive connected?). Nothing was deleted.",
-            }
+            return {"ok": False, "error": AUDIO_UNREACHABLE}
         cleared: list[int] = []
         files = size = failed = 0
         for tid, path, allowed in self._dictation_audio():

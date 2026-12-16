@@ -816,9 +816,11 @@ function askDeleteRecording(detail) {
   confirm.addEventListener("click", async () => {
     confirm.disabled = true;
     const id = detail.dataset.id;
+    const restorePlayer = releaseRecordingAudio(detail);
     const resp = await fetch(`/api/file-transcriptions/${id}`, { method: "DELETE" });
     const result = await resp.json().catch(() => ({}));
     if (!resp.ok || !result.ok) {
+      restorePlayer();
       const err = row.querySelector(".upload-delete-error");
       setStatus(err, "down", "✕ " + (result.error || "Delete failed"));
       err.hidden = false;
@@ -845,6 +847,18 @@ function recordingPlayerHtml(item) {
       <input type="range" class="rec-seek" min="0" max="${total || 1}" step="0.1" value="0" aria-label="Position">
       <span class="rec-clock">${formatClock(0)} / ${formatClock(total)}</span>
     </div>`;
+}
+
+// Windows does not delete a file that is still being streamed: stop the player and drop its connection.
+// Returns what puts the audio back when the recording stays.
+function releaseRecordingAudio(detail) {
+  const audio = detail.querySelector(".rec-player audio");
+  const src = audio && audio.getAttribute("src");
+  if (!src) return () => {};
+  audio.pause();
+  audio.removeAttribute("src");
+  audio.load(); // removing src alone does not abort the stream
+  return () => audio.setAttribute("src", src);
 }
 
 function bindRecordingPlayer(detail) {

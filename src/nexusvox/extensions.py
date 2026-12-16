@@ -96,8 +96,9 @@ class FileTranscript:
     # The name the user gave the row, if any; `original_filename` stays the file or meeting folder name. Also additive.
     title: str | None = None
     # An upload's audio as a 16 kHz mono 16-bit WAV, set only while `on_file_transcribed` runs for an upload (it is
-    # `None` for a meeting and in every later view of the row). The file is deleted when the hooks have returned:
-    # read it inside the hook; do not keep the path or copy the audio unless the user asked for that. Also additive.
+    # `None` for a meeting and in every later view of the row). The file is deleted when the hooks have returned
+    # (the copy the core may keep for playback is another file): read it inside the hook; do not keep the path or
+    # copy the audio unless the user asked for that. Also additive.
     audio_path: Path | None = None
     # True when the speaker detection request for this transcription succeeded, so one speaker (or none) is what the
     # GPU server heard; False when detection was not wanted, unavailable, skipped or failed. Set only for
@@ -272,8 +273,9 @@ class Extension:
         `extensions[<name>]`; a `note` string in it is also shown as a note. Return None to add nothing.
 
         For an upload, `transcript.audio_path` is the audio (16 kHz mono 16-bit WAV). The path is valid only while
-        this hook runs: the core deletes the file afterwards and stores no upload audio. Do not keep the path, and
-        do not copy the audio, unless the user asked you to. It is `None` for a meeting recording.
+        this hook runs: the core deletes the file afterwards. Whether the core keeps a playable copy of its own is
+        the user's setting (`[meeting].store_audio`); that copy is not this path. Do not keep the path, and do not
+        copy the audio, unless the user asked you to. It is `None` for a meeting recording.
         """
         return None
 

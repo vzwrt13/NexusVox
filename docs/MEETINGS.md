@@ -139,3 +139,4 @@ NexusVox shows this reminder before each recording from the dashboard. *Don't sh
 Every meeting and upload in the Recordings tab can be deleted (**⋯ > Delete…**), with a
 confirmation in the page. It removes the entry and its audio: for an upload NexusVox's own copy (never your
 original file), for a meeting the whole folder (whatever is left of `mic.wav`, `system.wav`, `meeting.wav` and `meeting.json`).
+If an upload's copy cannot be deleted, for example because its drive is not connected, the entry stays and the page says why.

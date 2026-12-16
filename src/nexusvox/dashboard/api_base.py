@@ -26,6 +26,9 @@ if TYPE_CHECKING:
 # All of DashboardAPI logs under one name, the one its log lines have always carried.
 logger = logging.getLogger("nexusvox.dashboard.api")
 
+# The answer of a deletion while the drive or share of the audio is not connected.
+AUDIO_UNREACHABLE = "The audio folder cannot be reached (is its drive connected?). Nothing was deleted."
+
 
 class DashboardState:
     """What a topic mixin may use without defining it, so that the split stays checkable.
@@ -60,6 +63,7 @@ class DashboardState:
     # Defined by `SettingsMixin`.
     get_settings: Callable[[], dict]
     _audio_roots: Callable[[], list[Path]]
+    _audio_folder_unreachable: Callable[..., bool]
     # The report the Feedback tab last previewed: (token, (kind, message, include_log), url, report).
     _feedback_preview: tuple[str, tuple, str, dict[str, str]] | None = None
 

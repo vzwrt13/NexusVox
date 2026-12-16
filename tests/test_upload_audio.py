@@ -3,12 +3,16 @@ file and everyone else's audio stay as they are."""
 
 import errno
 import io
+import os
+import shutil
 import time
 import wave
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from dashboard_js import STATIC
+from dashboard_js import STATIC, dashboard_source
+from sqlalchemy.exc import OperationalError
 
 from nexusvox.config import Config, DatabaseConfig
 from nexusvox.dashboard import _create_app
@@ -46,6 +50,7 @@ def env(tmp_path, db, session_factory, no_config_save, monkeypatch):
         return result
 
     monkeypatch.setattr("nexusvox.dashboard.api_files.transcribe_file", transcribed)
+    monkeypatch.setattr("nexusvox.dashboard.api_files._HELD_PAUSE_S", 0)
     return SimpleNamespace(
         client=app.test_client(),
         api=api,
@@ -156,6 +161,92 @@ def test_the_copy_is_kept_and_deleted_in_an_audio_folder_outside_the_data_folder
     assert _files(uploads) == []
 
 
+def _only_row(env):
+    (row,) = env.db.get_file_transcriptions()
+    return row
+
+
+def test_a_copy_made_before_the_audio_folder_was_changed_is_deleted_with_its_recording(env):
+    env.config.database.audio_dir = str(env.tmp_path / "other-drive")
+    _upload(env)
+    env.config.database.audio_dir = "audio"
+
+    assert env.client.delete(f"/api/file-transcriptions/{_only_row(env).id}").status_code == 200
+
+    assert _files(env.tmp_path / "other-drive" / "uploads") == []
+    assert env.db.get_file_transcriptions() == []
+
+
+@pytest.mark.parametrize("audio_dir_now", ["same", "audio"])
+def test_a_recording_stays_while_the_drive_of_its_audio_is_not_connected(env, audio_dir_now):
+    drive = env.tmp_path / "usb"
+    env.config.database.audio_dir = str(drive / "nv-audio")
+    _upload(env)
+    if audio_dir_now != "same":
+        env.config.database.audio_dir = audio_dir_now
+    drive.rename(env.tmp_path / "unplugged")
+    url = f"/api/file-transcriptions/{_only_row(env).id}"
+
+    resp = env.client.delete(url)
+
+    assert resp.status_code == 500 and "is its drive connected?" in resp.get_json()["error"]
+    (env.tmp_path / "unplugged").rename(drive)
+    assert env.client.delete(url).status_code == 200
+    assert _files(drive / "nv-audio" / "uploads") == [] and env.db.get_file_transcriptions() == []
+
+
+def test_a_recording_whose_audio_was_removed_by_hand_can_be_deleted(env):
+    _upload(env)
+    shutil.rmtree(env.uploads.parent)
+
+    assert env.client.delete(f"/api/file-transcriptions/{_only_row(env).id}").status_code == 200
+    assert env.db.get_file_transcriptions() == []
+
+
+def _hold(monkeypatch, times: int) -> list:
+    """The kept copy is open in another program for the next `times` tries to delete it."""
+    tries = []
+    real_unlink = Path.unlink
+
+    def unlink(self, *args, **kwargs):
+        if self.suffix == ".wav" and self.parent.name == "uploads":
+            tries.append(self)
+            if len(tries) <= times:
+                raise PermissionError(errno.EACCES, "in use", str(self))
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    return tries
+
+
+def test_deleting_waits_for_a_player_that_is_letting_go(env, monkeypatch):
+    _upload(env)
+    tries = _hold(monkeypatch, 3)
+
+    assert env.client.delete(f"/api/file-transcriptions/{_only_row(env).id}").status_code == 200
+
+    assert len(tries) == 4 and _files(env.uploads) == []
+
+
+def test_a_copy_that_stays_open_keeps_the_recording(env, monkeypatch):
+    _upload(env)
+    _hold(monkeypatch, 1000)
+
+    resp = env.client.delete(f"/api/file-transcriptions/{_only_row(env).id}")
+
+    assert resp.status_code == 500 and "Could not delete the audio files" in resp.get_json()["error"]
+    assert len(_files(env.uploads)) == 1 and len(env.db.get_file_transcriptions()) == 1
+
+
+def test_the_page_stops_the_player_before_it_deletes():
+    js = dashboard_source()
+    delete = js[js.index("function askDeleteRecording") : js.index("// ── Audio player")]
+    assert delete.index("releaseRecordingAudio(detail)") < delete.index('method: "DELETE"')
+    assert "restorePlayer();" in delete
+    release = js[js.index("function releaseRecordingAudio") : js.index("function bindRecordingPlayer")]
+    assert release.index("audio.pause()") < release.index('removeAttribute("src")') < release.index("audio.load()")
+
+
 def test_deleting_the_audio_of_every_dictation_leaves_uploads_alone(env):
     _upload(env)
     dictation = env.db.save_transcription("made up", "en", 500)
@@ -220,6 +311,89 @@ def test_a_transcript_that_cannot_be_saved_leaves_no_copy(env, monkeypatch):
     assert _upload(env)["state"] == "error"
     assert len(copies) == 1  # the copy was there before the row
     assert _files(env.uploads) == [] and _files(env.temp) == [] and _original_untouched(env)
+
+
+def test_a_copy_that_took_the_last_free_space_does_not_cost_the_transcript(env, monkeypatch, caplog):
+    save = env.db.save_file_transcription
+
+    def full_while_the_copy_is_there(*args, **kwargs):
+        if _files(env.uploads):
+            raise OperationalError("INSERT", {"text": kwargs["text"]}, Exception("database or disk is full"))
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(env.db, "save_file_transcription", full_while_the_copy_is_there)
+
+    job = _upload(env)
+
+    assert job["state"] == "done"
+    assert job["result"]["notes"] == [
+        "The audio could not be stored, so this upload cannot be played back: database or disk is full"
+    ]
+    assert _only_row(env).text == "made up words" and _only_row(env).audio_path is None
+    assert _files(env.uploads) == [] and "made up words" not in caplog.text
+
+
+class _Killed(BaseException):
+    """The process ends here: nothing after it runs."""
+
+
+@pytest.mark.parametrize("row_saved", [False, True])
+def test_a_quit_while_saving_leaves_no_audio_without_a_recording(env, monkeypatch, row_saved):
+    save = env.db.save_file_transcription
+
+    def killed(*args, **kwargs):
+        if row_saved:
+            save(*args, **kwargs)
+        raise _Killed
+
+    monkeypatch.setattr(env.db, "save_file_transcription", killed)
+    with pytest.raises(_Killed):
+        env.api.upload_and_transcribe(env.original, "interview.wav")
+    assert [p.suffix for p in _files(env.uploads)] == [".part"]
+    if row_saved:
+        env.config.database.audio_dir = "audio-now"  # the sweep also looks where the rows point
+
+    env.api.sweep_upload_leftovers()
+
+    if row_saved:
+        assert [p.suffix for p in _files(env.uploads)] == [".wav"]
+        assert env.client.get(f"/api/file-transcriptions/{_only_row(env).id}/audio").status_code == 200
+    else:
+        assert _files(env.uploads) == [] and env.db.get_file_transcriptions() == []
+
+
+def test_a_copy_a_scanner_holds_is_finished_at_the_next_start_or_deleted_with_its_recording(env, monkeypatch):
+    real_replace = os.replace
+
+    def held(source, target):
+        raise PermissionError(errno.EACCES, "in use", str(source))
+
+    monkeypatch.setattr("nexusvox.dashboard.api_files.os.replace", held)
+    jobs = [_upload(env), _upload(env)]
+    monkeypatch.setattr("nexusvox.dashboard.api_files.os.replace", real_replace)
+    for job in jobs:
+        assert job["state"] == "done"
+        assert job["result"]["notes"] == ["The audio can be played back after the next start of NexusVox."]
+
+    assert env.client.delete(f"/api/file-transcriptions/{jobs[0]['result']['id']}").status_code == 200
+    assert len(_files(env.uploads)) == 1
+    env.api.sweep_upload_leftovers()
+
+    assert env.client.get(f"/api/file-transcriptions/{jobs[1]['result']['id']}/audio").status_code == 200
+
+
+def test_the_sweep_deletes_no_copy_when_the_rows_cannot_be_read(env, monkeypatch):
+    env.uploads.mkdir(parents=True)
+    partial = env.uploads / "upload-20261201-100000-deadbeef.part"
+    partial.write_bytes(b"x")
+
+    def broken():
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(env.db, "upload_audio_paths", broken)
+    env.api.sweep_upload_leftovers()
+
+    assert partial.exists()
 
 
 def test_the_start_sweep_deletes_half_written_copies_and_never_kept_audio(env):

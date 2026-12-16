@@ -654,6 +654,14 @@ class Database:
             rows = session.query(FileTranscription.original_filename).filter(FileTranscription.kind == "meeting")
             return {name for (name,) in rows}
 
+    def upload_audio_paths(self) -> list[str]:
+        """The stored `audio_path` of every upload that has one."""
+        with self._session_factory() as session:
+            rows = session.query(FileTranscription.audio_path).filter(
+                FileTranscription.kind == "upload", FileTranscription.audio_path.is_not(None)
+            )
+            return [path for (path,) in rows]
+
     def delete_file_transcription(self, transcription_id: int) -> bool:
         """Remove one file transcription row; False for an unknown id."""
         with self._session_factory() as session:

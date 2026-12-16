@@ -12,6 +12,7 @@ import threading
 import wave
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -27,7 +28,7 @@ from .transcriber import (
     create_transcriber,
     pcm16_to_wav_bytes,
 )
-from .word_timing import describe_kinds, has_timing, is_complete, spread, time_words
+from .word_timing import describe_kinds, guess_note, has_timing, is_complete, spread, time_words
 
 logger = logging.getLogger("nexusvox.file_transcribe")
 
@@ -262,6 +263,7 @@ async def transcribe_file(
     notes: list[str] = []
     speaker_note = ""
     piece_number = 0
+    guessed: list[float] = []  # seconds of each piece whose words have no timing at all
     speaker_detection_ran = False
     offset_s = 0.0  # start of the current chunk on the file's timeline
     chunk_starts: list[float] = []
@@ -310,7 +312,9 @@ async def transcribe_file(
                 if wants_words and result.text.strip():
                     piece_words, piece_timed = _timed_piece(result, piece, f"Piece {piece_number} at {start_s:.1f} s")
                     timed = timed or piece_timed
-                words.extend(Word(w.word, w.start + start_s, w.end + start_s) for w in piece_words)
+                    if not piece_timed:
+                        guessed.append(len(piece) / 2 / TARGET_RATE)
+                words.extend(replace(w, start=w.start + start_s, end=w.end + start_s) for w in piece_words)
 
         if on_progress and cutter is not None:
             on_progress("transcribing", len(wav_chunks), len(wav_chunks))
@@ -354,6 +358,8 @@ async def transcribe_file(
     combined.plain_text = plain_text
     combined.words = words
     combined.estimated_words = estimated_words
+    combined.guessed_s = sum(guessed)
+    combined.timing_note = guess_note(len(guessed), piece_number, sum(guessed)) if guessed else ""
     combined.notes = notes
     combined.speaker_note = speaker_note
     combined.speaker_detection_ran = speaker_detection_ran
@@ -375,7 +381,7 @@ def _timed_piece(result: TranscriptionResult, pcm: bytes, label: str) -> tuple[l
             len(tokens),
             describe_kinds(tokens),
         )
-        return spread(tokens, *speech), False
+        return [replace(w, guessed=True) for w in spread(tokens, *speech)], False
     words, estimated = time_words(result.text, result.words, speech, duration)
     if estimated:
         logger.warning(

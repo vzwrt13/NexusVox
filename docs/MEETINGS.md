@@ -105,7 +105,9 @@ custom servers) leaves the two tracks one after the other.
 
 **When the speakers could not be told apart**, or the tracks could not be merged by time, the recording says so above its
 transcript and on its *Speakers* tab, with the reason, also when you open it again later. The *Speakers* tab then
-names the rows for what they are, the recorded tracks, and counts no turns.
+names the rows for what they are, the recorded tracks, and counts no turns. If a stretch of the recording came back
+without any word times, its words are placed by a guess, and the recording says how much of it that is. Dictation in
+such a stretch stays in the transcript, because it cannot be told from what you said to the meeting.
 
 ## Leave dictation out of the transcript
 

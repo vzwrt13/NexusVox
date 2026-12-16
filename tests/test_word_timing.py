@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import random
+import time
 import wave
 from dataclasses import replace
 from pathlib import Path
@@ -82,6 +83,41 @@ def test_a_word_in_a_long_pause_goes_to_its_own_sentence(text, near):
     assert (repaired[1].end < 3.0) == (near == first)
 
 
+def test_a_word_is_never_given_the_time_of_another_one():
+    """As many words as entries between two matches, but split differently: no pairing by position."""
+    text = f"{UNKNOWN} D 100% mehr x"
+    words = [Word(f"{UNKNOWN} D", 1.0, 1.4), Word("100", 9.0, 9.4), Word("%", 9.4, 9.5), Word("mehr", 9.6, 9.9)]
+    repaired, estimated = time_words(text, words, (0.5, 11.0), 20.0)
+    check(text, repaired)
+    assert (repaired[1].start, repaired[1].end) == pytest.approx((1.2, 1.4))
+    assert (repaired[2].start, repaired[2].end) == pytest.approx((9.0, 9.5))
+    assert estimated == [UNKNOWN, "D", "x"]
+
+
+def test_a_missing_word_leaves_the_times_around_it_alone():
+    text = f"{UNKNOWN} D 25 100%"
+    words = [Word(f"{UNKNOWN} D", 1.0, 1.4), Word("100", 9.0, 9.4), Word("%", 9.4, 9.5)]
+    repaired, estimated = time_words(text, words, (0.5, 11.0), 20.0)
+    check(text, repaired)
+    assert repaired[1].end == pytest.approx(1.4)
+    assert 1.4 <= repaired[2].start <= repaired[2].end <= 9.0
+    assert (repaired[3].start, repaired[3].end) == pytest.approx((9.0, 9.5))
+    assert estimated == [UNKNOWN, "D", "25"]
+
+
+@pytest.mark.parametrize(
+    ("text", "heard", "expected"),
+    [("ja zwanzig Punkte", "20", ["zwanzig"]), ("yes twenty points", "20", ["twenty"]), ("ja gut, so", "Gut", [])],
+)
+def test_a_word_spelled_differently_takes_the_time_of_its_entry(text, heard, expected):
+    first, second, third = text.split()
+    words = [Word(first, 1.0, 1.4), Word(heard, 5.0, 5.4), Word(third, 9.0, 9.4)]
+    repaired, estimated = time_words(text, words, (0.5, 10.0), 20.0)
+    check(text, repaired)
+    assert (repaired[1].start, repaired[1].end) == (5.0, 5.4)
+    assert estimated == expected  # only the case and a comma differ: the entry is this word
+
+
 def test_an_untimed_first_and_last_word_stay_next_to_their_neighbour():
     words = timed("sind", "wir", start=8.0)
     repaired, estimated = time_words("da sind wir ja", words, (2.0, 15.0), 20.0)
@@ -119,8 +155,19 @@ def test_any_damage_keeps_every_word_once_and_in_order():
             else:
                 del words[at + rng.randint(0, 1)]
         text = " ".join(tokens)
-        repaired, _ = time_words(text, words, (0.0, 12.0), 20.0)
+        repaired, estimated = time_words(text, words, (0.0, 12.0), 20.0)
         check(text, repaired)
+        assert len(tokens) - len(estimated) <= sum(len(w.word.split()) == 1 for w in words)
+
+
+def test_a_long_piece_is_aligned_quickly():
+    tokens = [f"wort{n % 17}" for n in range(300)]  # more than anyone says in a minute
+    words = [w for n, w in enumerate(timed(*tokens, step=0.2)) if n % 10]
+    started = time.perf_counter()
+    repaired, estimated = time_words(" ".join(tokens), words, (0.0, 60.0), 61.0)
+    assert time.perf_counter() - started < 5
+    check(" ".join(tokens), repaired, 61.0)
+    assert len(estimated) == 30
 
 
 def test_a_spread_word_does_not_fill_a_long_pause():
@@ -305,6 +352,9 @@ def test_a_piece_without_any_timing_affects_only_itself(transcribe, track, caplo
     kept = [p for p in expected if p in result["text"].split("\n\n")]
     assert len(kept) >= len(expected) - 6  # the rounds the piece touches
     assert any("came back without word timing" in r.getMessage() for r in caplog.records)
+    # The speakers and the order of that piece are a guess, and the recording says so for good.
+    assert f"1 of {server.pieces[track]} piece(s)" in row.timing_note
+    assert row.timing_note.startswith("Microphone:" if track == "mic" else "System audio:")
 
 
 def test_a_microphone_whose_only_piece_has_no_timing_keeps_the_meeting_interleaved(transcribe, monkeypatch):
@@ -316,7 +366,33 @@ def test_a_microphone_whose_only_piece_has_no_timing_keeps_the_meeting_interleav
     assert "Speaker 2: anna0 sagt" in result["text"] and "Speaker 3: ben29" in result["text"]
     (own,) = [w for w in json.loads(row.words) if w["speaker"] == 1]
     assert own["word"] == "ja" and 280 <= own["start"] <= 302  # inside its piece of at most 20 s
-    assert any("estimate" in n for n in result["notes"])
+    assert "1 of 1 piece(s)" not in row.timing_note and "by a guess" in row.timing_note
+
+
+def test_a_long_track_without_timing_is_not_interleaved_by_guesses(transcribe):
+    result, row, server, _ = transcribe(lambda track, number, words: [] if track == "mic" else words)
+
+    assert result["text"].count("Speaker 1:") == 1  # one track after the other
+    assert "not interleaved" in row.speaker_note
+    assert row.timing_note is None  # no word is placed by a guess
+
+
+@pytest.mark.parametrize(
+    ("dictated", "dropped", "noted"),
+    [((99.0, 101.2), [], True), ((500.0, 503.0), ["mic25", "hat", "25", "Punkte."], False)],
+    ids=["over the untimed piece", "elsewhere"],
+)
+def test_guessed_words_are_never_dropped_as_dictation(transcribe, monkeypatch, dictated, dropped, noted):
+    """What was dictated cannot be told from what was said to the meeting there: everything stays, with a note."""
+    from nexusvox.dashboard import api_meeting_transcript as job
+
+    load = job.load_meeting
+    monkeypatch.setattr(job, "load_meeting", lambda folder: replace(load(folder), dictations=[dictated]))
+    result, row, server, _ = transcribe(_piece_without_timing("mic"))
+
+    kept = [w["word"] for w in json.loads(row.words) if w["speaker"] == 1]
+    assert sorted([*kept, *dropped]) == sorted(w.word for w in server.mic)
+    assert any("Dictation could not be left out of a part" in n for n in result["notes"]) is noted
 
 
 def test_without_any_timing_the_recording_says_so_for_good(transcribe):
@@ -379,10 +455,18 @@ def test_an_upload_with_untimed_words_keeps_its_speakers(upload, caplog):
     assert not any(word in line for line in logged for word in ("anna", "sagt", "%"))
 
 
+def test_an_upload_labelled_from_guessed_times_says_so_for_good(upload):
+    """One timed piece is enough for speakers, but the other nine are guesses."""
+    result, row = upload(lambda track, number, words: words if number == 1 else [])
+    assert "Speaker 2:" in result["text"]
+    assert row.speaker_note is None
+    assert "9 of 10 piece(s) of audio (9 min)" in row.timing_note
+
+
 def test_an_upload_without_any_timing_keeps_the_reason(upload):
     result, row = upload(lambda track, number, words: [])
     assert "Speaker 1:" not in result["text"]
-    assert row.words is None
+    assert row.words is None and row.timing_note is None
     assert "Speaker detection skipped" in row.speaker_note
 
 

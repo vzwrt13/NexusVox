@@ -233,6 +233,7 @@ class FilesMixin(DashboardState):
                 hook_audio_path=audio.path,
                 speaker_detection_ran=result.speaker_detection_ran,
                 speaker_note=speaker_note or None,
+                timing_note=(result.timing_note if result.words else "") or None,
             )
         finally:
             audio.close()
@@ -390,7 +391,8 @@ class FilesMixin(DashboardState):
                     "title": r.title,
                     "kind": r.kind or "upload",
                     "has_audio": bool(r.audio_path),
-                    "speaker_note": r.speaker_note,
+                    "speaker_note": self._speaker_note(r, deadline),
+                    "timing_note": r.timing_note,
                     "confidence": r.confidence,
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                     "exports_unavailable": self._unavailable_exports(r, deadline),
@@ -419,6 +421,13 @@ class FilesMixin(DashboardState):
         texts = [record.text, *([record.cleaned_text] if record.cleaned_text else [])]
         shown = self.extensions.display_texts(file_transcript_from_record(record), texts, deadline=deadline)
         return shown[0], shown[1] if len(shown) > 1 else record.cleaned_text
+
+    def _speaker_note(self, record, deadline: float) -> str | None:
+        """Why the row's speakers were not told apart, unless an extension says that this is settled."""
+        if not record.speaker_note or not self.extensions.extensions:
+            return record.speaker_note
+        transcript = file_transcript_from_record(record)
+        return self.extensions.speaker_note(transcript, record.speaker_note, deadline=deadline) or None
 
     def _unavailable_exports(self, record, deadline: float | None = None) -> dict[str, str | dict]:
         """`{target id: reason}` for the export targets that cannot export this row: the extensions' own checks,

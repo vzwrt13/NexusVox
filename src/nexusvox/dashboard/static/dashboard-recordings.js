@@ -384,7 +384,7 @@ function recordingSignature(item) {
   const running = extensionUploadActions.filter((a) => runningUploadActions.has(`${a.id}:${item.id}`)).map((a) => a.id);
   return JSON.stringify([item.id, item.exports_unavailable, item.actions_unavailable, running, item.has_audio,
     item.original_filename, item.title, item.language, item.model, (item.text || "").length,
-    (item.cleaned_text || "").length]);
+    (item.cleaned_text || "").length, item.speaker_note]);
 }
 
 function currentDetail() {
@@ -435,7 +435,7 @@ function selectRecordingRow(id) {
 
 function recordingTextKey(item) {
   return JSON.stringify([(item.text || "").length, (item.cleaned_text || "").length, (item.text || "").slice(0, 200),
-    recShowOriginal.has(String(item.id))]);
+    item.speaker_note || "", recShowOriginal.has(String(item.id))]);
 }
 
 function buildRecordingDetail(item) {
@@ -917,7 +917,8 @@ function drawRecordingBody(detail, item) {
     if (!detail.isConnected || detail._textKey !== recordingTextKey(detail._item)) return;
     detail._turns = turns;
     detail._lines = transcriptLines(shownRecordingText(detail._item), turns, detail._item.kind);
-    detail._speakerCount = speakerNote(detail, detail._item) ? 0 : lineSpeakers(detail._lines).size;
+    const who = detail._lines.map((l) => l.who).filter(Boolean);
+    detail._speakerCount = detail._item.speaker_note ? 0 : new Set(who).size;
     if (!detail._editing) {
       detail.querySelector(".rec-meta").textContent = recordingDetailMeta(detail._item, detail._speakerCount);
     }
@@ -1062,30 +1063,22 @@ function transcriptLines(text, turns, kind) {
   });
 }
 
-function lineSpeakers(lines) {
-  return new Set((lines || []).map((l) => l.who).filter(Boolean));
-}
-
-// Why the speakers of this recording were not told apart or its tracks not interleaved (stored with it), or "". An
-// extension may have labelled the speakers since: the note no longer holds once the text shows more of them than the
-// core gives without speaker detection (the two tracks of a meeting, none for an upload).
-function speakerNote(detail, item) {
-  const undetected = item.kind === "meeting" ? 2 : 0;
-  return lineSpeakers(detail._lines).size > undetected ? "" : item.speaker_note || "";
-}
-
-function speakerNoteLine(text) {
-  const line = document.createElement("p");
-  line.className = "rec-speaker-note";
-  setStatus(line, "warn", text);
-  return line;
+// What is stored with the recording about its speakers: `speaker_note` says why they were not told apart or the tracks
+// not interleaved (an extension that labelled them drops it, see `speaker_note` in docs/EXTENSIONS.md), `timing_note`
+// how much of the audio has only guessed word times. One line each, above what it is about.
+function speakerNoteLines(...notes) {
+  return notes.filter(Boolean).map((text) => {
+    const line = document.createElement("p");
+    line.className = "rec-speaker-note";
+    setStatus(line, "warn", text);
+    return line;
+  });
 }
 
 function transcriptPanel(detail, item) {
   const wrap = document.createElement("div");
   wrap.className = "rec-transcript";
-  const note = speakerNote(detail, item);
-  if (note) wrap.append(speakerNoteLine(note));
+  wrap.append(...speakerNoteLines(item.speaker_note, item.timing_note));
   if (item.cleaned_text) {
     const bar = document.createElement("div");
     bar.className = "rec-transcript-bar";
@@ -1359,13 +1352,11 @@ function speakersPanel(detail, item) {
   const wrap = document.createElement("div");
   wrap.className = "rec-speakers";
   const speakers = speakerStats(detail._lines || []);
-  const note = speakerNote(detail, item);
-  if (note) {
-    // The rows of a meeting stay (an extension may rename them), but as what they are.
-    const tracks = speakers.length ? "These are the recorded tracks, not detected speakers. " : "";
-    wrap.append(speakerNoteLine(tracks + note));
-    if (!speakers.length) return wrap;
-  }
+  const note = item.speaker_note;
+  // The rows of a meeting stay (an extension may rename them), but as what they are.
+  const tracks = speakers.length ? "These are the recorded tracks, not detected speakers. " : "";
+  wrap.append(...speakerNoteLines(note && tracks + note, speakers.length && item.timing_note));
+  if (note && !speakers.length) return wrap;
   if (!speakers.length) {
     wrap.innerHTML = `<p class="empty-state">No speakers in this transcript. Turn on <strong>Detect speakers</strong> in the
       upload dialog to label who said what; meetings are always split by speaker.</p>`;

@@ -16,6 +16,7 @@ from ..meetings.transcribe import (
     TRACK_NAMES,
     convert_track,
     format_meeting,
+    guessed_near_dictation,
     load_meeting,
     merge_words,
     mix_tracks,
@@ -37,6 +38,11 @@ def _declared_track_files(folder: Path) -> list[str]:
     names = {f"{name}.wav" for name in TRACK_NAMES}
     names.update(str(info["file"]) for info in tracks.values() if isinstance(info, dict) and info.get("file"))
     return sorted(names)
+
+
+# A track without any word timing is placed among the other track's words only up to this much audio (a few short
+# answers, each right to within its piece); a longer one would give a conversation in a made-up order.
+MAX_GUESSED_TRACK_S = 60.0
 
 
 class MeetingTranscriptMixin(DashboardState):
@@ -104,6 +110,7 @@ class MeetingTranscriptMixin(DashboardState):
         words: dict[str, list] = {}
         plain: dict[str, str] = {}
         estimated: dict[str, list] = {}
+        timing_notes: list[str] = []
         confidences: list[float] = []
         speaker_detection_ran = False  # only the system track asks for speakers
         tracks_16k: dict[str, Path] = {}
@@ -161,7 +168,9 @@ class MeetingTranscriptMixin(DashboardState):
                 if result.speaker_note:
                     speaker_notes.append(f"{label}: {result.speaker_note.replace(NO_SPEAKER_LABELS, alone)}")
                 words[name] = list(result.words)
-                estimated[name] = list(result.estimated_words)
+                estimated[name] = list(result.estimated_words) if result.guessed_s <= MAX_GUESSED_TRACK_S else []
+                if result.timing_note:
+                    timing_notes.append(f"{label}: {result.timing_note}")
                 detected = any(w.speaker is not None for w in result.words)
                 if (
                     detect_speakers
@@ -177,13 +186,11 @@ class MeetingTranscriptMixin(DashboardState):
                 if result.confidence is not None:
                     confidences.append(result.confidence)
 
-            # A track without any timing next to a timed one (a single "yes" on the microphone): the guessed times,
-            # which are right to within a piece, beat tearing the whole meeting apart.
+            # A short track without any timing next to a timed one (a single "yes" on the microphone): the guessed
+            # times, which are right to within a piece, beat tearing the whole meeting apart.
             if any(words.values()):
                 for name, guessed in estimated.items():
-                    if guessed and not words[name]:
-                        words[name] = guessed
-                        notes.append(f"{TRACK_NAMES[name]}: the place of its words in the meeting is an estimate.")
+                    words[name] = words[name] or guessed
             # The merged text is built from the timed words, so it needs all of them.
             incomplete = [TRACK_NAMES[name] for name in plain if len(words[name]) < len(plain[name].split())]
 
@@ -208,6 +215,7 @@ class MeetingTranscriptMixin(DashboardState):
                     "not interleaved by time: each track's text follows the other."
                 )
                 speaker_notes.insert(0, notes[-1])
+                timing_notes.clear()  # no word is placed by its time
                 heard = {w.speaker for w in words.get("system", []) if w.speaker is not None}
                 if len(heard) > 1:  # hooks must not take the one label left for what the server heard
                     speaker_detection_ran = False
@@ -230,6 +238,11 @@ class MeetingTranscriptMixin(DashboardState):
                     )
             else:
                 leave_out = self._config.meeting.leave_dictation_out
+                if leave_out and guessed_near_dictation(words.get("mic", []), meeting.dictations):
+                    notes.append(
+                        "Dictation could not be left out of a part of the transcript because the word timing is "
+                        "missing there."
+                    )
                 merged = merge_words(
                     words.get("mic", []),
                     words.get("system", []),
@@ -269,6 +282,7 @@ class MeetingTranscriptMixin(DashboardState):
             audio_path=self._stored_audio_path(mix_path) if mix_path else None,
             speaker_detection_ran=speaker_detection_ran,
             speaker_note=" ".join(dict.fromkeys(speaker_notes)) or None,
+            timing_note=" ".join(timing_notes) or None,
         )
         # The recorded tracks are the only audio there is when the mix could not be written: keep them then.
         if result.get("ok") and (mix_path is not None or not store_audio):

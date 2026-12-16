@@ -47,6 +47,8 @@ class Word:
     end: float
     # Display number of the speaker (1, 2, ...) once diarization labelled the word; None otherwise.
     speaker: int | None = None
+    # True when nothing in the word's piece of audio was timed, so its time is only a share of the piece. Not stored.
+    guessed: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +120,9 @@ class TranscriptionResult:
         # A file job whose engine should report timing but gave none at all: its words with guessed times. `words` is
         # empty then; a meeting uses these to place such a track among the words of the other one.
         self.estimated_words: list[Word] = []
+        # Seconds of audio in pieces whose words are only guessed, and what to tell the user about them (or "").
+        self.guessed_s = 0.0
+        self.timing_note = ""
         # A file job's speaker detection request was answered (also when the answer named no speaker).
         self.speaker_detection_ran = False
         # Human-readable problems (a chunk that timed out, ...) to show next to the result.

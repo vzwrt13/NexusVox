@@ -453,6 +453,18 @@ as for Hook 1; *text* is the one text to change. Return the text to show instead
   `-->`, or only whitespace, is dropped and the cue keeps its text. Line breaks you add are not kept.
 - **Not covered.** Extension export targets build their own files from the stored transcript.
 
+A recording whose speakers could not be told apart carries a note with the reason. The Recordings tab shows it and
+then does not count a meeting's two tracks as detected speakers. The core cannot know that an extension has labelled
+the speakers since, so an extension that does says so:
+
+```python
+def speaker_note(self, transcript: FileTranscript, note: str) -> str | None: ...
+```
+
+Return `""` to drop the note, another text to show instead, or `None` to leave it. It is called while the list is
+built, only for recordings that have such a note, within the list's budget; a failing or slow call leaves the note.
+The stored note stays as it is.
+
 Added without an `API_VERSION` change: an extension without the hook loads and behaves as before.
 
 ```python

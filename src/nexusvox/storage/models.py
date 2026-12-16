@@ -111,6 +111,9 @@ class FileTranscription(Base):
     # Why speakers that were asked for were not told apart, or a meeting's tracks not interleaved; shown with the
     # transcript. NULL when there is nothing to say (also for a file uploaded without speaker detection).
     speaker_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # How much of the audio came back without word times, so the order and the speakers there are a guess; NULL when
+    # every piece had some.
+    timing_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class DictionaryEntryRow(Base):

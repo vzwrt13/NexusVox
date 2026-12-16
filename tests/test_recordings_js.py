@@ -1235,14 +1235,28 @@ def test_an_upload_whose_speaker_detection_did_not_run_says_why_on_both_tabs():
     assert result == [[note, [], False], [note, [], False]]
 
 
-def test_the_note_goes_once_the_text_has_more_speakers_than_tracks():
+def test_guessed_times_are_a_note_of_their_own_and_leave_detected_speakers_alone():
     result = run_recordings(
         DETAIL
         + TIMED_LINES
         + SPEAKER_NOTE
-        + """out(shown({ ...ROWS[0], speaker_note: NOTE }, timedLines).map((tab) => tab[0]));"""
+        + """const item = { ...ROWS[0], timing_note: "A guess." };
+        out([shown(item, timedLines.slice(0, 2)),
+          shown({ ...item, speaker_note: NOTE }, timedLines).map((tab) => tab[0].length)]);"""
     )
-    assert result == [[], []]  # an extension labelled them since
+    (transcript, speakers), both = result
+    assert transcript[0] == speakers[0] == [["warn", "A guess."]]
+    assert speakers[1] == [["75% · 00:30", "1 turn"], ["25% · 00:10", "1 turn"]]
+    assert both == [2, 2]
+
+
+def test_the_body_is_drawn_again_when_an_extension_drops_the_note():
+    result = run_recordings(
+        """const item = { ...ROWS[0], speaker_note: "Not told apart." }, settled = { ...item, speaker_note: null };
+        out([recordingTextKey(item) !== recordingTextKey(settled),
+          recordingSignature(item) !== recordingSignature(settled)]);"""
+    )
+    assert result == [True, True]
 
 
 def test_a_name_is_shown_as_text_and_its_initial_is_a_letter():

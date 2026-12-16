@@ -74,6 +74,8 @@ tests/
 ├── conftest.py                    # Shared fixtures (reusable setup code)
 ├── app_parts.py                   # patch_app: replaces a name in every part of NexusVoxApp
 ├── fake_sounddevice.py            # Stands in for sounddevice in every test
+├── isolation.py                   # Keeps a test run away from your models and user data
+├── test_isolation.py              # The guard itself (isolation_probe.py runs in a pytest of its own)
 ├── test_transcription_result.py   # TranscriptionResult: text + confidence math
 ├── test_config.py                 # Config loading, saving, defaults
 ├── test_config_exports.py         # Every name nexusvox.config has to keep exporting
@@ -180,6 +182,16 @@ These modules depend on Windows APIs or real hardware and can't run in a test en
 monkeypatch.setattr(audio_module.sd, "InputStream", lambda **kw: fake_stream)
 ```
 
+### Your models and data stay untouched
+
+Every test gets temporary folders for all the app reads and writes: the Hugging Face cache (`HF_HOME`, `HF_HUB_CACHE` and the other `HF_*` folders, also the values huggingface_hub read at import), config, data, logs, database and audio (`APPDATA`, `LOCALAPPDATA`, `HOME`, `USERPROFILE` and the working directory). No fixture is needed for it, so on your PC a test sees what it sees in CI: no model is downloaded.
+
+`tests/isolation.py` also installs an audit hook that raises `RealDataError` on any change below your real Hugging Face folders, `%APPDATA%\NexusVox`, `%LOCALAPPDATA%\NexusVox` and the checkout's `config.toml`, `nexusvox.db` and `audio/`. It covers the test process's Python code; a subprocess or a native library is held back by the temporary folders alone.
+
+A test that needs a model that is really on the PC asks for the `real_model_cache` fixture. It points the hub cache at your real one, read only, and returns the folder; skip the test when the model is not in it.
+
+Servers on this PC (Docker, Ollama) are not covered by this: replace `docker_ctl` and the language model calls in a test that reaches them.
+
 ### Fixtures (`conftest.py`)
 
 Fixtures are reusable setup functions. Instead of repeating database setup in every test, you define it once as a fixture:
@@ -210,6 +222,7 @@ pytest sees the parameter name `db`, finds the matching fixture, runs it, and pa
 | `session_factory` | SQLAlchemy session factory (for analytics functions) |
 | `sample_transcriptions` | Pre-populated database with 8 varied records |
 | `flask_client` | Flask test client for HTTP endpoint testing |
+| `real_model_cache` | The PC's real Hugging Face cache, read only (opt-in) |
 
 ### In-Memory SQLite
 

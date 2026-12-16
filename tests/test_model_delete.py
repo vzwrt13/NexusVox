@@ -658,7 +658,7 @@ def test_a_reason_that_passes_is_marked_so_the_cards_look_again(db, session_fact
     assert _rows(api)[ULTRA]["delete_busy"] is True
 
 
-def test_the_route(flask_client):
+def test_the_route(flask_client, cache):
     assert flask_client.post("/api/models/delete", json={"model": "no-such-model"}).status_code == 400
     assert flask_client.post("/api/models/delete", json={"model": WHISPER}).status_code == 400
     assert flask_client.post("/api/models/delete", json={}).status_code == 400

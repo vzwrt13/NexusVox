@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
+import shutil
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -42,6 +45,8 @@ _RESERVED_FILENAMES = {
     *(f"COM{n}" for n in range(1, 10)),
     *(f"LPT{n}" for n in range(1, 10)),
 }
+# A kept copy while it is being written; only a complete one gets its `.wav` name.
+_PARTIAL_SUFFIX = ".part"
 _UNSAFE_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -57,27 +62,48 @@ def _export_stem(record) -> str:
 
 
 def _remove(path: Path) -> None:
-    """Delete a temporary file; a file that is already gone, or one Windows still holds, is not an error."""
+    """Delete a file of a job; one that is already gone, or one Windows still holds, is not an error."""
     try:
         path.unlink(missing_ok=True)
     except OSError as exc:
-        logger.warning("Could not delete the temporary file %s: %s", path, exc)
+        logger.warning("Could not delete the file %s: %s", path, exc)
 
 
 class FilesMixin(DashboardState):
     """Uploads, the jobs that transcribe them, and the rows uploads and meetings share."""
 
     def sweep_upload_leftovers(self) -> None:
-        """Delete the temporary upload and conversion files a quit or crash left behind (job threads are daemons,
-        so their cleanup never runs then). Runs at start, when no job of this process exists and a second
-        instance is refused; never raises."""
+        """Delete the temporary upload and conversion files and the half-written audio copies a quit or crash left
+        behind (job threads are daemons, so their cleanup never runs then). Kept audio is never touched. Runs at
+        start, when no job of this process exists and a second instance is refused; never raises."""
         try:
             for kind in ("upload", "convert"):
                 for path in Path(tempfile.gettempdir()).glob(f"{TEMP_PREFIX}{kind}-*"):
                     if path.is_file():
                         _remove(path)
+            for path in self._uploads_dir().glob(f"upload-*{_PARTIAL_SUFFIX}"):
+                _remove(path)
         except Exception:
             logger.exception("Sweeping the leftover upload files failed")
+
+    def _uploads_dir(self) -> Path:
+        """Where the app keeps its own copies of uploaded audio: `uploads/` inside the audio directory."""
+        return self._db_dir() / self._config.database.audio_dir / "uploads"
+
+    def _keep_upload_audio(self, audio: Path) -> Path:
+        """Copy a job's converted audio (16 kHz mono WAV, which every browser plays and seeks in) into the uploads
+        folder and return the copy. Raises when it cannot be written, and then leaves nothing behind."""
+        folder = self._uploads_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        kept = folder / f"upload-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}.wav"
+        partial = kept.with_suffix(_PARTIAL_SUFFIX)
+        try:
+            shutil.copyfile(audio, partial)
+            os.replace(partial, kept)
+        except BaseException:
+            _remove(partial)
+            raise
+        return kept
 
     def start_file_transcription(
         self, source: Path, filename: str, *, diarize: bool = False, cleanup_level: str = ""
@@ -152,8 +178,11 @@ class FilesMixin(DashboardState):
         With `diarize`, the saved and returned text is labelled by speaker when the model supports it.
         With a `cleanup_level`, the transcript is also cleaned up by the [llm] model; that text is saved
         beside the transcript, never in place of it. `job` receives the stage as the work moves on.
+
+        With `[meeting].store_audio` on, a copy of the converted audio is kept for playback with the saved row.
         """
         started = time.monotonic()
+        store_audio = self._config.meeting.store_audio  # read once: a switch mid-job applies from the next one
         progress = job.update if job else None
         logger.info("File transcription started: %d KB", source.stat().st_size // 1024)
         if not diarize:
@@ -216,21 +245,40 @@ class FilesMixin(DashboardState):
                     if cleaned.text != result.text:
                         cleaned_text = cleaned.text
 
-            return self._store_file_transcription(
-                filename,
-                notes,
-                progress,
-                text=result.text,
-                duration_ms=duration_ms,
-                confidence=result.confidence,
-                words=result.words,
-                model=speakers.config.model,
-                cleaned_text=cleaned_text,
-                cleanup_level=cleanup_level,
-                processing_ms=int((time.monotonic() - started) * 1000),
-                hook_audio_path=audio.path,
-                speaker_detection_ran=result.speaker_detection_ran,
-            )
+            processing_ms = int((time.monotonic() - started) * 1000)
+            kept: Path | None = None
+            if store_audio:
+                if progress:
+                    progress("saving")
+                try:
+                    kept = self._keep_upload_audio(audio.path)
+                except Exception as exc:  # disk full, no permission: the transcript is saved without audio
+                    logger.error("Keeping the audio of %s failed: %s", filename, exc)
+                    reason = getattr(exc, "strerror", None) or exc
+                    notes.append(f"The audio could not be stored, so this upload cannot be played back: {reason}")
+            saved = False
+            try:
+                stored = self._store_file_transcription(
+                    filename,
+                    notes,
+                    progress,
+                    text=result.text,
+                    duration_ms=duration_ms,
+                    confidence=result.confidence,
+                    words=result.words,
+                    model=speakers.config.model,
+                    cleaned_text=cleaned_text,
+                    cleanup_level=cleanup_level,
+                    processing_ms=processing_ms,
+                    audio_path=self._stored_audio_path(kept) if kept else None,
+                    hook_audio_path=audio.path,
+                    speaker_detection_ran=result.speaker_detection_ran,
+                )
+                saved = bool(stored["ok"])
+                return stored
+            finally:
+                if kept is not None and not saved:  # no row names the copy: nothing could ever delete it
+                    _remove(kept)
         finally:
             audio.close()
 
@@ -248,7 +296,8 @@ class FilesMixin(DashboardState):
 
         `fields` go to `Database.save_file_transcription`; the language is detected from the text.
         `hook_audio_path` is the audio file the extension hooks may read (`FileTranscript.audio_path`); it is not
-        stored, and the caller keeps it until this returns. `speaker_detection_ran` goes to the hooks the same way.
+        stored (the row's own `audio_path` is one of `fields`), and the caller keeps it until this returns.
+        `speaker_detection_ran` goes to the hooks the same way.
         """
         if progress:
             progress("saving")
@@ -298,7 +347,7 @@ class FilesMixin(DashboardState):
         }
 
     def delete_file_transcription(self, tid: int) -> dict:
-        """Delete an upload or a meeting with its audio: an upload's stored file, a meeting's whole folder
+        """Delete an upload or a meeting with its audio: the app's copy of an upload, a meeting's whole folder
         (whatever is left of `mic.wav`, `system.wav`, `meeting.wav` and `meeting.json`).
         A file that is already gone does not stop it."""
         record = self._db.get_file_transcription(tid) if self._db else None
@@ -309,7 +358,7 @@ class FilesMixin(DashboardState):
                 self._remove_meeting_files(record)
             elif record.audio_path:
                 path = (self._db_dir() / record.audio_path).resolve()
-                if path.is_relative_to(self._db_dir()):
+                if any(path.is_relative_to(root) for root in self._audio_roots()):
                     path.unlink(missing_ok=True)
         except OSError as exc:
             logger.error("Deleting the audio of file transcription %s failed: %s", tid, exc)
@@ -319,7 +368,7 @@ class FilesMixin(DashboardState):
         return {"ok": True}
 
     def get_file_audio_path(self, tid: int) -> str | None:
-        """Absolute path of the playable audio kept for a file transcription (a meeting's mix), if any."""
+        """Absolute path of the playable audio kept for a meeting (its mix) or an upload (its copy), if any."""
         record = self._db.get_file_transcription(tid) if self._db else None
         if record is None or not record.audio_path:
             return None

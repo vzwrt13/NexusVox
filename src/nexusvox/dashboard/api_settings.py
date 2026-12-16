@@ -645,7 +645,7 @@ class SettingsMixin(DashboardState):
             return True  # keep the tab: hiding it would hide audio that may be there
 
     def _audio_roots(self) -> list[Path]:
-        """The folders a dictation's audio file may be deleted from: the database folder and the audio folder.
+        """The folders a dictation's or upload's audio may be deleted from: the database folder and the audio folder.
 
         The audio folder is its own root because `audio_dir` can be absolute or a junction to another drive, which
         puts the files outside the database folder.

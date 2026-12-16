@@ -69,7 +69,8 @@ class MeetingConfig:
     # measured yet, so it is off until switched on (dashboard Recordings tab).
     live_transcript: bool = False
     # Keep `meeting.wav`, the playable mix, after a successful transcription. The per-track WAVs are always
-    # deleted then; off deletes the mix too. Meetings already stored keep their audio.
+    # deleted then; off deletes the mix too. Uploaded files follow the same switch: on, the app keeps its own
+    # playable copy; off, none. Audio already stored stays.
     store_audio: bool = True
 
 

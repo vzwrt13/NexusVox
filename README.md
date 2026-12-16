@@ -202,7 +202,7 @@ Starting NexusVox from the Start menu or a shortcut opens the dashboard; the Win
 | Analytics | Word count, session stats, usage charts |
 | Settings | Model switcher, config editor, voice command toggles |
 | Edit | Correct transcriptions in-line |
-| Upload | Transcribe audio files (WAV, MP3, FLAC, OGG, WEBM, up to 2 GB); optional speaker detection with Parakeet; optional text cleanup with the local language model; download as TXT, SRT or VTT (subtitles need Parakeet's word timing) |
+| Upload | Transcribe audio files (WAV, MP3, FLAC, OGG, WEBM, up to 2 GB); optional speaker detection with Parakeet; optional text cleanup with the local language model; download as TXT, SRT or VTT (subtitles need Parakeet's word timing). NexusVox keeps its own copy for playback, never touching your file; *Store audio of meetings and uploads* in Settings > Meetings turns that off |
 | Review | Flag and replay recordings; shown only while *Store Audio Recordings* is on or stored audio is left |
 
 ![The NexusVox settings tab on the Dictation page: the hotkey with its modifier checkboxes, the hotkey mode, the microphone, the feedback style and a hint on keeping calls from hearing a dictation.](docs/images/dashboard-settings.png)

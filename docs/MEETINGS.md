@@ -23,9 +23,11 @@ meeting would show it under your own voice; by default NexusVox leaves it out (s
 Each meeting is stored in its own folder `audio/meetings/meeting-YYYYMMDD-HHMMSS/` next to the
 database: `mic.wav` and `system.wav` (the two tracks) and `meeting.json` while it is recorded. Once the
 transcript is saved, the two tracks are deleted and a single `meeting.wav` (a playable mix of both) stays for
-playback in the dashboard. *Store meeting audio* in the Settings tab (Meetings card, `[meeting].store_audio`, on by
-default) decides whether that mix is kept: off, it is deleted too and only the transcript remains. Turning it off
-does not touch meetings that are already stored. If the transcription fails, nothing is deleted and *Transcribe*
+playback in the dashboard. *Store audio of meetings and uploads* in the Settings tab (Meetings card,
+`[meeting].store_audio`, on by default) decides whether that mix is kept: off, it is deleted too and only the
+transcript remains. The same switch covers uploaded files: on, NexusVox keeps its own playable copy of each in
+`audio/uploads/` (16 kHz mono WAV, about 115 MB per hour) and never touches your original file; off, it keeps none.
+Files uploaded with 1.0.5 or older have no audio. Turning the switch off does not touch audio that is already stored. If the transcription fails, nothing is deleted and *Transcribe*
 in the pending list still works. If another file is still being transcribed when you stop, the
 recording is kept in its folder, the dashboard says so and lists it under *Recorded, not yet transcribed*, where you can transcribe or delete it. The same list holds a meeting cut short because NexusVox quit, and one whose transcription failed. The hotkey beeps as for a normal stop.
 
@@ -135,5 +137,5 @@ NexusVox shows this reminder before each recording from the dashboard. *Don't sh
 ## Delete a meeting
 
 Every meeting and upload in the Recordings tab can be deleted (**⋯ > Delete…**), with a
-confirmation in the page. It removes the entry and its audio: for an upload its stored audio, for a
-meeting the whole folder (whatever is left of `mic.wav`, `system.wav`, `meeting.wav` and `meeting.json`).
+confirmation in the page. It removes the entry and its audio: for an upload NexusVox's own copy (never your
+original file), for a meeting the whole folder (whatever is left of `mic.wav`, `system.wav`, `meeting.wav` and `meeting.json`).

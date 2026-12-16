@@ -59,6 +59,7 @@ class DashboardState:
 
     # Defined by `SettingsMixin`.
     get_settings: Callable[[], dict]
+    _audio_roots: Callable[[], list[Path]]
     # The report the Feedback tab last previewed: (token, (kind, message, include_log), url, report).
     _feedback_preview: tuple[str, tuple, str, dict[str, str]] | None = None
 
@@ -86,6 +87,7 @@ class DashboardState:
 
     # Defined by `MeetingTranscriptMixin`.
     start_meeting_transcription: Callable[[str | Path], dict]
+    _stored_audio_path: Callable[[Path], str]
 
     def _db_dir(self) -> Path:
         """The folder of the database file, which recordings' relative `audio_path`s are relative to."""

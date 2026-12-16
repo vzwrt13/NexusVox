@@ -430,7 +430,8 @@ def test_an_upload_hook_can_read_the_audio_and_the_file_is_gone_afterwards(
     assert info["wav"] == b"RIFF"
     assert info["size"] > 0
     assert not info["path"].exists()  # cleaned up as before, once the hooks returned
-    assert db.get_file_transcription(job["result"]["id"]).audio_path is None  # the core stores no upload audio
+    stored = db.get_file_transcription(job["result"]["id"]).audio_path
+    assert "uploads" in Path(stored).parts and Path(stored).name != info["path"].name  # the kept copy is another file
 
 
 def test_the_audio_outlives_every_hook_of_the_upload(db, session_factory, sample_wav_bytes, monkeypatch):

@@ -88,24 +88,51 @@ def _check(path: object, *, follow: bool = True) -> None:
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_TRUNC
 
 
+def _at(path: object, dir_fd: int | None) -> object:
+    """The full path of a name that is relative to a folder descriptor, which is how `rmtree` removes on Linux and
+    macOS. None, so nothing is checked, where the folder cannot be told (no /proc); `rmtree`'s own event has checked
+    its top folder by then."""
+    if dir_fd is None or dir_fd < 0 or not isinstance(path, (str, bytes, os.PathLike)):
+        return path
+    name = os.fsdecode(path)
+    if os.path.isabs(name):
+        return name
+    try:
+        return os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), name)
+    except OSError:
+        return None
+
+
 def _audit(event: str, args: tuple) -> None:
+    """The `open` event carries no folder descriptor: a relative name there is read against the working directory."""
     if event == "open":
         if isinstance(args[2], int) and args[2] & _WRITE_FLAGS:
             _check(args[0])
     elif event in ("os.remove", "os.rmdir"):
-        _check(args[0], follow=False)
+        _check(_at(args[0], args[1]), follow=False)
     elif event == "os.rename":  # os.replace too
-        _check(args[0], follow=False)
-        _check(args[1], follow=False)
+        _check(_at(args[0], args[2]), follow=False)
+        _check(_at(args[1], args[3]), follow=False)
     elif event == "os.mkdir":
-        if not (isinstance(args[0], (str, bytes, os.PathLike)) and os.path.isdir(args[0])):
-            _check(args[0])  # `makedirs(exist_ok=True)` on a folder that is there changes nothing
-    elif event in ("os.chmod", "os.truncate", "os.utime", "shutil.rmtree", "sqlite3.connect"):
+        path = _at(args[0], args[2])
+        if not (isinstance(path, (str, bytes, os.PathLike)) and os.path.isdir(path)):
+            _check(path)  # `makedirs(exist_ok=True)` on a folder that is there changes nothing
+    elif event == "os.chmod":
+        _check(_at(args[0], args[2]))
+    elif event == "os.utime":
+        _check(_at(args[0], args[3]))
+    elif event == "shutil.rmtree":
+        _check(_at(args[0], args[1]))
+    elif event in ("os.truncate", "sqlite3.connect"):
         _check(args[0])
     elif event == "os.link":  # a write through the new name would change the old one
-        _check(args[0])
-        _check(args[1])
+        _check(_at(args[0], args[2]))
+        _check(_at(args[1], args[3]))
     elif event == "os.symlink":
+        _check(_at(args[1], args[2]), follow=False)
+    elif event == "_winapi.CopyFile2":  # `shutil.copy2` on Windows from Python 3.12: no `open` event
+        _check(args[1])
+    elif event == "_winapi.CreateJunction":
         _check(args[1], follow=False)
 
 

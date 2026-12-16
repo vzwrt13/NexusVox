@@ -44,6 +44,9 @@ def test_a_change_below_a_real_folder_is_refused_and_reading_works(tmp_path):
     precious.write_bytes(b"mine")
     outside = tmp_path / "outside"
     outside.write_bytes(b"other")
+    copied = tmp_path / "copied"
+    copied.mkdir()
+    (copied / "model.bin").write_bytes(b"other")
 
     entry = isolation.protect(real)
     try:
@@ -57,6 +60,11 @@ def test_a_change_below_a_real_folder_is_refused_and_reading_works(tmp_path):
             lambda: precious.chmod(0o444),
             lambda: (real / "new").mkdir(),
             lambda: os.link(precious, tmp_path / "second-name"),
+            # On Windows with Python 3.12 or newer `copy2` opens no file from Python; `copytree` and a `move`
+            # across drives copy with it.
+            lambda: shutil.copy2(outside, precious),
+            lambda: shutil.copy2(outside, real / "copy"),
+            lambda: shutil.copytree(copied, real / "sub", dirs_exist_ok=True),
             lambda: sqlite3.connect(real / "nexusvox.db"),
         ]
         for change in changes:
@@ -67,6 +75,48 @@ def test_a_change_below_a_real_folder_is_refused_and_reading_works(tmp_path):
     finally:
         isolation.unprotect(entry)
     assert sorted(p.name for p in real.rglob("*")) == ["model.bin", "sub"]
+
+
+def test_a_temporary_folder_that_holds_names_of_user_files_can_be_removed(tmp_path, monkeypatch):
+    """On Linux and macOS `rmtree` removes by bare name below a folder descriptor, not below the working directory."""
+    checkout = tmp_path / "checkout"
+    (checkout / "audio").mkdir(parents=True)
+    junk = tmp_path / "junk"
+    (junk / "t0" / "audio").mkdir(parents=True)
+    (junk / "t0" / "config.toml").write_text("", encoding="utf-8")
+    monkeypatch.chdir(checkout)
+
+    entries = [isolation.protect(checkout / name) for name in ("config.toml", "audio")]
+    try:
+        shutil.rmtree(junk)
+    finally:
+        for entry in entries:
+            isolation.unprotect(entry)
+    assert not junk.exists()
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="a folder descriptor is resolved through /proc")
+def test_a_name_below_a_folder_descriptor_of_a_real_folder_is_refused(tmp_path):
+    real = tmp_path / "real"
+    (real / "empty").mkdir(parents=True)
+    (real / "model.bin").write_bytes(b"mine")
+
+    entry = isolation.protect(real)
+    folder = os.open(real, os.O_RDONLY)
+    try:
+        changes = [
+            lambda: os.unlink("model.bin", dir_fd=folder),
+            lambda: os.rmdir("empty", dir_fd=folder),
+            lambda: os.rename("model.bin", "moved", src_dir_fd=folder, dst_dir_fd=folder),
+            lambda: os.mkdir("new", dir_fd=folder),
+        ]
+        for change in changes:
+            with pytest.raises(isolation.RealDataError):
+                change()
+    finally:
+        os.close(folder)
+        isolation.unprotect(entry)
+    assert sorted(p.name for p in real.iterdir()) == ["empty", "model.bin"]
 
 
 def _files(folder: Path) -> dict[str, bytes]:

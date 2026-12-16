@@ -199,8 +199,10 @@ class FilesMixin(DashboardState):
                 return {"ok": False, "error": f"Transcription failed: {exc}"}
 
             notes = [speakers.notice, *result.notes] if speakers.notice else list(result.notes)
+            speaker_note = result.speaker_note or (speakers.notice if speakers.failed else "")
             if diarize and not detect:
-                notes.append(detection_too_long_note())
+                speaker_note = detection_too_long_note()
+                notes.append(speaker_note)
             cleaned_text = None
             if cleanup_level and result.text:
                 try:
@@ -230,6 +232,7 @@ class FilesMixin(DashboardState):
                 processing_ms=int((time.monotonic() - started) * 1000),
                 hook_audio_path=audio.path,
                 speaker_detection_ran=result.speaker_detection_ran,
+                speaker_note=speaker_note or None,
             )
         finally:
             audio.close()
@@ -387,6 +390,7 @@ class FilesMixin(DashboardState):
                     "title": r.title,
                     "kind": r.kind or "upload",
                     "has_audio": bool(r.audio_path),
+                    "speaker_note": r.speaker_note,
                     "confidence": r.confidence,
                     "created_at": r.created_at.isoformat() if r.created_at else None,
                     "exports_unavailable": self._unavailable_exports(r, deadline),

@@ -99,6 +99,14 @@ Two things keep that order right:
   sentence is done. After a pause nobody holds the turn, and the words follow their times. When two people talk over each other, their words still alternate, each at most half a
   second from its time order.
 
+Now and then the engine returns a word without a time. NexusVox then estimates it from the words around it, so the
+order and the speakers stay right for the rest of the meeting. Only an engine that gives no word times at all (some
+custom servers) leaves the two tracks one after the other.
+
+**When the speakers could not be told apart**, or the tracks could not be merged by time, the recording says so above its
+transcript and on its *Speakers* tab, with the reason, also when you open it again later. The *Speakers* tab then
+names the rows for what they are, the recorded tracks, and counts no turns.
+
 ## Leave dictation out of the transcript
 
 While a meeting records, NexusVox stores the start and end of every dictation take in `meeting.json`

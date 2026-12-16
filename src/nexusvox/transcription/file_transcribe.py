@@ -27,6 +27,7 @@ from .transcriber import (
     create_transcriber,
     pcm16_to_wav_bytes,
 )
+from .word_timing import describe_kinds, has_timing, is_complete, spread, time_words
 
 logger = logging.getLogger("nexusvox.file_transcribe")
 
@@ -257,8 +258,10 @@ async def transcribe_file(
         cutter = TrackCutter(speech_only=cut == "speech")
     texts: list[str] = []
     words: list[Word] = []
+    timed = False  # at least one piece came back with word timing
     notes: list[str] = []
-    words_complete = True  # every word of every chunk's text came back with its timing
+    speaker_note = ""
+    piece_number = 0
     speaker_detection_ran = False
     offset_s = 0.0  # start of the current chunk on the file's timeline
     chunk_starts: list[float] = []
@@ -281,6 +284,7 @@ async def transcribe_file(
             offset_s += len(pcm_data) / 2 / 16_000  # PCM16 mono at 16 kHz
 
             for start_s, piece in pieces:
+                piece_number += 1
                 if on_progress and cutter is not None:
                     reached = bisect.bisect_right(chunk_starts, start_s + len(piece) / 2 / 16_000 - 1e-6)
                     on_progress("transcribing", max(1, reached), len(wav_chunks))
@@ -302,9 +306,11 @@ async def transcribe_file(
                     note = f"{label} came back without word timestamps."
                 if note and note not in notes:
                     notes.append(note)
-                # The server skips a word whose timing it cannot read, so count them against the text.
-                words_complete = words_complete and len(result.words) >= len(result.text.split())
-                words.extend(Word(w.word, w.start + start_s, w.end + start_s) for w in result.words)
+                piece_words = result.words
+                if wants_words and result.text.strip():
+                    piece_words, piece_timed = _timed_piece(result, piece, f"Piece {piece_number} at {start_s:.1f} s")
+                    timed = timed or piece_timed
+                words.extend(Word(w.word, w.start + start_s, w.end + start_s) for w in piece_words)
 
         if on_progress and cutter is not None:
             on_progress("transcribing", len(wav_chunks), len(wav_chunks))
@@ -312,27 +318,29 @@ async def transcribe_file(
             notes.append(f"Speech detection failed ({cutter.error}); the audio was transcribed with its silence.")
         text = " ".join(t for t in texts if t).strip()
         plain_text = text
+        estimated_words: list[Word] = []
+        if wants_words and not timed:  # estimates alone are no word timing: the caller decides whether they help
+            words, estimated_words = [], words
         if diarize and not wants_speakers:
             if explain_no_speakers:
-                notes.append(_unavailable_note(entry, transcriber))
+                speaker_note = _unavailable_note(entry, transcriber)
         elif wants_speakers and text:
             if offset_s > MAX_DETECTION_S:
-                notes.append(detection_too_long_note())
-            elif not words_complete:
-                # Labelled paragraphs are built from the words; a word without timing would vanish,
-                # so the turns would be thrown away: do not ask the server for them.
-                notes.append("Speaker detection skipped: some words came back without timing.")
+                speaker_note = detection_too_long_note()
+            elif not words:
+                # Labelled paragraphs are built from the words, so the turns would be thrown away: do not ask for them.
+                speaker_note = f"Speaker detection skipped: the words came back without timing; {NO_SPEAKER_LABELS}"
             else:
                 # Only now: the server runs transcription and speaker detection one after the other on
                 # one GPU, so a request made alongside the chunks would eat into a chunk's timeout.
                 if on_progress:
                     on_progress("diarizing")
-                turns, problem, speaker_detection_ran = await _diarize_file(transcriber, wav_chunks)
-                if problem:
-                    notes.append(problem)
-                else:
+                turns, speaker_note, speaker_detection_ran = await _diarize_file(transcriber, wav_chunks)
+                if not speaker_note:
                     words = label_words(words, turns)
                     text = format_transcript(words)
+        if speaker_note:
+            notes.append(speaker_note)
     finally:
         try:
             await transcriber.disconnect()
@@ -345,9 +353,48 @@ async def transcribe_file(
     combined.finalize(text=text)
     combined.plain_text = plain_text
     combined.words = words
+    combined.estimated_words = estimated_words
     combined.notes = notes
+    combined.speaker_note = speaker_note
     combined.speaker_detection_ran = speaker_detection_ran
     return combined
+
+
+def _timed_piece(result: TranscriptionResult, pcm: bytes, label: str) -> tuple[list[Word], bool]:
+    """Every word of a piece's text with a time (seconds from the piece's start), and whether any of them is the
+    engine's own. What is missing is estimated and logged, as counts and kinds: never the words."""
+    duration = len(pcm) / 2 / TARGET_RATE
+    if is_complete(result.text, result.words, duration):
+        return result.words, True
+    tokens = result.text.split()
+    speech = _speech_span(pcm, duration)
+    if not has_timing(result.words, duration):
+        logger.warning(
+            "%s came back without word timing: the times of its %d word(s) are estimated (%s)",
+            label,
+            len(tokens),
+            describe_kinds(tokens),
+        )
+        return spread(tokens, *speech), False
+    words, estimated = time_words(result.text, result.words, speech, duration)
+    if estimated:
+        logger.warning(
+            "%s: %d of %d word(s) came back without their own timing, which is estimated (%s)",
+            label,
+            len(estimated),
+            len(tokens),
+            describe_kinds(estimated),
+        )
+    return words, True
+
+
+def _speech_span(pcm: bytes, duration: float) -> tuple[float, float]:
+    """Where the speech of a piece starts and ends; all of it when that cannot be told."""
+    try:
+        from .speech_cut import speech_span  # lazily: it needs numpy, which a core-only install lacks
+    except ImportError:
+        return 0.0, duration
+    return speech_span(pcm)
 
 
 async def _diarize_file(

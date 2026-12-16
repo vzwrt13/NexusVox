@@ -108,6 +108,9 @@ class FileTranscription(Base):
     # A name the user gave the row; shown in place of `original_filename`, which never changes (it is how a
     # meeting's folder is found). NULL when the row was never renamed.
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Why speakers that were asked for were not told apart, or a meeting's tracks not interleaved; shown with the
+    # transcript. NULL when there is nothing to say (also for a file uploaded without speaker detection).
+    speaker_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class DictionaryEntryRow(Base):

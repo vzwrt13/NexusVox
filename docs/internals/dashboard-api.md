@@ -61,7 +61,7 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | POST | `/api/file-transcribe` | Upload an audio file and start transcribing it in the background (form field `diarize=1` labels speakers, `cleanup=light|medium` also cleans the text up with the [llm] model); 202 `{ok, job_id}`, 400 on a bad file, 409 while another job runs, 413 `{ok, error}` for a body above the 2 GB limit plus 1 MB of framing |
 | GET | `/api/file-transcribe/<job_id>` | Job status: `state` (`running`/`done`/`error`), `message`, `percent`, `result`, `error` (404 for an unknown id) |
 | GET | `/api/file-transcribe/current` | `{job}`: the running job, or the latest unread finished one, else `null` |
-| GET | `/api/file-transcriptions` | List file transcription results (`?kind=upload` / `?kind=meeting` narrows them) |
+| GET | `/api/file-transcriptions` | List file transcription results (`?kind=upload` / `?kind=meeting` narrows them); `speaker_note` says why speakers that were asked for were not told apart or a meeting's tracks not interleaved (null: nothing to say) |
 | DELETE | `/api/file-transcriptions/<id>` | Delete an upload or a meeting with its audio files (404 unknown id) |
 | GET | `/api/file-transcriptions/<id>/turns` | `{turns: [{speaker, start, end}]}` in seconds, one per speaker paragraph of the text in order (`speaker_turns` over the stored word timing; it groups words through `speaker_runs`, the same helper `speaker_paragraphs` uses, so turns and paragraphs never split differently); empty without speaker-labelled words; 404 unknown id. The Recordings tab times its speaker lines with it |
 | GET | `/api/meetings/status` | `{recording, elapsed_s, folder}` |

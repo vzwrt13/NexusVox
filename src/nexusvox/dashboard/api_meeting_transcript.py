@@ -95,13 +95,15 @@ class MeetingTranscriptMixin(DashboardState):
             f"everyone on the system audio is shown as {numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}.",
         )
         notes = [notice, *meeting.notes] if notice else list(meeting.notes)
+        # Why the other speakers were not told apart or the tracks not interleaved: stored with the meeting.
+        speaker_notes = [notice] if notice and speakers.failed else []
         store_audio = self._config.meeting.store_audio  # read once: a switch mid-job applies from the next one
         if not meeting.tracks:
             return {"ok": False, "error": "The meeting has no readable audio track"}
 
         words: dict[str, list] = {}
         plain: dict[str, str] = {}
-        incomplete: list[str] = []
+        estimated: dict[str, list] = {}
         confidences: list[float] = []
         speaker_detection_ran = False  # only the system track asks for speakers
         tracks_16k: dict[str, Path] = {}
@@ -131,10 +133,11 @@ class MeetingTranscriptMixin(DashboardState):
                 # very long meeting skips it (everyone on the system audio is then one speaker).
                 detect_speakers = track.detects_speakers
                 if name == "system" and not detect_speakers:
-                    notes.append(
+                    speaker_notes.append(
                         f"{label}: The recording is too long for speaker detection; everyone on it is shown as "
                         f"{numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}."
                     )
+                    notes.append(speaker_notes[-1])
 
                 try:
                     result = self._transcribe_wav_chunks(
@@ -155,7 +158,10 @@ class MeetingTranscriptMixin(DashboardState):
                 del chunks  # one track's chunks at a time
                 alone = f"everyone on it is shown as {numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}."
                 notes.extend(f"{label}: {n.replace(NO_SPEAKER_LABELS, alone)}" for n in result.notes)
+                if result.speaker_note:
+                    speaker_notes.append(f"{label}: {result.speaker_note.replace(NO_SPEAKER_LABELS, alone)}")
                 words[name] = list(result.words)
+                estimated[name] = list(result.estimated_words)
                 detected = any(w.speaker is not None for w in result.words)
                 if (
                     detect_speakers
@@ -164,13 +170,22 @@ class MeetingTranscriptMixin(DashboardState):
                     and not any(alone in n for n in notes)
                 ):
                     notes.append(f"{label}: Speaker detection gave no speakers; {alone}")
+                    if result.words:
+                        speaker_notes.append(notes[-1])
                 # Detection labels `text` "Speaker N: ..."; the meeting writes its own labels from the words.
                 plain[name] = result.plain_text or result.text
                 if result.confidence is not None:
                     confidences.append(result.confidence)
-                # The server skips a word whose timing it cannot read; the labelled text is built from timed words.
-                if len(result.words) < len(plain[name].split()):
-                    incomplete.append(label)
+
+            # A track without any timing next to a timed one (a single "yes" on the microphone): the guessed times,
+            # which are right to within a piece, beat tearing the whole meeting apart.
+            if any(words.values()):
+                for name, guessed in estimated.items():
+                    if guessed and not words[name]:
+                        words[name] = guessed
+                        notes.append(f"{TRACK_NAMES[name]}: the place of its words in the meeting is an estimate.")
+            # The merged text is built from the timed words, so it needs all of them.
+            incomplete = [TRACK_NAMES[name] for name in plain if len(words[name]) < len(plain[name].split())]
 
             stack.close()  # all tracks are transcribed: a container this job started goes down now
 
@@ -192,6 +207,7 @@ class MeetingTranscriptMixin(DashboardState):
                     f"Word timing is missing or incomplete for {' and '.join(incomplete)}, so the meeting is "
                     "not interleaved by time: each track's text follows the other."
                 )
+                speaker_notes.insert(0, notes[-1])
                 heard = {w.speaker for w in words.get("system", []) if w.speaker is not None}
                 if len(heard) > 1:  # hooks must not take the one label left for what the server heard
                     speaker_detection_ran = False
@@ -200,6 +216,7 @@ class MeetingTranscriptMixin(DashboardState):
                         "The detected speakers could not be used without the word timing; everyone on the system "
                         f"audio is shown as {numbered_speaker_label(SPEAKER_FIRST_SYSTEM)}."
                     )
+                    speaker_notes.append(notes[-1])
                 own_label = self._config.meeting.own_voice_label
                 text = "\n\n".join(
                     f"{label}: {plain[n]}"
@@ -251,6 +268,7 @@ class MeetingTranscriptMixin(DashboardState):
             kind="meeting",
             audio_path=self._stored_audio_path(mix_path) if mix_path else None,
             speaker_detection_ran=speaker_detection_ran,
+            speaker_note=" ".join(dict.fromkeys(speaker_notes)) or None,
         )
         # The recorded tracks are the only audio there is when the mix could not be written: keep them then.
         if result.get("ok") and (mix_path is not None or not store_audio):

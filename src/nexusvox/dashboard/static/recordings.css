@@ -475,6 +475,7 @@ button.rec-time:hover { color: var(--accent-light); text-decoration: underline; 
 .rec-fill-1 { background: var(--green); }
 .rec-fill-2 { background: var(--orange); }
 .rec-fill-3 { background: var(--text-dim); }
+.rec-speaker-note { margin: 0 0 14px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .rec-speakers .empty-state, .rec-transcript .empty-state { text-align: left; padding: 16px 0; }
 
 .rec-pro-note {

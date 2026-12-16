@@ -62,7 +62,7 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | GET | `/api/file-transcribe/<job_id>` | Job status: `state` (`running`/`done`/`error`), `message`, `percent`, `result`, `error` (404 for an unknown id) |
 | GET | `/api/file-transcribe/current` | `{job}`: the running job, or the latest unread finished one, else `null` |
 | GET | `/api/file-transcriptions` | List file transcription results (`?kind=upload` / `?kind=meeting` narrows them) |
-| DELETE | `/api/file-transcriptions/<id>` | Delete an upload or a meeting with its audio files (404 unknown id) |
+| DELETE | `/api/file-transcriptions/<id>` | Delete an upload or a meeting with its audio files (404 unknown id; 500 with `error`, and the row stays, when the audio cannot be deleted or its drive is not connected) |
 | GET | `/api/file-transcriptions/<id>/turns` | `{turns: [{speaker, start, end}]}` in seconds, one per speaker paragraph of the text in order (`speaker_turns` over the stored word timing; it groups words through `speaker_runs`, the same helper `speaker_paragraphs` uses, so turns and paragraphs never split differently); empty without speaker-labelled words; 404 unknown id. The Recordings tab times its speaker lines with it |
 | GET | `/api/meetings/status` | `{recording, elapsed_s, folder}` |
 | POST | `/api/meetings/start` | Start recording a meeting (500 with `error` when a device cannot be opened or one runs already) |
@@ -77,11 +77,11 @@ A route reads its JSON body through `_json_object` in `routes_base.py`: valid JS
 | POST | `/api/settings/meeting-devices` | Set `{mic, output}` device names (`""` = default) |
 | POST | `/api/settings/meeting-consent-hint` | Show the consent hint before a recording `{enabled}` |
 | POST | `/api/settings/meeting-own-voice-label` | Name of the microphone's speaker in meeting transcripts `{label}` (empty = `Speaker 1`; read at transcription time) |
-| POST | `/api/settings/meeting-store-audio` | Keep the `meeting.wav` mix after transcription `{enabled}` (default on; read at transcription time; tracks are always deleted after a successful one) |
+| POST | `/api/settings/meeting-store-audio` | Keep the `meeting.wav` mix of a meeting and a playable copy of an upload after transcription `{enabled}` (default on; read at transcription time; a meeting's tracks are always deleted after a successful one) |
 | POST | `/api/settings/meeting-leave-dictation-out` | Drop dictated words from a meeting transcript `{enabled}` (default on; read at transcription time) |
 | GET | `/api/extensions` | Loaded extensions, their dashboard panels (`id`, `title`, `script`, and `recording_script` and `badge` when the panel has one), their Settings pages (`settings_pages`: `id`, `title`, `script`, and `badge`, `section_of` and `icon` when set) and export targets (`id`, `label`, `extension`, `mimetype`); the built-in `txt`, `srt`, `vtt` exports are always listed, panels, Settings pages and extensions are empty when none is installed |
 | GET | `/ext/<panel_id>/<path>` | Static file of an extension's dashboard panel or Settings page (404 for an unknown id or file) |
-| GET | `/api/file-transcriptions/<id>/audio` | Playable audio kept for a row (a meeting's `meeting.wav` mix; 404 for an upload). `GET /api/file-transcriptions` adds `kind` (`upload`/`meeting`) and `has_audio`; the Recordings detail pane shows its player when there is audio |
+| GET | `/api/file-transcriptions/<id>/audio` | Playable audio kept for a row (a meeting's `meeting.wav` mix, an upload's copy in `audio/uploads/`; byte ranges for seeking; 404 for a row without audio). `GET /api/file-transcriptions` adds `kind` (`upload`/`meeting`) and `has_audio`; the Recordings detail pane shows its player when there is audio |
 | GET | `/api/file-transcriptions/<id>/export/<target_id>` | Download a stored upload through an export target (built-in `txt`, `srt`, `vtt`, or an extension's) (404 unknown id or target, 500 with `error` when the export raises) |
 | GET | `/api/review` | Page of unreviewed recordings, newest id first (`?before_id=` cursor; returns `items` + `remaining`) |
 | POST | `/api/review/<tid>/retry` | Transcribe the stored audio again with the current model (`ok`, `text`, `model`; nothing saved) |

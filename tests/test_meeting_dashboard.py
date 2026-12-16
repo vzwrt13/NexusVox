@@ -489,8 +489,11 @@ def test_an_upload_never_deletes_a_file_outside_the_database_folder(env, tmp_pat
     outside = tmp_path_factory.mktemp("elsewhere") / "keep.wav"
     outside.write_bytes(b"x")
     row = db.save_file_transcription("hello", "en", 1000, "a.wav", audio_path=str(outside))
+    resp = client.delete(f"/api/file-transcriptions/{row.id}")
+    assert resp.status_code == 500 and "outside the app's audio folders" in resp.get_json()["error"]
+    assert outside.exists() and db.get_file_transcription(row.id) is not None  # the row still names the file
+    outside.unlink()
     assert client.delete(f"/api/file-transcriptions/{row.id}").status_code == 200
-    assert outside.exists()
 
 
 def test_deleting_an_unknown_entry_is_a_404(env):

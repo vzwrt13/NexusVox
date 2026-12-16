@@ -182,7 +182,7 @@ class MeetingsMixin(DashboardState):
         return self._set_meeting_flag("leave_dictation_out", enabled)
 
     def set_meeting_store_audio(self, enabled: bool) -> dict:
-        """Applied when a meeting is transcribed; audio of meetings already stored stays."""
+        """Covers meetings and uploads, applied when one is transcribed; audio already stored stays."""
         return self._set_meeting_flag("store_audio", enabled)
 
     def set_meeting_live_transcript(self, enabled: bool) -> dict:

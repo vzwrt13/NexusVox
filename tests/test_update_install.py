@@ -487,7 +487,8 @@ def test_launcher_resets_the_frozen_apps_environment_and_leaves_the_program_fold
     ((_, kw),) = calls
     env = {name.upper(): value for name, value in kw["env"].items()}
     assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1" and env["NEXUSVOX_KEEP_ME"] == "yes"
-    assert not [name for name in env if name.startswith(("_PYI_", "_MEI")) or name.startswith("HF_")]
+    assert not [name for name in env if name.startswith(("_PYI_", "_MEI"))]
+    assert not {"HF_HUB_CACHE", "HF_XET_CACHE"} & env.keys()
     assert kw["cwd"] == str(setup.parent)  # a handle on the program folder would block the installer
 
 

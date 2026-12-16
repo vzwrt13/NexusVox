@@ -8,7 +8,11 @@ import sys
 import wave
 
 import fake_sounddevice
+import isolation
 import pytest
+
+# Before any nexusvox or huggingface_hub import: both read folders that must be temporary by then.
+isolation.start()
 
 # Before any nexusvox import: `nexusvox.audio.capture` and `nexusvox.dictation.feedback` bind `sounddevice` at import.
 sys.modules["sounddevice"] = fake_sounddevice
@@ -40,17 +44,14 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
-def _tests_never_touch_the_real_log(tmp_path, monkeypatch):
-    """Point %LOCALAPPDATA% at a throw-away folder and drop any file handler a test leaves on the root logger.
+def _tests_never_touch_real_user_data(tmp_path, monkeypatch):
+    """Every test has its own config, data, log and model folders; drop any file handler it leaves on the root logger.
 
-    ``nexusvox.__main__.main`` attaches a rotating file handler to the root logger. Left in place, every later
-    test that logs ("boom", "dummy-tab", ...) wrote into the user's real ``nexusvox.log``.
+    `tests/isolation.py` says how the real ones are kept safe. ``nexusvox.__main__.main`` attaches a rotating file
+    handler to the root logger. Left in place, every later test that logs ("boom", "dummy-tab", ...) wrote into the
+    log of an earlier one.
     """
-    # Every place the app resolves a per-user folder from, including the fallbacks to the home folder.
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
-    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    isolation.redirect(tmp_path, monkeypatch)
     root = logging.getLogger()
     before = list(root.handlers)
     yield
@@ -58,6 +59,17 @@ def _tests_never_touch_the_real_log(tmp_path, monkeypatch):
         if handler not in before and isinstance(handler, logging.FileHandler):
             root.removeHandler(handler)
             handler.close()
+
+
+@pytest.fixture
+def real_model_cache(monkeypatch):
+    """Opt-in for a test that needs a model that is really on this PC: the real Hugging Face cache, read only (the
+    audit hook refuses every change). The folder may be empty or missing: skip when the model is not there."""
+    from huggingface_hub import constants
+
+    monkeypatch.setenv("HF_HUB_CACHE", str(isolation.REAL_HUB))
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(isolation.REAL_HUB))
+    return isolation.REAL_HUB
 
 
 @pytest.fixture(autouse=True)

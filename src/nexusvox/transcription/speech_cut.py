@@ -19,7 +19,7 @@ from collections.abc import Callable
 
 import numpy as np
 
-from ..transcribers.local_parakeet import SAMPLE_RATE, split_at_pauses
+from ..transcribers.local_parakeet import SAMPLE_RATE, speech_bounds, split_at_pauses
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,12 @@ def cut_ranges(
             if on_error:
                 on_error(exc)
     return [(a + start, a + end) for a, b in regions for start, end in split_at_pauses(samples[a:b]) if end > start]
+
+
+def speech_span(pcm: bytes) -> tuple[float, float]:
+    """(start, end) in seconds of the speech in PCM16 audio, by loudness; all of it when none stands out."""
+    start, end = speech_bounds(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0)
+    return start / SAMPLE_RATE, end / SAMPLE_RATE
 
 
 class TrackCutter:

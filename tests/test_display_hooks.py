@@ -45,6 +45,41 @@ def spoken_upload(db):
     )
 
 
+# ---- speaker_note ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"), [("", None), (None, "Failed."), ("Two voices.", "Two voices."), (7, "Failed.")]
+)
+def test_an_extension_that_labelled_the_speakers_settles_the_note(db, session_factory, answer, shown):
+    class Labels(Extension):
+        name = "labels"
+        api_version = 1
+
+        def speaker_note(self, transcript, note):
+            assert (transcript.kind, note) == ("meeting", "Failed.")  # never called for a row without a note
+            return answer
+
+    db.save_file_transcription("Speaker 1: a", "en", 1, "upload.wav")
+    db.save_file_transcription("Speaker 1: a\n\nSpeaker 2: b", "en", 1, "m", kind="meeting", speaker_note="Failed.")
+    with client_for(db, session_factory, make_registry(Labels())) as client:
+        rows = {r["kind"]: r for r in client.get("/api/file-transcriptions").get_json()}
+    assert rows["meeting"]["speaker_note"] == shown
+    assert rows["upload"]["speaker_note"] is None
+    assert db.get_file_transcription(rows["meeting"]["id"]).speaker_note == "Failed."  # the row is untouched
+
+
+def test_a_failing_speaker_note_hook_leaves_the_note():
+    class Broken(Extension):
+        name = "broken"
+        api_version = 1
+
+        def speaker_note(self, transcript, note):
+            raise RuntimeError("boom")
+
+    assert make_registry(Broken()).speaker_note(transcript(), "Failed.") == "Failed."
+
+
 # ---- display_text ----------------------------------------------------------
 
 

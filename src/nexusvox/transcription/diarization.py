@@ -7,6 +7,8 @@ whose turn holds its midpoint, and consecutive words of one speaker form a parag
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..config import MODEL_REGISTRY, numbered_speaker_label
 from .transcriber import SpeakerTurn, Word
 
@@ -56,7 +58,7 @@ def label_words(words: list[Word], turns: list[SpeakerTurn]) -> list[Word]:
             labelled.append(word)
             continue
         number = numbers.setdefault(index, len(numbers) + 1)
-        labelled.append(Word(word.word, word.start, word.end, speaker=number))
+        labelled.append(replace(word, speaker=number))
     return labelled
 
 

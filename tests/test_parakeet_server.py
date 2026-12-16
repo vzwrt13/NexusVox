@@ -157,6 +157,33 @@ def test_a_start_that_fails_for_good_says_why(serve, monkeypatch, tmp_path, erro
     assert prepare.call_count == tries  # a wrong file is not downloaded over and over
 
 
+@pytest.mark.parametrize(
+    ("text", "entries", "expected"),
+    [
+        # A character the model has no token for: a word of its own in the text, part of the next word in the list.
+        (
+            "R \u2047 D ab",
+            [("R", 0.0, 0.4), (" \u2047 D", 1.0, 1.4), ("ab", 2.0, 2.4)],
+            [("R", 0.0, 0.4), ("\u2047", 1.0, 1.2), ("D", 1.2, 1.4), ("ab", 2.0, 2.4)],
+        ),
+        (
+            "100% mehr",
+            [("100", 0.0, 0.4), ("%", 0.4, 0.5), ("mehr", 1.0, 1.4)],
+            [("100%", 0.0, 0.5), ("mehr", 1.0, 1.4)],
+        ),
+        # An entry without a time is skipped; the rest stays as it came.
+        ("ja gut so", [("ja", 0.0, 0.4), ("gut", None, None), ("so", 1.0, 1.4)], [("ja", 0.0, 0.4), ("so", 1.0, 1.4)]),
+        ("", [], []),
+    ],
+)
+def test_the_words_are_split_like_the_text(serve, text, entries, expected):
+    server = serve.load("v3")
+    timestamp = {"word": [{"word": w, "start": s, "end": e} for w, s, e in entries]}
+    words = server._words(SimpleNamespace(timestamp=timestamp), text)
+    assert [w["word"] for w in words] == [w for w, _, _ in expected]
+    assert [(w["start"], w["end"]) for w in words] == [pytest.approx((s, e)) for _, s, e in expected]
+
+
 # ── Ultra's weights ─────────────────────────────────────────────────────────────────────────────
 
 

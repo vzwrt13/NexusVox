@@ -79,11 +79,11 @@ Called for every file uploaded in the dashboard's Recordings tab, and for every 
 | `cleaned_text`, `cleanup_level` | The LLM-cleaned text and its level, or `None` when cleanup was off or changed nothing |
 | `best_text` | `cleaned_text` if there is one, else `text` |
 | `language`, `duration_ms`, `model`, `original_filename`, `created_at` | As stored |
-| `words` | Tuple of `Word(word, start, end, speaker)` (seconds); empty when the engine reported no timing |
+| `words` | Tuple of `Word(word, start, end, speaker)` (seconds); empty when the engine reported no timing. A single word the engine returned without a time has an estimated one |
 | `kind` | `"upload"` for a file, `"meeting"` for a two-track meeting recording: `text` then has numbered `Speaker N:` paragraphs, like an upload with speaker detection (speaker 1 is the microphone and may carry the name set under `[meeting].own_voice_label` instead of `Speaker 1`; the system audio is speaker 2 and up), and `words` carry `speaker` 1, 2, ...; `speaker_names` maps a speaker number to the name used in `text` instead of `Speaker N` (a meeting stores `{1: <own voice name>}`; empty for an upload). Added later, without an `API_VERSION` change: a hook that ignores it keeps working |
 | `title` | The name the user gave the row in the dashboard, or `None`; `original_filename` stays the file or meeting folder name. A hook that names its output after the row should prefer `title`. Added without an `API_VERSION` change, like `kind` |
 | `audio_path` | A `pathlib.Path` to the upload's audio as a 16 kHz mono 16-bit WAV, or `None` (a meeting recording, and every view of the row outside this hook). The file exists only while the hook runs: the core deletes it once all hooks have returned. The playable copy the core keeps of an upload while *Store audio of meetings and uploads* is on is another file, served by `GET /api/file-transcriptions/<id>/audio`. Read it inside the hook; do not keep the path, and do not copy the audio unless the user asked for that. Added without an `API_VERSION` change, like `kind` |
-| `speaker_detection_ran` | `True` only when the speaker detection request for this transcription succeeded (a meeting: the one for the system audio), so a single speaker, or none, is what the server heard. `False` when detection was not requested, not available (no Parakeet GPU server or container, the installed app without one), skipped (recording too long, words without timing, no text) or failed, and for a meeting whose several detected speakers were dropped because word timing is missing on a track. Set only in this hook: it is not stored, so every later view of the row says `False`. Added without an `API_VERSION` change, like `kind` |
+| `speaker_detection_ran` | `True` only when the speaker detection request for this transcription succeeded (a meeting: the one for the system audio), so a single speaker, or none, is what the server heard. `False` when detection was not requested, not available (no Parakeet GPU server or container, the installed app without one), skipped (recording too long, no word timing at all, no text) or failed, and for a meeting whose several detected speakers were dropped because a track has no word timing. Set only in this hook: it is not stored, so every later view of the row says `False`. Added without an `API_VERSION` change, like `kind` |
 
 The hook runs on the upload's worker thread, after the save: a slow hook delays the end of the job, a
 failing one cannot lose the transcript. Return a JSON-serialisable `dict` to add it to the job result under
@@ -452,6 +452,18 @@ as for Hook 1; *text* is the one text to change. Return the text to show instead
 - **Subtitles.** A changed cue is re-wrapped to the subtitle line width (42 characters); an answer containing
   `-->`, or only whitespace, is dropped and the cue keeps its text. Line breaks you add are not kept.
 - **Not covered.** Extension export targets build their own files from the stored transcript.
+
+A recording whose speakers could not be told apart carries a note with the reason. The Recordings tab shows it and
+then does not count a meeting's two tracks as detected speakers. The core cannot know that an extension has labelled
+the speakers since, so an extension that does says so:
+
+```python
+def speaker_note(self, transcript: FileTranscript, note: str) -> str | None: ...
+```
+
+Return `""` to drop the note, another text to show instead, or `None` to leave it. It is called while the list is
+built, only for recordings that have such a note, within the list's budget; a failing or slow call leaves the note.
+The stored note stays as it is.
 
 Added without an `API_VERSION` change: an extension without the hook loads and behaves as before.
 

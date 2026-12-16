@@ -129,7 +129,7 @@ def _transcribe(audio_bytes: bytes, suffix: str, want_words: bool) -> dict:
         with _gpu_lock:
             result = model.transcribe([tmp_path], timestamps=True if want_words else None)
         text = result[0].text if hasattr(result[0], "text") else str(result[0])
-        words = _words(result[0]) if want_words else None
+        words = _words(result[0], text) if want_words else None
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -241,8 +241,8 @@ def _ensure_16k(path: str) -> None:
         sf.write(path, data, 16000)
 
 
-def _words(hypothesis) -> list[dict]:
-    """Per-word {word, start, end} (seconds) from a NeMo hypothesis, OpenAI verbose_json style.
+def _words(hypothesis, text: str = "") -> list[dict]:
+    """Per-word {word, start, end} (seconds) from a NeMo hypothesis, OpenAI verbose_json style, split like `text`.
 
     An entry without usable timing is skipped, so a NeMo version with another shape costs the
     word list, never the transcript.
@@ -255,4 +255,28 @@ def _words(hypothesis) -> list[dict]:
             words.append({"word": entry["word"], "start": float(entry["start"]), "end": float(entry["end"])})
         except (KeyError, TypeError, ValueError):
             continue
-    return words
+    return _split_like(text, words)
+
+
+def _split_like(text: str, words: list[dict]) -> list[dict]:
+    """`words` with one entry per word of `text`, when both hold the same characters; else `words` as they are.
+
+    NeMo writes a character the model has no token for as a word of its own in the text, but glues it to the next
+    word in its list; a lone "%" it keeps apart in the list and joins in the text. Inside an entry time is shared
+    by characters.
+    """
+    times = []  # (start, end) of every character that is not a space
+    for word in words:
+        chars = "".join(word["word"].split())
+        step = (word["end"] - word["start"]) / len(chars) if chars else 0.0
+        times += [
+            (word["start"] + step * i, word["end"] if i + 1 == len(chars) else word["start"] + step * (i + 1))
+            for i in range(len(chars))
+        ]
+    if "".join(text.split()) != "".join("".join(word["word"].split()) for word in words):
+        return words
+    split, at = [], 0
+    for token in text.split():
+        split.append({"word": token, "start": times[at][0], "end": times[at + len(token) - 1][1]})
+        at += len(token)
+    return split

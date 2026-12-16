@@ -449,7 +449,14 @@ async def test_timed_out_or_wordless_chunk_is_reported(monkeypatch, caplog):
     assert len(result.notes) == 2
     assert "Chunk 1 of 3 timed out" in result.notes[0]
     assert "Chunk 2 of 3" in result.notes[1] and "word timestamps" in result.notes[1]
-    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == result.notes
+    logged = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert (
+        logged[0]
+        == "Piece 2 at 1.0 s came back without word timing: the times of its 1 word(s) are estimated (other 1)"
+    )
+    assert logged[1:] == result.notes
+    assert [w.word for w in result.words] == ["spoken", "fine"]
+    assert 1.0 <= result.words[0].start <= result.words[0].end <= 2.0
 
 
 @pytest.mark.asyncio
@@ -613,8 +620,8 @@ async def test_no_turns_found_keeps_the_plain_transcript_with_a_note(monkeypatch
         [("one two three", [Word("one", 0.1, 0.2), Word("three", 0.5, 0.6)], True)],
     ],
 )
-async def test_speaker_detection_is_skipped_when_a_word_has_no_timing(monkeypatch, script):
-    """Labelled paragraphs come from the words, so an untimed word would vanish: keep the full plain text."""
+async def test_a_word_without_timing_does_not_cost_the_speakers(monkeypatch, script):
+    """Labelled paragraphs come from the words, so an untimed word gets an estimated time and stays in the text."""
     import nexusvox.transcription.file_transcribe as ft
     from nexusvox.config import InferenceConfig
     from nexusvox.transcription.transcriber import SpeakerTurn
@@ -626,9 +633,10 @@ async def test_speaker_detection_is_skipped_when_a_word_has_no_timing(monkeypatc
         [_silent_wav() for _ in script], InferenceConfig(model="parakeet-tdt-0.6b"), diarize=True
     )
 
-    assert result.text == " ".join(text for text, _, _ in script)
-    assert all(w.speaker is None for w in result.words)
-    assert result.notes[-1] == "Speaker detection skipped: some words came back without timing."
+    plain = " ".join(text for text, _, _ in script)
+    assert (result.plain_text, result.text) == (plain, f"Speaker 1: {plain}")
+    assert all(w.speaker == 1 for w in result.words)
+    assert result.speaker_note == ""
 
 
 @pytest.mark.asyncio
@@ -838,15 +846,18 @@ async def test_a_job_that_wants_speakers_waits_for_a_cold_server_to_warm_up(monk
 
 
 @pytest.mark.asyncio
-async def test_speaker_detection_is_not_requested_when_words_are_incomplete(monkeypatch):
+async def test_speaker_detection_is_not_requested_when_no_word_has_a_time(monkeypatch):
     import nexusvox.transcription.file_transcribe as ft
     from nexusvox.config import InferenceConfig
     from nexusvox.transcription.transcriber import SpeakerTurn
 
-    transcriber = _DiarizingTranscriber([("hello there", [Word("hello", 0.1, 0.2)], True)], [SpeakerTurn(0, 0.0, 1.0)])
+    transcriber = _DiarizingTranscriber([("hello there", [], True)], [SpeakerTurn(0, 0.0, 1.0)])
     monkeypatch.setattr(ft, "create_transcriber", lambda *a, **kw: transcriber)
 
     result = await ft.transcribe_file([_silent_wav()], InferenceConfig(model="parakeet-tdt-0.6b"), diarize=True)
 
     assert transcriber.diarize_calls == []
-    assert any("without timing" in n for n in result.notes)
+    assert "without timing" in result.speaker_note
+    assert result.speaker_note in result.notes
+    assert result.words == []
+    assert [w.word for w in result.estimated_words] == ["hello", "there"]
